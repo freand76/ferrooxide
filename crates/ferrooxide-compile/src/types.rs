@@ -482,6 +482,8 @@ pub(crate) struct Fields {
     pub(crate) union: bool,
     /// a tagged union: the tag (`tag_bits` wide) above the widest member
     pub(crate) tagged: bool,
+    /// a packed struct or union
+    pub(crate) packed: bool,
     pub(crate) fields: Vec<(String, Packed)>,
     /// the members' defaults (of an unpacked struct, IEEE 1800-2017 7.2.2)
     pub(crate) defaults: Vec<Option<Expr>>,
@@ -564,7 +566,7 @@ impl Packed {
 pub(crate) fn packed_of(t: &SvType) -> Packed {
     let dims = t.dims.iter().map(|(a, b)| (lit(a).unwrap_or(0), lit(b).unwrap_or(0))).collect();
     let fields = t.fields.as_ref().map(|f| {
-        Rc::new(Fields { union: f.union, tagged: f.tagged, fields: f.fields.iter().map(|(n, ft)| (n.clone(), packed_of(ft))).collect(), defaults: f.defaults.clone() })
+        Rc::new(Fields { union: f.union, tagged: f.tagged, packed: f.packed, fields: f.fields.iter().map(|(n, ft)| (n.clone(), packed_of(ft))).collect(), defaults: f.defaults.clone() })
     });
     let leaf = match t.kind {
         NetKind::Real => Leaf::Real,

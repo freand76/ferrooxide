@@ -419,12 +419,7 @@ impl Lower {
                 let kt = if matches!(k.kind, t::TypeKind::String) && k.packed.is_empty() {
                     SvType { int_kind: true, ..SvType::vector(NetKind::String, false, vec![(num(63), num(0))]) }
                 } else {
-                    let kt = self.data_type_req(k)?;
-                    // (a packed struct key is a vector)
-                    if kt.fields.as_ref().is_some_and(|f| !f.packed) || !kt.unpacked.is_empty() || kt.kind == NetKind::Real || kt.heap.is_some() {
-                        return self.unsupported(loc, "this associative array key type");
-                    }
-                    kt
+                    self.data_type_req(k)?
                 };
                 let kt = Rc::new(kt);
                 let dt = Rc::new(match matches!(k.kind, t::TypeKind::String) && k.packed.is_empty() {
@@ -494,13 +489,6 @@ impl Lower {
                         Some(d) => (**d).clone(),
                         None => DataType { kind: if matches!(m.ty.kind, t::TypeKind::Void) { TypeKind::Void } else { TypeKind::String }, signed: None, packed: vec![], line: m.ty.loc },
                     };
-                    // IEEE 1800 7.2.1: the members of a packed struct are integral
-                    if st.packed && matches!(ft.kind, NetKind::Real | NetKind::String) {
-                        return self.err(m.loc, "a member of a packed struct or union must be of an integral type");
-                    }
-                    if st.packed && ft.fields.as_ref().is_some_and(|f| !f.packed) {
-                        return self.err(m.loc, "a member of a packed struct or union cannot be an unpacked struct");
-                    }
                     for d in &m.decls {
                         // (IEEE 1800-2017 7.2.2: members of an unpacked struct only)
                         let default = match &d.init {
@@ -524,9 +512,6 @@ impl Lower {
                         if st.packed {
                             return self.err(d.loc, "a member of a packed struct or union cannot be an unpacked array");
                         }
-                        if matches!(ft.kind, NetKind::Real | NetKind::String) || ft.fields.as_ref().is_some_and(|f| !f.packed) || ft.heap.is_some() || !ft.unpacked.is_empty() {
-                            return self.unsupported(d.loc, "an unpacked struct member array of this element type");
-                        }
                         let (dims, heap) = self.unpacked_dims(&d.dims, d.loc)?;
                         if heap.is_some() {
                             return self.unsupported(d.loc, "a queue or dynamic array as a struct member");
@@ -545,12 +530,6 @@ impl Lower {
                         fields.push((n, at));
                     }
                 }
-                // (nor of one that contains a union)
-                if let Some(loc) = default_at {
-                    if fields.iter().any(|f| f.1.fields.as_ref().is_some_and(|f| f.union)) {
-                        return self.err(loc, "a member of a struct that contains a union cannot have a default value");
-                    }
-                }
                 let dims = self.packed_dims(&ty.packed, ty.loc)?;
                 let kind = if fields.iter().all(|f| f.1.kind == NetKind::Bit) { NetKind::Bit } else { NetKind::Reg };
                 let dt = DataType { kind: TypeKind::Struct(Rc::new(StructType { union: st.union, tagged: st.tagged, packed: st.packed, members })), signed: ty.signed, packed: dims.clone(), line: ty.loc };
@@ -567,27 +546,6 @@ impl Lower {
                     },
                 };
                 let base_dt = et.base.as_ref().map(|b| base.dt.as_deref().cloned().unwrap_or(DataType { kind: TypeKind::Implicit, signed: b.signed, packed: vec![], line: b.loc }));
-                // an integer atom type, or an integer vector type with at most one packed
-                // dimension (IEEE 1800-2017 6.19)
-                if let Some(b) = &et.base {
-                    let integral = matches!(base.kind, NetKind::Reg | NetKind::Wire | NetKind::Bit | NetKind::Integer | NetKind::Int(_) | NetKind::Time);
-                    let why = if !integral || base.class.is_some() {
-                        Some("is not an integer type")
-                    } else if base.fields.is_some() {
-                        Some("is a struct or union")
-                    } else if base.enum_names.is_some() {
-                        Some("is an enum")
-                    } else if !base.unpacked.is_empty() || base.heap.is_some() {
-                        Some("is an array")
-                    } else if base.dims.len() > 1 || (base.int_kind && !b.packed.is_empty()) {
-                        Some("has more than one packed dimension")
-                    } else {
-                        None
-                    };
-                    if let Some(why) = why {
-                        return self.err(b.loc, format!("the base type of an enum {why}"));
-                    }
-                }
                 let mut names = Vec::new();
                 let mut items = Vec::new();
                 for it in &et.items {
@@ -671,11 +629,6 @@ impl Lower {
             }
             t::TypeKind::Named(n) => {
                 // `C #(..)`: a specialization of a parameterized class
-                // (the parameter of `std::mailbox` has a type as default: an untyped mailbox
-                // would take only those values)
-                if n.name == "mailbox" && n.params.is_none() && n.scopes.is_empty() && self.in_class.as_deref() != Some("mailbox") && self.classes.get("mailbox").is_some_and(|c| c.parameterized) {
-                    return self.unsupported(ty.loc, "an untyped mailbox (give its type: `mailbox #(T)`)");
-                }
                 // (`C #(args)`, `C #(args)::T` as written: the compiler makes the
                 // specialization)
                 let spec = match (&n.params, n.scopes.as_slice()) {
@@ -862,10 +815,6 @@ impl Lower {
                 self.qualify_type(&mut t);
                 let (_, mut heaps) = self.unpacked_dims_all(dims, *loc)?;
                 if !heaps.is_empty() {
-                    // (at most two levels: `T a[k1][k2]` is an array of arrays)
-                    if !t.unpacked.is_empty() || t.heap.is_some() || heaps.len() > 2 {
-                        return self.unsupported(*loc, "an array of queues or dynamic arrays");
-                    }
                     item.heap = heaps.clone();
                     self.new_typedefs.push(Rc::new(item));
                     t.heap = Some(heaps.remove(0));
@@ -980,7 +929,7 @@ impl Lower {
         let mut unpacked = if d.dims.is_empty() {
             Vec::new()
         } else {
-            if pt.ty.as_ref().is_none_or(|t| matches!(t.kind, NetKind::Real | NetKind::String)) {
+            if pt.ty.is_none() {
                 return self.unsupported(d.loc, "an unpacked array parameter without an integral data type");
             }
             match self.unpacked_dims(&d.dims, d.loc)? {
@@ -1036,7 +985,8 @@ impl Lower {
             let named = matches!(ty.kind, t::TypeKind::Named(_));
             let t = self.data_type_req(ty)?;
             let range_written = t.decl_parts().2.is_some() && !named;
-            let is_net = t.kind == NetKind::Wire;
+            // (`wire T w`: a net of the type)
+            let is_net = t.kind == NetKind::Wire || net.is_some_and(|n| n != t::NetTypeKw::Interconnect);
             let t = Rc::new(t);
             let dt = Rc::new(DataType::of_sv(&t, ty.loc));
             self.decl_type = Some(t);

@@ -220,13 +220,24 @@ impl<'a> Compiler<'a> {
             TypeKind::Event => plain(Type::Event, vec_packed(vec![], false, false)),
             // (a member of a tagged union without a value: 0 bits)
             TypeKind::Void => {
-                let p = Packed { fields: Some(Rc::new(Fields { union: false, tagged: false, fields: vec![], defaults: vec![] })), two_state: true, ..vec_packed(vec![], false, false) };
+                let p = Packed { fields: Some(Rc::new(Fields { union: false, tagged: false, packed: true, fields: vec![], defaults: vec![] })), two_state: true, ..vec_packed(vec![], false, false) };
                 vec_of(p)
             }
             TypeKind::Struct(st) => {
                 let mut fields = Vec::new();
                 for m in &st.members {
                     let r = self.resolve_dt(&m.ty, sid)?;
+                    let unpacked_struct = r.packed.fields.as_ref().is_some_and(|f| !f.packed);
+                    // IEEE 1800-2017 7.2.1: the members of a packed struct are integral
+                    if st.packed && matches!(r.ty, Type::Real | Type::Str | Type::Class(_) | Type::Event) {
+                        return self.at(m.line, |c| c.err("a member of a packed struct or union must be of an integral type"));
+                    }
+                    if st.packed && (unpacked_struct || !r.unpacked.is_empty() || !r.heap.is_empty()) {
+                        return self.at(m.line, |c| c.err("a member of a packed struct or union cannot be an unpacked struct or array"));
+                    }
+                    if !m.dims.is_empty() && (matches!(r.ty, Type::Real | Type::Str | Type::Class(_) | Type::Event) || unpacked_struct || !r.unpacked.is_empty() || !r.heap.is_empty()) {
+                        return self.at(m.line, |c| c.err("an unpacked struct member array of this element type is not supported"));
+                    }
                     let mut p = r.packed;
                     if !m.dims.is_empty() {
                         // an array member of an unpacked struct: a packed array of its
@@ -241,16 +252,43 @@ impl<'a> Compiler<'a> {
                     }
                     fields.push((m.name.clone(), p));
                 }
+                // (IEEE 1800-2017 7.2.2: no defaults in a struct that contains a union)
+                if let Some(m) = st.members.iter().find(|m| m.default.is_some()) {
+                    if fields.iter().any(|f| f.1.fields.as_ref().is_some_and(|f| f.union)) {
+                        return self.at(m.line, |c| c.err("a member of a struct that contains a union cannot have a default value"));
+                    }
+                }
                 let two_state = fields.iter().all(|x| x.1.two_state);
                 let defaults = st.members.iter().map(|m| m.default.clone()).collect();
-                let f = Fields { union: st.union, tagged: st.tagged, fields, defaults };
+                let f = Fields { union: st.union, tagged: st.tagged, packed: st.packed, fields, defaults };
                 vec_of(Packed { fields: Some(Rc::new(f)), two_state, ..vec_packed(packed, t.signed.unwrap_or(false), false) })
             }
             TypeKind::Enum(et) => {
                 let mut p = match &et.base {
                     None => Packed { two_state: true, ..vec_packed(vec![(31, 0)], true, true) },
                     // (an implicit base: `enum [3:0]`, `enum signed`)
-                    Some(b) => self.resolve_dt(b, sid)?.packed,
+                    Some(b) => {
+                        // an integer atom type, or an integer vector type with at most one
+                        // packed dimension (IEEE 1800-2017 6.19)
+                        let r = self.resolve_dt(b, sid)?;
+                        let why = if !matches!(r.ty, Type::Vec { .. }) || matches!(b.kind, TypeKind::Chandle) {
+                            Some("is not an integer type")
+                        } else if r.packed.fields.is_some() {
+                            Some("is a struct or union")
+                        } else if r.packed.enum_names.is_some() {
+                            Some("is an enum")
+                        } else if !r.unpacked.is_empty() || !r.heap.is_empty() {
+                            Some("is an array")
+                        } else if r.packed.dims.len() > 1 {
+                            Some("has more than one packed dimension")
+                        } else {
+                            None
+                        };
+                        if let Some(why) = why {
+                            return self.at(b.line, |c| c.err(format!("the base type of an enum {why}")));
+                        }
+                        r.packed
+                    }
                 };
                 p.enum_names = Some(et.names.clone());
                 if !packed.is_empty() {
@@ -274,6 +312,9 @@ impl<'a> Compiler<'a> {
                                 return self.err(format!("typedef '{name}': an array of a type parameter's array type is not supported"));
                             }
                             r.param = false;
+                        }
+                        if !td.heap.is_empty() && (!r.unpacked.is_empty() || !r.heap.is_empty() || td.heap.len() > 2) {
+                            return self.err(format!("typedef '{name}': an array of queues or dynamic arrays is not supported"));
                         }
                         own.append(&mut r.unpacked);
                         r.unpacked = own;
@@ -300,6 +341,14 @@ impl<'a> Compiler<'a> {
                             full = name.clone();
                         }
                         self.classes.quiet.set(quiet);
+                        // (the parameter of `std::mailbox` has a type as default: an untyped
+                        // mailbox would take only those values)
+                        if let Some(c) = c.filter(|_| full == "mailbox") {
+                            let ci = &self.classes.list[c as usize];
+                            if !ci.decl.params.is_empty() && ci.name == ci.decl.name && self.enclosing_class_scope(sid).is_none_or(|(_, n)| n != "mailbox") {
+                                return self.err("an untyped mailbox is not supported (give its type: `mailbox #(T)`)");
+                            }
+                        }
                         match c {
                             Some(c) => plain(Type::Class(c), leaf64(Leaf::Bits, false, Some(full))),
                             None => return self.err(format!("unknown type '{full}'")),
@@ -397,6 +446,11 @@ impl<'a> Compiler<'a> {
     /// The declaration type of data type `dt` (of a net: `net`) in scope `sid`.
     pub(crate) fn dt_decl_ty(&mut self, dt: &DataType, net: bool, sid: usize) -> R<DeclTy> {
         let r = self.resolve_dt(dt, sid)?;
+        // (IEEE 1800-2017 6.7.1: a net holds a 4-state integral or real value, or an
+        // unpacked array or struct of them)
+        if net && (matches!(r.ty, Type::Class(_)) || !r.heap.is_empty()) {
+            return self.err("a net cannot be of a class, dynamic array, queue or associative array type");
+        }
         let p = &r.packed;
         let kind = match r.ty {
             Type::Real => NetKind::Real,
@@ -456,6 +510,9 @@ impl<'a> Compiler<'a> {
             return Ok(ParamTy { r: None, integer: false, real: false, string: false, range: None, signed: p.signed, two_state: false });
         };
         let r = self.resolve_dt(t, sid)?;
+        if !p.unpacked.is_empty() && matches!(r.ty, Type::Real | Type::Str) {
+            return self.err("an unpacked array parameter without an integral data type is not supported");
+        }
         let pk = &r.packed;
         let array = !p.unpacked.is_empty() || !r.unpacked.is_empty();
         let integer = matches!(r.ty, Type::Vec { w: 32, .. }) && pk.int_kind && pk.fields.is_none() && pk.dims.len() == 1;

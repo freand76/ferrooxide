@@ -155,7 +155,7 @@ impl<'a> Compiler<'a> {
             HeapKind::Assoc(None) => DynKind::Assoc(KeyKind::Int { w: 64, signed: false }),
             HeapKind::Assoc(Some(k)) => {
                 let r = self.resolve_dt(k, sid)?;
-                if !r.unpacked.is_empty() || !r.heap.is_empty() || r.ty == Type::Real {
+                if !r.unpacked.is_empty() || !r.heap.is_empty() || r.ty == Type::Real || r.packed.fields.as_ref().is_some_and(|f| !f.packed) {
                     return self.err("this associative array key type is not supported");
                 }
                 if r.ty == Type::Str {

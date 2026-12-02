@@ -275,7 +275,7 @@ impl Lower {
                 d.names = self.declarators(&n.decls)?;
                 // (IEEE 1800-2017 6.7.1: a net holds a 4-state integral or real value, or an
                 // unpacked array or struct of them)
-                if self.decl_type.as_ref().is_some_and(|t| t.class.is_some() || t.heap.is_some()) || d.names.iter().any(|x| x.heap.is_some()) {
+                if d.names.iter().any(|x| x.heap.is_some()) {
                     return self.err(n.loc, "a net cannot be of a class, dynamic array, queue or associative array type");
                 }
                 items.push(Item::Decl(d));
