@@ -94,6 +94,13 @@ impl<'a> Compiler<'a> {
                 return Some(c);
             }
         }
+        // `v.name` of an enum variable the lowering did not know the type of (a `with`
+        // iterator): the method call
+        if let ExprKind::Hier(p) = &e.kind {
+            if let Some(c) = self.enum_call(&p.join("."), &[], sid) {
+                return Some(c);
+            }
+        }
         // `inst.obj.p`: a property through a handle in another scope
         if let Some(m) = self.hier_member(e, sid) {
             return Some(m);
@@ -2148,6 +2155,10 @@ impl<'a> Compiler<'a> {
             // a method through a handle in another scope (`inst.obj.m()`)
             if let Some((obj, m)) = self.hier_handle(name, sid) {
                 return self.method_call(&obj, &m, args, sid);
+            }
+            if let Some(mc) = self.enum_call(name, args, sid) {
+                let (v, w, s) = self.self_expr(&mc, sid)?;
+                return Ok((Some(v), w, s));
             }
             if let Some((f, scope)) = self.class_static_method(name, sid) {
                 return self.call_resolved(f, scope, name, None, args, sid);

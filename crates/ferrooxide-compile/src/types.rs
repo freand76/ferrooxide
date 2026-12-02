@@ -337,6 +337,9 @@ impl<'a> Compiler<'a> {
                     if let Some((obj, m)) = self.hier_handle(name, sid) {
                         return self.type_of(&Expr::from(ExprKind::MethodCall(Box::new(obj), m, args.clone())), sid);
                     }
+                    if let Some(mc) = self.enum_call(name, args, sid) {
+                        return self.type_of(&mc, sid);
+                    }
                     if let Some((base, m)) = name.rsplit_once('.').filter(|_| !self.classes.list.is_empty()) {
                         let parts: Vec<String> = base.split('.').map(String::from).collect();
                         if let Some(obj) = self.hier_member(&ExprKind::Hier(parts).into(), sid) {

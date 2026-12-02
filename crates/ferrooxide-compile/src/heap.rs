@@ -116,7 +116,22 @@ impl<'a> Compiler<'a> {
     /// `full`): a 64-bit handle, the empty array.
     pub(crate) fn new_dyn(&mut self, full: String, name: &str, elem: Elem, h: &HeapKind, sid: usize) -> R<u32> {
         let kind = self.dyn_kind(h, sid)?;
-        Ok(self.new_dyn_kind(full, name, elem, kind, sid))
+        let s = self.new_dyn_kind(full, name, elem, kind, sid);
+        // (a key of a struct, enum or class type: the type of `foreach`'s loop variable)
+        if let HeapKind::Assoc(Some(k)) = h {
+            if self.typed_key(k, sid) {
+                self.sigs.assoc_keys.insert(s, (k.clone(), sid));
+            }
+        }
+        Ok(s)
+    }
+
+    /// Key type `k` (in scope `sid`) is a struct, enum or class type.
+    pub(crate) fn typed_key(&mut self, k: &DataType, sid: usize) -> bool {
+        let line = self.line;
+        let r = self.resolve_dt(k, sid);
+        self.line = line;
+        r.is_ok_and(|r| r.packed.fields.is_some() || r.packed.enum_names.is_some() || matches!(r.ty, Type::Class(_)))
     }
 
     /// The kind of an array dimension (an associative array's key type evaluated in `sid`).

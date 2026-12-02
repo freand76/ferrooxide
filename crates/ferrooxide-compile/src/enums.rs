@@ -198,6 +198,12 @@ impl<'a> Compiler<'a> {
 
     /// The enum type of `e`.
     pub(crate) fn enum_of(&mut self, e: &Expr, sid: usize) -> R<EnumOf> {
+        // (`v.next` of an enum variable the lowering did not know the type of)
+        if let ExprKind::Call(name, args) = &e.kind {
+            if let Some(mc) = self.enum_call(name, args, sid) {
+                return self.enum_of(&mc, sid);
+            }
+        }
         // an enum method of a type parameter's enum variable that gives a value of it
         if let ExprKind::MethodCall(o, m, _) = &e.kind {
             if matches!(m.as_str(), "first" | "last" | "next" | "prev") {
@@ -533,3 +539,21 @@ impl<'a> Compiler<'a> {
     }
 }
 
+impl<'a> Compiler<'a> {
+    /// A call `v.m` (or `a.b.v.m`) of enum method `m` of an enum variable the lowering did
+    /// not know the type of (a `foreach` loop variable of an enum key): the method call.
+    pub(crate) fn enum_call(&self, name: &str, args: &[Expr], sid: usize) -> Option<Expr> {
+        let (base, m) = name.rsplit_once('.')?;
+        if !["first", "last", "num", "next", "prev", "name"].contains(&m) {
+            return None;
+        }
+        let parts: Vec<String> = base.split('.').map(String::from).collect();
+        let (sym, e) = if parts.len() == 1 {
+            (self.lookup(base, sid)?, ExprKind::Ident(base.to_string()))
+        } else {
+            (self.lookup_hier(&parts, sid)?, ExprKind::Hier(parts))
+        };
+        let Sym::Sig(s) = sym else { return None };
+        self.enums.sigs.contains_key(&s).then(|| ExprKind::MethodCall(Box::new(e.into()), m.to_string(), args.to_vec()).into())
+    }
+}

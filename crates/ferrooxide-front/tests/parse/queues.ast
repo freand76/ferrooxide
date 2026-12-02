@@ -17,17 +17,10 @@ module top ();
     q[$] = q[($ - 1)];
     q.push_back(2);
     t = f(q);
-    begin
-      automatic var int i;
-      for (i = 0; (i < q.size()); i = (i + 1))
-        b.push_front(q[i]);
-    end
-    begin
-      automatic var string k;
-      automatic var int k$ok;
-      for (k$ok = aa.first(k); k$ok; k$ok = aa.next(k))
-        aa[k] = aa.num();
-    end
+    foreach (q[i])
+      b.push_front(q[i]);
+    foreach (aa[k])
+      aa[k] = aa.num();
   end
 endmodule
 package $unit ();

@@ -1344,16 +1344,6 @@ impl Lower {
         }
     }
 
-    /// The (left, right) bounds of every dimension of a declared name: unpacked first.
-    pub(crate) fn var_dims(&self, name: &str) -> Option<Vec<(Expr, Expr)>> {
-        let (t, unpacked) = self.vars.get(name)?;
-        let mut dims = unpacked.clone();
-        dims.extend(t.dims.iter().cloned());
-        if t.has_struct() {
-            dims.push((sub(t.leaf_width(), num(1)), num(0)));
-        }
-        Some(dims)
-    }
 }
 
 /// The definition of a forward-declared type later in the scope.

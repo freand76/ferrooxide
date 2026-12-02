@@ -32,11 +32,8 @@ module top (clk);
       i = (i + 2);
     end
   initial begin
-    begin
-      automatic var int k;
-      for (k = 0; ((0 >= (2 - 1)) ? (k >= (2 - 1)) : (k <= (2 - 1))); k = ((0 >= (2 - 1)) ? (k - 1) : (k + 1)))
-        arr[k] = '0;
-    end
+    foreach (arr[k])
+      arr[k] = '0;
     begin
       automatic var int j;
       for (j = 0; (j < $size(arr)); j = (j + 1)) begin

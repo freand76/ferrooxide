@@ -176,33 +176,9 @@ impl Lower {
                 };
                 let arr = self.expr(base)?;
                 let depth = self.iters.len();
-                // the iterator's type, for its members and methods: the element type of an
-                // array variable (otherwise none: members are resolved in elaboration)
-                let it = format!("$it{depth}");
-                let elem = match &arr.kind {
-                    ExprKind::Ident(n) => match self.vars.get(n) {
-                        // a queue or dynamic array (`heap`), a fixed-size array (one dimension)
-                        Some((t, u)) if t.heap.is_some() && u.is_empty() => {
-                            let mut t = (**t).clone();
-                            t.heap = None;
-                            Some((Rc::new(t), vec![]))
-                        }
-                        Some((t, u)) if t.heap.is_none() && u.len() == 1 => Some((t.clone(), vec![])),
-                        _ => None,
-                    },
-                    _ => None,
-                };
-                let saved = match elem {
-                    Some(t) => self.vars.insert(it.clone(), t),
-                    None => self.vars.remove(&it),
-                };
                 self.iters.push(iter);
                 let with = self.expr(we);
                 self.iters.pop();
-                match saved {
-                    Some(v) => self.vars.insert(it, v),
-                    None => self.vars.remove(&it),
-                };
                 ExprKind::ArrayWith { arr: Box::new(arr), method: m.clone(), depth, with: Box::new(with?) }.into()
             }
             t::ExprKind::SysCall { name, args, .. } => self.sys_call(name, args, loc)?,
@@ -1082,12 +1058,17 @@ impl Lower {
         let (parts, k) = self.hier_tail(&name, ops)?;
         if parts.len() > 1 {
             if let Some((Op::Call(a, l), rest)) = ops[k..].split_first() {
-                // hierarchical function call: inst.f(args)
+                // hierarchical function call: inst.f(args) (`v.next().name()`: a method of
+                // its result, whose type the compiler knows)
                 let args = self.call_args(a)?;
+                let call: Expr = ExprKind::Call(parts.join("."), args).into();
+                if matches!(rest.first(), Some(Op::Member(..))) {
+                    return self.call_rest(call, rest, lvalue, *l);
+                }
                 if !rest.is_empty() {
                     return self.unsupported(*l, "a select of a call");
                 }
-                return Ok(ExprKind::Call(parts.join("."), args).into());
+                return Ok(call);
             }
             return self.selects(ExprKind::Hier(parts).into(), &ops[k..]);
         }

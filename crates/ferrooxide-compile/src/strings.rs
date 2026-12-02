@@ -295,6 +295,9 @@ impl<'a> Compiler<'a> {
                 return self.str_method_call(o, m, args, sid);
             }
             ExprKind::Call(name, args) => {
+                if let Some(mc) = self.enum_call(name, args, sid) {
+                    return self.str_expr(&mc, sid);
+                }
                 if let Some((base, m)) = self.str_method(name, sid) {
                     if STR_METHODS.contains(&m) {
                         return self.str_method_call(&base, m, args, sid);

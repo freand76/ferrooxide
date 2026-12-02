@@ -221,9 +221,12 @@ machinery must not assume static targets only (A3).
       `type(e)` and `$typename`, with unpacked dimensions and the 2-state rule of 11.8.1;
       a variable or port declared after the parameter that asks is read from its
       declaration). Fixes `$size(c[1])` of a multi-dimensional array and queries of
-      vector properties with their declared range. Left: `foreach` and the `with`
-      iterator's type (the compiler's `foreach` already covers what the lowering does not
-      see), pattern matching (`matches.rs`: needs its own AST nodes so the compiler takes
+      vector properties with their declared range. `foreach` is the compiler's for
+      every array (packed dimensions, strings, the loop variable of a struct, enum or
+      class key typed from `Sigs::assoc_keys`); the lowering no longer types `with`
+      iterators or loop variables: the compiler takes `v.m` / `v.m()` of an enum
+      variable as its method (`enum_call`) and `h.p` of a handle as a property. Left:
+      pattern matching (`matches.rs`: needs its own AST nodes so the compiler takes
       the tagged union's members from the type), the member/hierarchy/method dispatch
       in `chain` (with slice 7), `struct_defaults`; then `vars` and `expr_type` go.
    7. **Class name resolution.** Inside a class, an unqualified name is looked up in the

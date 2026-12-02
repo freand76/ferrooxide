@@ -46,6 +46,9 @@ fn assign(n: &str, rhs: Expr, line: Loc) -> Stmt {
 
 impl<'a> Compiler<'a> {
     pub(crate) fn foreach(&mut self, array: &Expr, vars: &[Option<String>], body: &Stmt, line: Loc, sid: usize) -> R<()> {
+        // (`h.p`: a property through a handle the lowering did not know is one)
+        let member = self.hier_member(array, sid);
+        let array = member.as_ref().unwrap_or(array);
         let st = self.foreach_dims(array, array, vars, body, line, sid)?;
         self.stmt(&st, sid)
     }
@@ -105,10 +108,11 @@ impl<'a> Compiler<'a> {
                 // the loop variable has the key's type; `ok` the result of first/next
                 let ok = format!("{v}$ok");
                 let call = |m: &str| -> Expr { ExprKind::MethodCall(Box::new(sub.clone()), m.into(), vec![ExprKind::Ident(v.clone()).into()]).into() };
+                let typed = self.struct_key(probe, sid);
                 let kd = match key {
-                    _ if self.struct_key(probe, sid).is_some() => {
+                    _ if typed.is_some() => {
                         let names = vec![Declarator { name: v.to_string(), dims: vec![], heap: None, inner: vec![], init: None, line }];
-                        Decl::var((*self.struct_key(probe, sid).unwrap()).clone(), names, true, line)
+                        Decl::var((*typed.unwrap()).clone(), names, true, line)
                     }
                     rt::KeyKind::Str => var_decl(NetKind::String, false, None, v, line),
                     rt::KeyKind::Int { w, signed } => var_decl(NetKind::Reg, signed, Some((num(w as i64 - 1), num(0))), v, line),
@@ -126,9 +130,19 @@ impl<'a> Compiler<'a> {
         Ok(Stmt::Block { name: None, decls, imports: vec![], params: vec![], typedefs: vec![], stmts: vec![lp], fork: None })
     }
 
-    /// The struct or class key type of the associative array property `e` (`obj.p`), if it
-    /// has one.
+    /// The struct, enum or class key type of the associative array `e` (a variable, a
+    /// property `obj.p`), if it has one.
     fn struct_key(&mut self, e: &Expr, sid: usize) -> Option<Rc<DataType>> {
+        let var = match &e.kind {
+            ExprKind::Ident(n) => self.lookup(n, sid),
+            ExprKind::Hier(p) => self.lookup_hier(p, sid),
+            _ => None,
+        };
+        if let Some(Sym::Sig(s)) = var {
+            // (in a scope where it means the same: the variable's own)
+            let (k, ks) = self.sigs.assoc_keys.get(&s)?.clone();
+            return (ks == sid || self.key_visible(&k, ks, sid)).then_some(k);
+        }
         // (a property named in a method: through `this`)
         let this = self.this_member(e, sid);
         let e = this.as_ref().unwrap_or(e);
@@ -145,7 +159,7 @@ impl<'a> Compiler<'a> {
                     let Some(HeapKind::Assoc(Some(k))) = &n.heap else { return None };
                     let k = k.clone();
                     let r = self.resolve_dt(&k, scope).ok()?;
-                    return (r.packed.fields.is_some() || matches!(r.ty, Type::Class(_))).then_some(k);
+                    return (r.packed.fields.is_some() || r.packed.enum_names.is_some() || matches!(r.ty, Type::Class(_))).then_some(k);
                 }
             }
             c = base?;
@@ -179,11 +193,29 @@ impl<'a> Compiler<'a> {
                 }
             }
         }
+        // a packed dimension (of a vector, or after the unpacked ones)
+        if let Some((dims, _)) = self.query_dims(e, sid)? {
+            if let Some(&(left, right)) = dims.first() {
+                return Ok(Dim::Fixed { left, right });
+            }
+        }
         match self.type_of(e, sid)? {
             Type::Dyn { kind: DynKind::Queue(_) | DynKind::Darray, .. } => Ok(Dim::Sized("size")),
             Type::Str => Ok(Dim::Sized("len")),
             Type::Dyn { kind: DynKind::Assoc(k), .. } => Ok(Dim::Assoc(k)),
             _ => self.err("foreach over this expression (no unpacked array) is not supported"),
+        }
+    }
+
+    /// Key type `k` of scope `ks` means the same in scope `sid` (its names resolve to the
+    /// same types).
+    fn key_visible(&mut self, k: &DataType, ks: usize, sid: usize) -> bool {
+        let line = self.line;
+        let (a, b) = (self.resolve_dt(k, ks), self.resolve_dt(k, sid));
+        self.line = line;
+        match (a, b) {
+            (Ok(a), Ok(b)) => crate::types::same_packed(&a.packed, &b.packed) && a.ty == b.ty,
+            _ => false,
         }
     }
 }

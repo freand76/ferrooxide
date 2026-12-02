@@ -433,6 +433,9 @@ pub(crate) struct Sigs {
     pub(crate) has_struct_values: bool,
     /// some queue or dynamic array exists (`q.size` needs the rewrite in `md_norm`)
     pub(crate) has_dyn: bool,
+    /// associative array variables with a struct, enum or class key: the key type as
+    /// written and the scope it is resolved in
+    pub(crate) assoc_keys: HashMap<u32, (Rc<DataType>, usize)>,
     /// the arrays that are elements of arrays (`Elem::nested`): their kind and element type
     pub(crate) nested: Vec<(types::DynKind, types::Elem)>,
     /// the arrays holding arrays elements of which are being changed (`DynHome::Elem`)
