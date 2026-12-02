@@ -274,9 +274,10 @@ machinery must not assume static targets only (A3).
       arguments as written) and the compiler specializes it where it resolves the type
       (`Compiler::specialize`); a typedef of one is specialized with its scope's
       specializations (`spec_typedefs`, for `T::f()` / `D::T::x`). Base classes too
-      (`ClassDecl::base_params`, specialized in the class's scope). Left: the
-      specializations in expressions (`C #(..)::x`, `C #(..)::f()`, typed `new`), interface
-      classes, `C #(..)::T`, then `despec` and the lowering's names `C#n` go.
+      (`ClassDecl::base_params`, specialized in the class's scope), and interface classes
+      (`ClassDecl::interfaces`). Left: the specializations in expressions (`C #(..)::x`,
+      `C #(..)::f()`, typed `new`), `C #(..)::T`, then `despec` and the lowering's names
+      `C#n` go.
    9. **Packages and `$unit`.** Packages are compiler scopes read from `Item::Package`
       (no `pkg_modules`), `$unit` is one scope that modules import (no copies of
       `unit_items` into each module); imports, exports and the 26.3 wildcard rule

@@ -667,6 +667,13 @@ impl Printer {
                         let _ = write!(head, "({})", list(a));
                     }
                 }
+                if !c.interfaces.is_empty() {
+                    let v: Vec<String> = c.interfaces.iter().map(|(n, ps)| match ps {
+                        Some(ps) => format!("{n} #({})", ps.iter().map(conn).collect::<Vec<_>>().join(", ")),
+                        None => n.clone(),
+                    }).collect();
+                    let _ = write!(head, " implements {}", v.join(", "));
+                }
                 self.line(format!("{head};"));
                 self.ind += 1;
                 for p in &c.params {

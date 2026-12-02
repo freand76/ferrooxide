@@ -308,7 +308,16 @@ impl Lower {
         let mut inherited: HashMap<String, (String, String)> = HashMap::new();
         let mut conflicts: Vec<(String, String, String)> = Vec::new();
         for n in iface_refs {
-            let (b, bname) = self.class_ref(n, c.loc, "interface class")?;
+            let (b, mut bname) = self.class_ref(n, c.loc, "interface class")?;
+            let mut params = None;
+            if let (Some(ps), [] | [t::NamePart { params: None, .. }]) = (&n.params, n.scopes.as_slice()) {
+                let mut v = Vec::new();
+                for p in ps {
+                    v.push(self.spec_conn(p, true)?);
+                }
+                params = Some(Rc::new(v));
+                bname = n.scopes.iter().map(|s| s.name.as_str()).chain([n.name.as_str()]).collect::<Vec<_>>().join("::");
+            }
             if !b.interface {
                 let what = if c.interface { "extends" } else { "implements" };
                 return self.err(c.loc, format!("class '{name}' {what} '{}', which is not an interface class", n.name));
@@ -329,7 +338,7 @@ impl Lower {
                 // (an abstract class may leave methods to a derived class)
                 names.methods.extend(b.methods.iter().cloned());
             }
-            interfaces.push(bname);
+            interfaces.push((bname, params));
         }
         for (k, (o, _)) in inherited {
             names.origins.entry(k).or_insert(o);

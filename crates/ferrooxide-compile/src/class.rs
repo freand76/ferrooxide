@@ -304,8 +304,12 @@ impl<'a> Compiler<'a> {
         // (known while the class is declared: `type_name_in`)
         self.classes.list[id as usize].base = base;
         let mut ifaces = Vec::new();
-        for i in &c.interfaces {
-            match self.find_class(i, scope) {
+        for (i, ps) in &c.interfaces {
+            let found = match ps {
+                Some(ps) => Some(self.specialize(i, ps, scope)?),
+                None => self.find_class(i, scope),
+            };
+            match found {
                 None => return self.err(format!("unknown interface class '{i}'")),
                 // (a specialization whose declaration waits: declared now)
                 Some(x) if self.classes.list[x as usize].scope == UNDECLARED && self.classes.pending_bodies.iter().any(|p| p.0 == x) => {

@@ -654,7 +654,8 @@ pub struct ClassDecl {
     /// an interface class (IEEE 1800-2017 8.26): pure virtual methods, types and parameters
     pub interface: bool,
     /// the interface classes the class implements (an interface class: extends)
-    pub interfaces: Vec<String>,
+    /// (with parameter values as written, `I #(..)`: specialized in the class's scope)
+    pub interfaces: Vec<(String, Option<std::rc::Rc<Vec<Conn>>>)>,
     /// properties (each object has its own), with their initializers
     pub props: Vec<Decl>,
     /// the static properties (`Item::Decl`): declared in the class's scope (of each

@@ -1,0 +1,40 @@
+module t ();
+  // imports $unit
+  initial begin
+    var Counter #(4) c = new();
+    var Source #(type(logic[3:0])) s = c;
+    var logic[3:0] a, b;
+    a = s.get();
+    b = s.get();
+    if ((((a == 0) && (b == 1)) && ($bits(s.get()) == 4)))
+      $display("PASSED");
+    else
+      $display("FAILED: %0d %0d", a, b);
+  end
+  // specialization Counter#2 = Counter #(4)
+  // specialization Source#3 = Source #(type(reg [3:0]))
+endmodule
+package $unit ();
+  virtual class Source;
+    // parameter port
+    parameter type T = int;
+    // virtual
+    function automatic T get;
+      begin
+      end
+    endfunction
+  endclass
+  class Counter implements Source #(type(logic[(W - 1):0]));
+    // parameter port
+    parameter int W = 8;
+    // specialization Source#1 = Source #(type(reg [(W - 1):0]))
+    var logic[(W - 1):0] n = '1;
+    // virtual
+    function automatic logic[(W - 1):0] get;
+      begin
+        n = (n + 1);
+        return n;
+      end
+    endfunction
+  endclass
+endpackage
