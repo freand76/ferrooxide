@@ -439,6 +439,7 @@ impl<'a> Compiler<'a> {
     pub(crate) fn port_widths(&mut self, m: &'a Module, overrides: &[(Option<String>, PVal)]) -> R<HashMap<String, u32>> {
         let saved = std::mem::replace(&mut self.file, m.file.clone());
         let sid = self.new_scope(format!("$ports.{}", m.name), None, m.file.clone());
+        self.scopes[sid].imports = m.imports.iter().filter_map(|n| self.hier.pkg_scopes.get(n).copied()).collect();
         for it in &m.items {
             if let Item::Subroutine(f) = it {
                 self.scopes[sid].funcs.insert(f.name.clone(), f);
@@ -448,17 +449,15 @@ impl<'a> Compiler<'a> {
         let mut w = HashMap::new();
         for it in &m.items {
             if let Item::Decl(d) = it {
-                let pw = match d.kind() {
+                if d.kind() == NetKind::Genvar || !d.names.iter().any(|dl| m.ports.contains(&dl.name)) {
+                    continue;
+                }
+                let t = self.decl_ty(d, sid)?;
+                let pw = match t.kind {
                     NetKind::Integer => Some(32),
-                    NetKind::Int(n) if d.range().is_none() => Some(n),
+                    NetKind::Int(n) if t.range.is_none() => Some(n),
                     NetKind::Real | NetKind::Time => Some(64),
-                    _ => match &d.range() {
-                        Some(r) => {
-                            let (a, b) = self.range_vals(&Some(r.clone()), sid)?;
-                            Some(((a - b).abs() + 1) as u32)
-                        }
-                        None => None,
-                    },
+                    _ => t.range.map(|(a, b)| ((a - b).abs() + 1) as u32),
                 };
                 for dl in &d.names {
                     if m.ports.contains(&dl.name) {

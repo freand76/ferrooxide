@@ -406,7 +406,7 @@ impl<'a> Compiler<'a> {
         }
         if let Some(t) = Some(&f.ret_ty).filter(|t| t.heap.is_some()) {
             let w = self.const_int(&t.width(), fs)? as u32;
-            let elem = self.elem_for(t.kind, w, t.signed, Some(t), fs)?;
+            let elem = self.elem_for(t.kind, w, t.signed, t.class.as_deref(), fs)?;
             let kind = self.dyn_kind(t.heap.as_ref().unwrap(), fs)?;
             return Ok(Type::Dyn { kind, elem });
         }
@@ -444,30 +444,18 @@ impl<'a> Compiler<'a> {
         })
     }
 
-    /// `f` with the types its arguments and result take from type parameters resolved in
-    /// scope `sid` (kind, sign and ranges of the type, as declarations of a module); `f`
-    /// itself where it uses none.
+    /// `f` with the type its result takes from a type parameter resolved in scope `sid`;
+    /// `f` itself where it uses none (its declarations resolve their types themselves).
     pub(crate) fn subr_resolved(&mut self, f: &'a SubroutineDecl, sid: usize) -> R<&'a SubroutineDecl> {
-        let ret_param = f.ret_ty.param.is_some();
-        if !ret_param && !f.decls.iter().any(|d| d.type_param().is_some()) {
+        if f.ret_ty.param.is_none() {
             return Ok(f);
         }
         let mut g = f.clone();
-        if ret_param {
-            let r = self.resolve_type(&f.ret_ty, sid)?;
-            if r.kind == NetKind::Event {
-                return self.err("a function returning an event is not supported");
-            }
-            g.ret_ty = Rc::new(r);
+        let r = self.resolve_type(&f.ret_ty, sid)?;
+        if r.kind == NetKind::Event {
+            return self.err("a function returning an event is not supported");
         }
-        for d in &mut g.decls {
-            let Some(tp) = d.type_param().map(str::to_string) else { continue };
-            let Some(Sym::Type(t)) = self.lookup(&tp, sid) else {
-                return self.err(format!("'{tp}' is not a type"));
-            };
-            // (with the declaration's own packed dimensions: `input T [3:0] v`)
-            d.ty = if d.ty.dims.is_empty() { t } else { Rc::new(self.resolve_type(&d.ty, sid)?) };
-        }
+        g.ret_ty = Rc::new(r);
         Ok(Box::leak(Box::new(g)))
     }
 }

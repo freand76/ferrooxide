@@ -126,7 +126,10 @@ impl Lower {
     fn match_var(&mut self, name: &str, ty: Rc<SvType>, loc: t::Loc) -> Result<Decl> {
         self.spec_count += 1;
         let tn = format!("pattern_type${}", self.spec_count);
-        let ty_dt = ty.dt.clone();
+        let mut ty_dt = ty.dt.clone();
+        if ty_dt.is_none() {
+            ty_dt.0 = DataType::of_kind(&ty, loc).map(Rc::new);
+        }
         self.types.insert(tn.clone(), ty);
         let named = t::Name { scopes: vec![], name: tn, params: None, loc };
         let dt = t::DataType { kind: t::TypeKind::Named(Box::new(named)), signed: None, packed: vec![], loc };

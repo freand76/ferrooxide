@@ -42,7 +42,7 @@ impl<'a> Compiler<'a> {
                 self.line = dl.line;
                 let lines = format!("lines {} and {}", p.line.line.min(v.line.line), p.line.line.max(v.line.line));
                 // (IEEE 1800-2017 23.2.2.3: an inout port of a module is a net)
-                if !subroutine && p.dir == Some(Dir::Inout) && v.kind() != NetKind::Wire && !v.real_net {
+                if !subroutine && p.dir == Some(Dir::Inout) && !v.is_net() && !v.real_net {
                     return self.err(format!("inout port '{}' cannot be a variable", dl.name));
                 }
                 if p.explicit_kind {
@@ -51,24 +51,23 @@ impl<'a> Compiler<'a> {
                         dl.name
                     ));
                 }
-                if p.type_param().is_some() || v.type_param().is_some() || !p.range_written {
+                if !p.range_written {
                     continue; // (a range on the net only: the scalar port check)
                 }
-                // (ranges that cannot be evaluated here, e.g. with a subroutine's own
-                // parameters, are not compared)
-                let same = v.range_written && {
-                    let mut ranges = |d: &Decl| -> Option<Vec<(i64, i64)>> {
-                        let mut r = Vec::new();
-                        for (a, b) in d.range().iter().chain(d.packed()) {
-                            r.push((self.const_int(a, sid).ok()?, self.const_int(b, sid).ok()?));
-                        }
-                        Some(r)
-                    };
-                    match (ranges(p), ranges(v)) {
-                        (Some(a), Some(b)) => a == b,
+                // (types that cannot be resolved here, e.g. with a subroutine's own
+                // parameters, are not compared; nor those of type parameters)
+                let saved = self.line;
+                let (tp, tv) = (self.decl_ty(p, sid).ok(), self.decl_ty(v, sid).ok());
+                self.line = saved;
+                if tp.as_ref().is_some_and(|t| t.r.param) || tv.as_ref().is_some_and(|t| t.r.param) {
+                    continue;
+                }
+                let ranges = |t: &crate::resolve::DeclTy| -> Vec<(i64, i64)> { t.range.iter().chain(&t.packed).copied().collect() };
+                let same = v.range_written
+                    && match (tp, tv) {
+                        (Some(a), Some(b)) => ranges(&a) == ranges(&b),
                         _ => true,
-                    }
-                };
+                    };
                 if !same {
                     return self.err(format!("port '{}': its declarations ({lines}) have different ranges", dl.name));
                 }
@@ -98,8 +97,8 @@ impl<'a> Compiler<'a> {
             let written = if f.decls_written.is_empty() { &f.decls } else { &f.decls_written };
             self.check_redeclared(written.iter(), true, sid)?;
             for (n, l) in &f.scalar_vec_ports {
-                let Some((a, b)) = f.decls.iter().find(|d| d.dir.is_some() && d.names.iter().any(|x| &x.name == n)).and_then(|d| d.range()) else { continue };
-                let (a, b) = (self.const_int(&a, sid)?, self.const_int(&b, sid)?);
+                let Some(d) = f.decls.iter().find(|d| d.dir.is_some() && d.names.iter().any(|x| &x.name == n)) else { continue };
+                let Some((a, b)) = self.decl_ty(d, sid)?.range else { continue };
                 self.scalar_port(n, *l, a, b)?;
             }
         }

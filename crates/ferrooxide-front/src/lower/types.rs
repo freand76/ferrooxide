@@ -694,7 +694,7 @@ impl Lower {
                         }
                     }
                 }
-                let dt = DataType { kind: TypeKind::Enum(Rc::new(EnumType { base: base_dt, names: (*names).clone() })), signed: ty.signed, packed: vec![], line: ty.loc };
+                let dt = DataType { kind: TypeKind::Enum(Rc::new(EnumType { base: base_dt, names: names.clone() })), signed: ty.signed, packed: vec![], line: ty.loc };
                 t.enum_names = Some(names);
                 // dimensions after the enum are outer to its base type's
                 let mut outer = self.packed_dims(&ty.packed, ty.loc)?;

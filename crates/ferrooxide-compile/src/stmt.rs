@@ -618,56 +618,26 @@ impl<'a> Compiler<'a> {
                     self.declare_typedefs(typedefs, b);
                     self.code.block_scopes.insert((sid, st as *const Stmt), b);
                     for d in decls {
-                        // (of a type given by a type parameter: the type it has here)
-                        let orig = d;
-                        let resolved;
-                        let d = if d.ty.param.is_some() {
-                            resolved = ferrooxide_front::ast::Decl { ty: std::rc::Rc::new(self.resolve_type(&d.ty, b)?), ..d.clone() };
-                            &resolved
-                        } else {
-                            d
-                        };
-                        let (mut m, mut l) = self.range_vals(&d.range(), b)?;
-                        let mut signed = d.signed();
-                        let kind = match d.kind() {
-                            NetKind::Integer => {
-                                (m, l) = (31, 0);
-                                signed = true;
-                                SigKind::Integer
-                            }
-                            NetKind::Int(n) => {
-                                if d.range().is_none() {
-                                    (m, l) = (n as i64 - 1, 0);
-                                }
-                                SigKind::Integer
-                            }
-                            NetKind::Time | NetKind::Real | NetKind::String | NetKind::Class => {
-                                (m, l) = (63, 0);
-                                SigKind::Reg
-                            }
+                        if self.r4.check {
+                            self.r4check_kind(d, b);
+                        }
+                        let t = self.decl_ty(d, b)?;
+                        let dk = t.kind;
+                        let kind = match dk {
+                            NetKind::Integer | NetKind::Int(_) => SigKind::Integer,
                             _ => SigKind::Reg,
                         };
-                        let is_real = d.kind() == NetKind::Real;
+                        let is_real = dk == NetKind::Real;
                         // packed dimensions: one flat vector [W-1:0], the dimensions kept
-                        let mut pk: Option<Vec<(i64, i64)>> = None;
-                        if !d.packed().is_empty() {
-                            let mut dims = vec![(m, l)];
-                            for (a, b2) in d.packed() {
-                                dims.push((self.const_int(a, b)?, self.const_int(b2, b)?));
-                            }
-                            let w: i64 = dims.iter().map(|(x, y)| (x - y).abs() + 1).product();
-                            (m, l) = (w - 1, 0);
-                            pk = Some(dims);
-                        }
+                        let (m, l, signed, pk) = t.var_vector();
                         let w = ((m - l).abs() + 1) as u32;
-                        let layout = self.layout_for(Some(&d.ty), b)?;
-                        self.r4check_decl(d, layout.as_ref(), b);
+                        let layout = t.layout();
                         // a `static` variable of a subroutine's block: one for all calls (not in
                         // a constant function call, which starts afresh)
                         let shared = d.static_ && self.subr.inline_stack.last().is_some_and(|f| !f.2 .1.ends_with("$const"));
                         // (in an automatic subroutine, block variables are automatic too)
                         let in_auto = !d.static_ && self.subr.inline_stack.last().is_some_and(|f| f.2 .1.contains('#'));
-                        for dl in &orig.names {
+                        for dl in &d.names {
                             let key = (self.subr.inline_stack.last().map_or(0, |f| f.2 .0), dl as *const Declarator);
                             if shared {
                                 if let Some(&s) = self.subr.static_vars.get(&key) {
@@ -680,11 +650,11 @@ impl<'a> Compiler<'a> {
                                     return self.err(format!("'{}': a static queue or dynamic array in a subroutine's block is not supported", dl.name));
                                 }
                                 // a queue or dynamic array
-                                let elem = self.elem_for(d.kind(), w, signed, Some(&*d.ty), b)?;
+                                let elem = self.elem_for(dk, w, signed, t.class_name(), b)?;
                                 let elem = self.nest_elem(elem, &dl.inner, b)?;
                                 let s = self.new_dyn(format!("{path}.{}", dl.name), &dl.name, elem, h, b)?;
                                 self.dyn_layout(s, layout.as_ref());
-                                self.dyn_enum(s, Some(&d.ty), b);
+                                self.dyn_enum(s, &t.r.packed, b);
                                 if d.automatic || in_auto {
                                     self.sigs.automatic.insert(s);
                                 }
@@ -739,18 +709,18 @@ impl<'a> Compiler<'a> {
                             if is_real {
                                 self.mark_real(s);
                             }
-                            if d.kind() == NetKind::String {
+                            if dk == NetKind::String {
                                 self.mark_string(s);
                             }
-                            if d.kind() == NetKind::Event {
+                            if dk == NetKind::Event {
                                 self.zero_init(s);
                             }
-                            if d.kind() == NetKind::Class {
-                                let c = self.class_of_decl(d, b)?;
+                            if dk == NetKind::Class {
+                                let c = self.class_named(t.class_name().unwrap_or_default(), b)?;
                                 self.sigs.types[s as usize] = Type::Class(c);
                                 self.zero_init(s);
                             }
-                            self.mark_two_state(s, d.kind());
+                            self.mark_two_state(s, dk);
                             self.scopes[b].syms.insert(dl.name.clone(), Sym::Sig(s));
                             self.set_layout(s, &dl.name, layout.clone(), b)?;
                             if shared {
@@ -761,7 +731,7 @@ impl<'a> Compiler<'a> {
                                 let hi = lo + rt::words(i.width) * i.depth.max(1);
                                 self.subr.static_mem.push((lo, hi));
                                 if let Some(init) = &dl.init {
-                                    self.decl_init(init, s, kind, d.kind(), is_real, depth, w, None, None, &dl.name, b)?;
+                                    self.decl_init(init, s, kind, dk, is_real, depth, w, None, None, &dl.name, b)?;
                                 }
                                 continue;
                             }
@@ -771,7 +741,7 @@ impl<'a> Compiler<'a> {
                             // allow, is set at each entry)
                             if let Some(init) = dl.init.as_ref().filter(|_| d.static_ && !self.sigs.automatic.contains(&s)) {
                                 if self.is_const(init, b) && !matches!(self.sig_type(s), Type::Class(_) | Type::Dyn { .. } | Type::Event) {
-                                    self.decl_init(init, s, kind, d.kind(), is_real, depth, w, None, None, &dl.name, b)?;
+                                    self.decl_init(init, s, kind, dk, is_real, depth, w, None, None, &dl.name, b)?;
                                 } else {
                                     let line = self.line;
                                     self.push_init(Job::Init { lhs: ExprKind::Ident(dl.name.clone()).into(), rhs: init.clone(), scope: b, line });

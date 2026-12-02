@@ -128,6 +128,36 @@ pub struct DataType {
 
 pub use crate::syntax::tree::{IntKw, RealKw};
 
+impl DataType {
+    /// The type as written of a plain type the lowering made (`SvType::flat`: a kind, sign
+    /// and packed dimensions); None for others.
+    pub fn of_kind(t: &crate::lower::SvType, line: Loc) -> Option<DataType> {
+        if t.fields.is_some() || t.param.is_some() || t.class.is_some() || t.enum_names.is_some() || !t.unpacked.is_empty() || t.heap.is_some() {
+            return None;
+        }
+        let k = |k| TypeKind::Int(k);
+        let (kind, packed) = match t.kind {
+            NetKind::Wire => (TypeKind::Implicit, t.dims.clone()),
+            NetKind::Reg => (k(IntKw::Logic), t.dims.clone()),
+            NetKind::Bit => (k(IntKw::Bit), t.dims.clone()),
+            NetKind::Real => (TypeKind::Real(RealKw::Real), vec![]),
+            NetKind::String => (TypeKind::String, vec![]),
+            NetKind::Event => (TypeKind::Event, vec![]),
+            // (an integer kind with a range of its own: a vector)
+            NetKind::Int(_) if !t.int_kind => (k(IntKw::Bit), t.dims.clone()),
+            NetKind::Integer | NetKind::Time if !t.int_kind => (k(IntKw::Logic), t.dims.clone()),
+            NetKind::Integer => (k(IntKw::Integer), vec![]),
+            NetKind::Time => (k(IntKw::Time), vec![]),
+            NetKind::Int(8) => (k(IntKw::Byte), vec![]),
+            NetKind::Int(16) => (k(IntKw::Shortint), vec![]),
+            NetKind::Int(32) => (k(IntKw::Int), vec![]),
+            NetKind::Int(64) => (k(IntKw::Longint), vec![]),
+            _ => return None,
+        };
+        Some(DataType { kind, signed: Some(t.signed), packed, line })
+    }
+}
+
 #[derive(Debug, Clone)]
 pub enum TypeKind {
     /// no type keyword (only signing and/or packed dimensions, or nothing)
@@ -174,8 +204,8 @@ pub struct EnumType {
     /// None: `int`
     pub base: Option<DataType>,
     /// the constants in order (`name[N]` expanded), declared as local parameters next to
-    /// the type
-    pub names: Vec<String>,
+    /// the type (shared with them: `ParamDecl::enum_type`, the enum's identity)
+    pub names: std::rc::Rc<Vec<String>>,
 }
 
 /// A type as written carried along with the lowering's resolved one (`SvType::dt`,
@@ -266,6 +296,11 @@ pub struct Decl {
 impl Decl {
     /// A variable of type `ty` (declared by the lowering, not in the source).
     pub fn var(ty: impl Into<std::rc::Rc<crate::lower::SvType>>, names: Vec<Declarator>, automatic: bool, line: Loc) -> Decl {
+        let ty: std::rc::Rc<crate::lower::SvType> = ty.into();
+        let dt = match &*ty.dt {
+            Some(d) => Some(d.clone()),
+            None => DataType::of_kind(&ty, line).map(std::rc::Rc::new),
+        };
         Decl {
             dir: None,
             net: NetType::Wire,
@@ -274,8 +309,8 @@ impl Decl {
             strength: None,
             delay: None,
             range_written: false,
-            ty: ty.into(),
-            dt: Written(None),
+            ty,
+            dt: Written(dt),
             names,
             automatic,
             static_: false,
@@ -289,6 +324,11 @@ impl Decl {
     /// The kind (a struct type: a vector of `bit` or `logic`).
     pub fn kind(&self) -> NetKind {
         self.ty.decl_parts().0
+    }
+
+    /// A net (not a variable).
+    pub fn is_net(&self) -> bool {
+        self.ty.kind == NetKind::Wire
     }
 
     pub fn set_kind(&mut self, k: NetKind) {

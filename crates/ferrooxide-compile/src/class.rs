@@ -6,6 +6,7 @@
 //! class's constructor (`super.new(..)` where the body starts with it), then the class's
 //! property initializers, then its body. Objects are shared and never freed.
 
+use crate::resolve::DeclTy;
 use crate::types::{DynKind, Type};
 use crate::*;
 use rt::ObjOp;
@@ -335,27 +336,16 @@ impl<'a> Compiler<'a> {
         let mut events = base.map(|b| self.prog.classes[b as usize].events.clone()).unwrap_or_default();
         for d in &c.props {
             self.line = d.line;
-            let (base_ty, layout) = self.prop_type(d, scope)?;
             if self.r4.check {
-                let l = match &layout {
-                    Some(p) => Some((**p).clone()),
-                    None => self.layout_for(Some(&d.ty), scope).ok().flatten(),
-                };
-                self.r4check_decl(d, l.as_ref(), scope);
+                self.r4check_kind(d, scope);
             }
-            // (of a type parameter: the type it has here)
-            let enum_names = match d.ty.param.is_some() {
-                true => self.resolve_type(&d.ty, scope)?.enum_names.clone(),
-                false => d.ty.enum_names.clone().filter(|_| d.ty.dims.len() <= 1),
-            };
-            let enum_id = match enum_names {
-                Some(n) => self.enum_id(&n, scope),
-                None => NONE,
-            };
-            let four = !matches!(d.kind(), NetKind::Bit | NetKind::Int(_) | NetKind::Real | NetKind::String | NetKind::Class | NetKind::Event);
+            let t = self.decl_ty(d, scope)?;
+            let (base_ty, layout) = self.prop_type(d, &t, scope)?;
+            let enum_id = self.packed_enum(&t.r.packed, scope);
+            let four = !matches!(t.kind, NetKind::Bit | NetKind::Int(_) | NetKind::Real | NetKind::String | NetKind::Class | NetKind::Event);
             for n in &d.names {
                 // a queue, dynamic or associative array: a handle (0: empty)
-                let ty = match (&n.heap, self.dyn_prop_type_of(d, base_ty, n, scope)?) {
+                let ty = match (&n.heap, self.dyn_prop_type_of(&t, base_ty, n, scope)?) {
                     (Some(_), Some(t)) => t,
                     _ => base_ty,
                 };
@@ -562,37 +552,32 @@ impl<'a> Compiler<'a> {
         k
     }
 
-    /// The type of a class property, and its layout for a struct.
-    fn prop_type(&mut self, d: &Decl, sid: usize) -> R<(Type, Option<Rc<crate::types::Packed>>)> {
+    /// The type of a class property (of type `t`), and its layout for a struct.
+    fn prop_type(&mut self, d: &Decl, t: &DeclTy, sid: usize) -> R<(Type, Option<Rc<crate::types::Packed>>)> {
+        let r = &t.r;
         // a struct type (also given by a type parameter): stored flat
-        if d.ty.has_struct() || d.ty.param.is_some() {
-            let r = self.resolve_type(&d.ty, sid)?;
-            // a queue, dynamic or associative array type given by a type parameter
-            if let (Some(h), true, true) = (r.heap.clone(), r.unpacked.is_empty(), d.names.iter().all(|n| n.heap.is_none())) {
-                let mut er = r.clone();
-                er.heap = None;
-                let (base, layout) = if er.has_struct() {
-                    let l = crate::types::packed_of(&er);
-                    self.sigs.has_structs = true;
-                    (Type::vec(l.width() as u32, l.signed), Some(Rc::new(l)))
-                } else {
-                    (self.resolved_type(&er, sid)?, None)
-                };
-                return Ok((self.dyn_prop_type(d, base, &h, sid)?, layout));
-            }
-            if r.has_struct() {
-                if r.heap.is_some() || !r.unpacked.is_empty() {
-                    return self.err("an array of structs as a class property is not supported");
-                }
-                let l = crate::types::packed_of(&r);
+        let structs = r.packed.fields.is_some();
+        // a queue, dynamic or associative array type given by a type parameter
+        if let (true, Some(h), true, true) = (r.param, r.heap.first(), r.unpacked.is_empty(), d.names.iter().all(|n| n.heap.is_none())) {
+            let (base, layout) = if structs {
                 self.sigs.has_structs = true;
-                return Ok((Type::vec(l.width() as u32, l.signed), Some(Rc::new(l))));
-            }
-            if d.ty.param.is_some() {
-                return Ok((self.resolved_type(&r, sid)?, None));
-            }
+                (Type::vec(r.packed.width() as u32, r.packed.signed), Some(Rc::new(r.packed.clone())))
+            } else {
+                (r.ty, None)
+            };
+            return Ok((self.dyn_prop_type(t, base, h, sid)?, layout));
         }
-        Ok((self.prop_type_plain(d, sid)?, None))
+        if r.param && (!r.unpacked.is_empty() || !r.heap.is_empty()) {
+            return self.err("an array or queue type given by a type parameter is not supported here");
+        }
+        if structs {
+            if !r.heap.is_empty() || !r.unpacked.is_empty() {
+                return self.err("an array of structs as a class property is not supported");
+            }
+            self.sigs.has_structs = true;
+            return Ok((Type::vec(r.packed.width() as u32, r.packed.signed), Some(Rc::new(r.packed.clone()))));
+        }
+        Ok((self.prop_type_plain(t, sid)?, None))
     }
 
     /// The declared range of vector property `m` of class `c` (or of a base class), if it
@@ -604,10 +589,11 @@ impl<'a> Compiler<'a> {
             let scope = self.class_scope(k);
             let found = ci.decl.props.iter().find(|d| d.names.iter().any(|n| n.name == m));
             if let Some(d) = found {
-                if d.range().is_none() || !d.packed().is_empty() {
+                let t = self.decl_ty(d, scope)?;
+                if t.r.packed.fields.is_some() || !t.packed.is_empty() {
                     return Ok(None);
                 }
-                return self.range_vals(&d.range(), scope).map(Some);
+                return Ok(t.range);
             }
             x = ci.base;
         }
@@ -615,29 +601,20 @@ impl<'a> Compiler<'a> {
     }
 
     /// The type of a class property of no struct type.
-    fn prop_type_plain(&mut self, d: &Decl, sid: usize) -> R<Type> {
-        Ok(match d.kind() {
-            NetKind::Real => Type::Real,
-            NetKind::String => Type::Str,
-            NetKind::Class => Type::Class(self.class_of_decl(d, sid)?),
-            NetKind::Event => Type::Event,
-            NetKind::Integer => Type::vec(32, true),
-            NetKind::Int(n) if d.range().is_none() => Type::vec(n, d.signed()),
-            NetKind::Time if d.range().is_none() => Type::vec(64, false),
-            _ => {
-                let (m, l) = self.range_vals(&d.range(), sid)?;
-                let mut w = ((m - l).abs() + 1) as u32;
-                for (a, b) in d.packed() {
-                    w *= ((self.const_int(a, sid)? - self.const_int(b, sid)?).abs() + 1) as u32;
-                }
-                Type::vec(w, d.signed())
+    fn prop_type_plain(&mut self, t: &DeclTy, sid: usize) -> R<Type> {
+        Ok(match t.r.ty {
+            Type::Class(_) => Type::Class(self.class_named(t.class_name().unwrap_or_default(), sid)?),
+            Type::Vec { .. } => {
+                let (m, l, signed, _) = t.var_vector();
+                Type::vec(((m - l).abs() + 1) as u32, signed)
             }
+            other => other,
         })
     }
 
     /// The type of property `n` of declaration `d` (of type `elem`) when it is a queue,
     /// dynamic or associative array (also of such arrays: `int m[string][$]`).
-    fn dyn_prop_type_of(&mut self, d: &Decl, elem: Type, n: &Declarator, sid: usize) -> R<Option<Type>> {
+    fn dyn_prop_type_of(&mut self, d: &DeclTy, elem: Type, n: &Declarator, sid: usize) -> R<Option<Type>> {
         let Some(h) = &n.heap else { return Ok(None) };
         let t = self.dyn_prop_type(d, elem, h, sid)?;
         if n.inner.is_empty() {
@@ -649,31 +626,18 @@ impl<'a> Compiler<'a> {
     }
 
     /// The type of a property that is a queue, dynamic or associative array of `elem`.
-    fn dyn_prop_type(&mut self, d: &Decl, elem: Type, h: &HeapKind, sid: usize) -> R<Type> {
+    fn dyn_prop_type(&mut self, d: &DeclTy, elem: Type, h: &HeapKind, sid: usize) -> R<Type> {
         let (w, signed) = match elem {
             Type::Vec { w, signed } => (w, signed),
             _ => (64, false),
         };
         let kind = self.dyn_kind(h, sid)?;
-        let elem = match Some(&d.ty).filter(|t| t.param.is_some()) {
-            // elements of a type parameter's type
-            Some(t) => {
-                let r = self.resolve_type(t, sid)?;
-                self.elem_for(r.kind, w, r.signed, Some(&r), sid)?
-            }
-            None => self.elem_for(d.kind(), w, signed, Some(&*d.ty), sid)?,
-        };
+        let elem = self.elem_for(d.kind, w, signed, d.class_name(), sid)?;
         if elem.leaf == crate::types::Leaf::Str || matches!(kind, DynKind::Assoc(rt::KeyKind::Str)) {
             self.intern(b"");
         }
         self.sigs.has_dyn = true;
         Ok(Type::Dyn { kind, elem })
-    }
-
-    /// The class a declaration of a class type names.
-    pub(crate) fn class_of_decl(&self, d: &Decl, sid: usize) -> R<u32> {
-        let name = d.ty.class.clone().unwrap_or_default();
-        self.class_named(&name, sid)
     }
 
     /// The class `name` names in scope `sid` as the type of a handle: an error for none, and

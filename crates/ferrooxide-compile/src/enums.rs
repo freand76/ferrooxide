@@ -339,8 +339,8 @@ impl<'a> Compiler<'a> {
 
     /// Queue or dynamic array `s` declared with data type `t` in scope `sid`: the enum of its
     /// elements, if any.
-    pub(crate) fn dyn_enum(&mut self, s: u32, t: Option<&ferrooxide_front::lower::SvType>, sid: usize) {
-        let Some(names) = t.and_then(|t| t.enum_names.clone().filter(|_| t.dims.len() <= 1)) else { return };
+    pub(crate) fn dyn_enum(&mut self, s: u32, t: &crate::types::Packed, sid: usize) {
+        let Some(names) = t.enum_names.clone().filter(|_| t.dims.len() <= 1) else { return };
         let id = self.enum_id(&names, sid);
         if id != NONE {
             self.enums.dyn_sigs.insert(s, id);

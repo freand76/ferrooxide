@@ -1,10 +1,10 @@
-//! Data types as written (`ast::DataType`) resolved by the compiler (R4 slice 2): built-in
-//! types, packed dimensions, signing, structs and unions, enums, type names (typedefs in
-//! the compiler's scopes, type parameters, classes), virtual interfaces and `type(e)`.
+//! Data types as written (`ast::DataType`) resolved by the compiler (R4): built-in types,
+//! packed dimensions, signing, structs and unions, enums, type names (typedefs in the
+//! compiler's scopes, type parameters, classes), virtual interfaces and `type(e)`; and from
+//! them the types of declarations (`decl_ty`: kind, sign, packed ranges, layout).
 //!
-//! `FX_R4CHECK=1` compares the result with the layout the lowering's `SvType` gives, for
-//! each declaration, and reports the differences on stderr (`FX_R4DEBUG=1`: with the
-//! scopes searched and their typedefs); nothing else uses it yet.
+//! `FX_R4CHECK=1` compares kind, sign and packed ranges of each declaration with those of
+//! the lowering's `SvType` and reports the differences on stderr.
 
 use crate::types::{Fields, Leaf, Packed, Type};
 use crate::{Compiler, Sym, R};
@@ -23,6 +23,8 @@ pub(crate) struct Resolved {
     pub(crate) unpacked: Vec<(i64, i64)>,
     /// a typedef of a queue, dynamic or associative array: its kinds, outermost first
     pub(crate) heap: Vec<HeapKind>,
+    /// given by a type parameter
+    pub(crate) param: bool,
 }
 
 /// Where a type name leads.
@@ -121,11 +123,11 @@ impl<'a> Compiler<'a> {
 
     /// The type `t` as written, in scope `sid`.
     pub(crate) fn resolve_dt(&mut self, t: &DataType, sid: usize) -> R<Resolved> {
-        let plain = |ty: Type, packed: Packed| Resolved { ty, packed, unpacked: vec![], heap: vec![] };
+        let plain = |ty: Type, packed: Packed| Resolved { ty, packed, unpacked: vec![], heap: vec![], param: false };
         let packed = self.eval_dims(&t.packed, sid)?;
         let vec_of = |p: Packed| {
             let w = p.width() as u32;
-            Resolved { ty: Type::Vec { w, signed: p.signed }, packed: p, unpacked: vec![], heap: vec![] }
+            Resolved { ty: Type::Vec { w, signed: p.signed }, packed: p, unpacked: vec![], heap: vec![], param: false }
         };
         Ok(match &t.kind {
             TypeKind::Implicit => vec_of(vec_packed(packed, t.signed.unwrap_or(false), false)),
@@ -184,7 +186,7 @@ impl<'a> Compiler<'a> {
                     // (an implicit base: `enum [3:0]`, `enum signed`)
                     Some(b) => self.resolve_dt(b, sid)?.packed,
                 };
-                p.enum_names = Some(Rc::new(et.names.clone()));
+                p.enum_names = Some(et.names.clone());
                 if !packed.is_empty() {
                     let mut outer = packed;
                     p.int_kind = false;
@@ -213,7 +215,7 @@ impl<'a> Compiler<'a> {
                         let ty = self.resolved_type(&el, sid)?;
                         let unpacked = self.eval_dims(&sv.unpacked, sid)?;
                         let heap = sv.heap.iter().chain(&sv.inner_heap).cloned().collect();
-                        Resolved { ty, packed: p, unpacked, heap }
+                        Resolved { ty, packed: p, unpacked, heap, param: true }
                     }
                     None => {
                         let full = match scope {
@@ -293,153 +295,156 @@ pub(crate) struct R4Check {
 }
 
 impl<'a> Compiler<'a> {
-    /// `FX_R4CHECK`: compares the type of declaration `name` (the lowering's `old`, whose
-    /// layout is `layout`) with the resolution of `dt`, the type as written; reports a
-    /// difference on stderr.
-    /// `decl_heap`: the declarator is a queue, dynamic or associative array (which may be
-    /// the typedef's, there only when the type was a type parameter's).
-    pub(crate) fn r4check(&mut self, name: &str, old: &ferrooxide_front::lower::SvType, dt: Option<&DataType>, layout: Option<&Packed>, sid: usize, decl_heap: bool) {
-        use ferrooxide_front::ast::NetKind;
-        let Some(dt) = dt else { return };
+    /// `FX_R4CHECK`: compares kind, sign and packed ranges of declaration `d` from
+    /// `decl_ty` with the lowering's.
+    pub(crate) fn r4check_kind(&mut self, d: &Decl, sid: usize) {
+        if d.dt.is_none() || d.kind() == NetKind::Genvar {
+            return;
+        }
         self.r4.compared += 1;
-        // a static property (`C$x`, a variable of the scope that declares class C): its
-        // type is written in the class
+        let name = d.names.first().map(|n| n.name.clone()).unwrap_or_default();
         let sid = match name.split_once('$').and_then(|(c, _)| self.hier.pkg_scopes.get(c)) {
             Some(&cs) if self.classes.of_scope.contains_key(&cs) => cs,
             _ => sid,
         };
         let saved_line = self.line;
-        // (of a type parameter: the type it has here)
-        let resolved;
-        let old = match old.param.is_some() {
-            true => match self.resolve_type(old, sid) {
-                Ok(mut t) => {
-                    // (with the declaration's own array dimensions, which a type
-                    // parameter's resolution leaves out)
-                    if old.heap.is_some() {
-                        t.heap = old.heap.clone();
-                        t.inner_heap = old.inner_heap.clone();
-                    }
-                    resolved = t;
+        let diff = (|| -> Option<String> {
+            let resolved;
+            let old = match d.ty.param.is_some() {
+                true => {
+                    resolved = self.resolve_type(&d.ty, sid).ok()?;
                     &resolved
                 }
-                Err(_) => return,
-            },
-            false => old,
-        };
-        let new = self.resolve_dt(dt, sid);
+                false => &*d.ty,
+            };
+            let (k, sg, r, p) = old.decl_parts();
+            let ev = |c: &mut Self, (a, b): &(Expr, Expr)| -> Option<(i64, i64)> { Some((c.const_int(a, sid).ok()?, c.const_int(b, sid).ok()?)) };
+            let r = match &r {
+                Some(x) => Some(ev(self, x)?),
+                None => None,
+            };
+            let mut pv = Vec::new();
+            for x in &p {
+                pv.push(ev(self, x)?);
+            }
+            let new = match self.decl_ty(d, sid) {
+                Ok(n) => n,
+                Err(e) => return Some(format!("not resolved: {}", e.msg)),
+            };
+            if new.kind != k {
+                return Some(format!("kind {k:?}, now {:?}", new.kind));
+            }
+            if new.signed != sg && !matches!(k, NetKind::Real | NetKind::String | NetKind::Event | NetKind::Class) {
+                return Some(format!("signed {sg}, now {}", new.signed));
+            }
+            if new.range != r || new.packed != pv {
+                return Some(format!("range {r:?} {pv:?}, now {:?} {:?}", new.range, new.packed));
+            }
+            None
+        })();
         self.line = saved_line;
-        let diff = match new {
-            Err(e) => Some(format!("not resolved: {}", e.msg)),
-            Ok(new) => (|| {
-                match old.kind {
-                    NetKind::Real if new.ty != Type::Real => return Some(format!("real, now {:?}", new.ty)),
-                    NetKind::String if new.ty != Type::Str => return Some(format!("string, now {:?}", new.ty)),
-                    NetKind::Event if new.ty != Type::Event => return Some(format!("event, now {:?}", new.ty)),
-                    NetKind::Class => {
-                        let quiet = self.classes.quiet.replace(true);
-                        let c = old.class.as_deref().and_then(|c| self.find_class(c, sid));
-                        self.classes.quiet.set(quiet);
-                        if c.is_none_or(|c| new.ty != Type::Class(c)) {
-                            return Some(format!("class {:?}, now {:?}", old.class, new.ty));
-                        }
-                    }
-                    _ => {}
-                }
-                let old_heaps = old.heap.is_some() as usize + old.inner_heap.is_some() as usize;
-                if old_heaps != new.heap.len() && !(old_heaps == 0 && decl_heap) {
-                    return Some(format!("{} heap dimensions, now {}", old.heap.is_some() as usize + old.inner_heap.is_some() as usize, new.heap.len()));
-                }
-                let mut ou = Vec::new();
-                for (a, b) in &old.unpacked {
-                    match (self.const_int(a, sid), self.const_int(b, sid)) {
-                        (Ok(a), Ok(b)) => ou.push((a, b)),
-                        _ => return Some("unpacked dimensions not evaluated".into()),
-                    }
-                }
-                if ou != new.unpacked {
-                    return Some(format!("unpacked {ou:?}, now {:?}", new.unpacked));
-                }
-                let p = layout?;
-                self.packed_diff(p, &new.packed, sid)
-            })(),
-        };
-        self.line = saved_line;
-        if let Some(d) = diff {
+        if let Some(diff) = diff {
             self.r4.differ += 1;
-            if std::env::var_os("FX_R4DEBUG").is_some() {
-                let mut x = Some(sid);
-                while let Some(k) = x {
-                    let mut tds: Vec<&String> = self.scopes[k].typedefs.keys().collect();
-                    tds.sort();
-                    eprintln!("  scope {} typedefs {:?} class {:?}", self.scopes[k].name, tds, self.classes.of_scope.get(&k));
-                    x = self.scopes[k].parent;
-                }
-            }
-            eprintln!("R4CHECK {}: '{name}': {d} (in {})", self.loc(), self.scopes[sid].name);
+            eprintln!("R4CHECK {}: '{name}': {diff} (in {})", self.loc(), self.scopes[sid].name);
         }
     }
+}
 
-    /// `r4check` of declaration `d`.
-    pub(crate) fn r4check_decl(&mut self, d: &Decl, layout: Option<&Packed>, sid: usize) {
-        if self.r4.check {
-            let name = d.names.first().map(|n| n.name.as_str()).unwrap_or("");
-            let decl_heap = d.names.first().is_some_and(|n| n.heap.is_some());
-            self.r4check(name, &d.ty, d.dt.as_deref(), layout, sid, decl_heap);
+/// A declaration's type resolved (R4 slice 3): what declarations of signals, variables,
+/// ports and properties take from it.
+#[derive(Clone, Debug)]
+pub(crate) struct DeclTy {
+    /// the kind: a net (`Wire`), or the variable kind the data type gives
+    pub(crate) kind: NetKind,
+    pub(crate) signed: bool,
+    /// the first packed range (None: none, or an integer type's implicit one); a struct:
+    /// its whole width
+    pub(crate) range: Option<(i64, i64)>,
+    /// further packed dimensions (none for a struct)
+    pub(crate) packed: Vec<(i64, i64)>,
+    /// the resolved data type
+    pub(crate) r: Resolved,
+}
+
+impl<'a> Compiler<'a> {
+    /// The type of declaration `d` in scope `sid`, from the type as written.
+    pub(crate) fn decl_ty(&mut self, d: &Decl, sid: usize) -> R<DeclTy> {
+        let Some(dt) = d.dt.as_deref() else {
+            return self.err(format!("a declaration without its type as written: {:?}", d.names.first().map(|n| &n.name)));
+        };
+        // a static property (`C$x`, a variable of the scope that declares class C): its
+        // type is written in the class
+        let name = d.names.first().map_or("", |n| n.name.as_str());
+        let sid = match name.split_once('$').and_then(|(c, _)| self.hier.pkg_scopes.get(c)) {
+            Some(&cs) if self.classes.of_scope.contains_key(&cs) => cs,
+            _ => sid,
+        };
+        let r = self.resolve_dt(dt, sid)?;
+        let net = d.is_net();
+        let p = &r.packed;
+        let kind = match r.ty {
+            Type::Real => NetKind::Real,
+            Type::Str => NetKind::String,
+            Type::Event => NetKind::Event,
+            Type::Class(_) => NetKind::Class,
+            Type::Dyn { .. } => return self.err("a declaration of a dynamic type"),
+            Type::Vec { .. } if net => NetKind::Wire,
+            Type::Vec { w, .. } if p.int_kind && p.fields.is_none() && p.dims.len() == 1 => match (p.two_state, w) {
+                (true, w) => NetKind::Int(w),
+                (false, 64) => NetKind::Time,
+                (false, _) => NetKind::Integer,
+            },
+            Type::Vec { .. } if p.two_state => NetKind::Bit,
+            Type::Vec { .. } => NetKind::Reg,
+        };
+        let (range, packed) = match r.ty {
+            Type::Vec { w, .. } if p.fields.is_some() => (Some((w as i64 - 1, 0)), vec![]),
+            Type::Vec { .. } if p.int_kind && !net => (None, vec![]),
+            Type::Vec { .. } => (p.dims.first().copied(), p.dims.iter().skip(1).copied().collect()),
+            _ => (None, vec![]),
+        };
+        let signed = match r.ty {
+            Type::Vec { signed, .. } => signed,
+            _ => p.signed,
+        };
+        Ok(DeclTy { kind, signed, range, packed, r })
+    }
+}
+
+impl DeclTy {
+    /// The vector of a variable of this type: its range, sign, and the packed dimensions
+    /// of one with several (then the range is that of the flat vector, [W-1:0]).
+    pub(crate) fn var_vector(&self) -> (i64, i64, bool, Option<Vec<(i64, i64)>>) {
+        let (mut m, mut l) = self.range.unwrap_or((0, 0));
+        let mut signed = self.signed;
+        match self.kind {
+            NetKind::Integer => {
+                (m, l) = (31, 0);
+                signed = true;
+            }
+            NetKind::Int(n) if self.range.is_none() => (m, l) = (n as i64 - 1, 0),
+            NetKind::Time | NetKind::Real | NetKind::String | NetKind::Class => (m, l) = (63, 0),
+            _ => {}
         }
+        if self.packed.is_empty() {
+            return (m, l, signed, None);
+        }
+        let mut dims = vec![(m, l)];
+        dims.extend(self.packed.iter().copied());
+        let w: i64 = dims.iter().map(|(a, b)| (a - b).abs() + 1).product();
+        (w - 1, 0, signed, Some(dims))
     }
 
-    /// The first difference between layouts `a` (the lowering's) and `b`.
-    fn packed_diff(&self, a: &Packed, b: &Packed, sid: usize) -> Option<String> {
-        if a.dims != b.dims {
-            return Some(format!("dims {:?}, now {:?}", a.dims, b.dims));
-        }
-        if a.signed != b.signed {
-            return Some(format!("signed {}, now {}", a.signed, b.signed));
-        }
-        if a.int_kind != b.int_kind {
-            return Some(format!("int_kind {}, now {}", a.int_kind, b.int_kind));
-        }
-        if a.two_state != b.two_state {
-            return Some(format!("two_state {}, now {}", a.two_state, b.two_state));
-        }
-        if a.leaf != b.leaf {
-            return Some(format!("leaf {:?}, now {:?}", a.leaf, b.leaf));
-        }
-        if a.enum_names.as_deref() != b.enum_names.as_deref() {
-            return Some(format!("enum {:?}, now {:?}", a.enum_names, b.enum_names));
-        }
-        if a.class.is_some() != b.class.is_some() {
-            return Some(format!("class {:?}, now {:?}", a.class, b.class));
-        }
-        if let (Some(x), Some(y)) = (&a.class, &b.class) {
-            let quiet = self.classes.quiet.replace(true);
-            let (cx, cy) = (self.find_class(x, sid), self.find_class(y, sid));
-            self.classes.quiet.set(quiet);
-            if cx != cy {
-                return Some(format!("class {x}, now {y}"));
-            }
-        }
-        match (&a.fields, &b.fields) {
-            (None, None) => None,
-            (Some(x), Some(y)) => {
-                if (x.union, x.tagged) != (y.union, y.tagged) {
-                    return Some(format!("union/tagged {:?}, now {:?}", (x.union, x.tagged), (y.union, y.tagged)));
-                }
-                if x.fields.len() != y.fields.len() {
-                    return Some(format!("{} members, now {}", x.fields.len(), y.fields.len()));
-                }
-                for ((n, p), (m, q)) in x.fields.iter().zip(&y.fields) {
-                    if n != m {
-                        return Some(format!("member {n}, now {m}"));
-                    }
-                    if let Some(d) = self.packed_diff(p, q, sid) {
-                        return Some(format!("member {n}: {d}"));
-                    }
-                }
-                None
-            }
-            _ => Some(format!("struct {}, now {}", a.fields.is_some(), b.fields.is_some())),
+    /// The class of a class handle type's name (None: no class type).
+    pub(crate) fn class_name(&self) -> Option<&str> {
+        self.r.packed.class.as_deref()
+    }
+
+    /// The layout of a signal of this type (none for real, string and event).
+    pub(crate) fn layout(&self) -> Option<Packed> {
+        match self.r.ty {
+            Type::Real | Type::Str | Type::Event => None,
+            _ => Some(self.r.packed.clone()),
         }
     }
 }

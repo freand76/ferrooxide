@@ -78,12 +78,11 @@ impl<'a> Compiler<'a> {
     }
 
     /// `elem_of` for a declaration of data type `ty` (a class: its handles).
-    pub(crate) fn elem_for(&self, kind: NetKind, w: u32, signed: bool, ty: Option<&ferrooxide_front::lower::SvType>, sid: usize) -> R<Elem> {
+    pub(crate) fn elem_for(&self, kind: NetKind, w: u32, signed: bool, class: Option<&str>, sid: usize) -> R<Elem> {
         if kind != NetKind::Class {
             return Ok(Self::elem_of(kind, w, signed));
         }
-        let name = ty.and_then(|t| t.class.clone()).unwrap_or_default();
-        let c = self.class_named(&name, sid)?;
+        let c = self.class_named(class.unwrap_or_default(), sid)?;
         Ok(Elem { w: 64, signed: false, leaf: Leaf::Bits, two_state: true, class: c, nested: NONE })
     }
 

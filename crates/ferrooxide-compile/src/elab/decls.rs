@@ -1,6 +1,7 @@
 //! Declarations: signals from their merged declarations, ports, initial values, implicit
 //! nets, views of signals.
 
+use crate::resolve::DeclTy;
 use crate::types::Packed;
 use crate::*;
 
@@ -12,17 +13,19 @@ struct Merged<'d> {
     real_net: bool,
     strength: Option<(u8, u8)>,
     delay: Option<&'d Expr>,
+    /// the declarations of the name, in order
+    decls: Vec<&'d Decl>,
+    /// from the types of `decls` (`merge_types`): kind, sign, the first packed range and
+    /// further packed dimensions
     signed: bool,
-    range: Option<Range>,
-    packed: &'d [Range],
+    range: Option<(i64, i64)>,
+    packed: Vec<(i64, i64)>,
+    /// the type of the last declaration
+    ty: Option<DeclTy>,
+    /// declared with a type parameter's type
+    tparam: bool,
     dims: &'d [Range],
     init: Option<&'d Expr>,
-    /// declared with this type parameter
-    tparam: Option<&'d str>,
-    /// the declared data type
-    ty: Option<&'d Rc<SvType>>,
-    /// the data type as written (`FX_R4CHECK`)
-    dt: Option<&'d Rc<DataType>>,
     /// a queue or dynamic array
     heap: Option<&'d HeapKind>,
     /// of queues, dynamic or associative arrays of this kind
@@ -78,9 +81,9 @@ impl<'a> Compiler<'a> {
         for name in order {
             let mut mg = merged.remove(&name).unwrap();
             self.line = mg.line;
+            self.merge_types(&mut mg, sid)?;
             if let (true, Some(l)) = (mg.scalar_port && mg.dir.is_some(), mg.vec_line) {
-                if let Some((a, b)) = &mg.range {
-                    let (a, b) = (self.const_int(a, sid)?, self.const_int(b, sid)?);
+                if let Some((a, b)) = mg.range {
                     self.scalar_port(&name, l, a, b)?;
                 }
             }
@@ -117,7 +120,9 @@ impl<'a> Compiler<'a> {
                 if d.kind() == NetKind::Genvar {
                     continue;
                 }
-                let scalar_port = d.dir.is_some() && d.range().is_none() && d.packed().is_empty() && d.ty.fields.is_none() && d.ty.enum_names.is_none() && matches!(d.kind(), NetKind::Wire | NetKind::Reg);
+                // (`input a;`: a scalar port, without a type of its own)
+                let plain = d.dt.as_deref().is_some_and(|t| t.packed.is_empty() && matches!(t.kind, TypeKind::Implicit | TypeKind::Int(IntKw::Logic | IntKw::Reg)));
+                let scalar_port = d.dir.is_some() && plain;
                 let vec_line = (d.dir.is_none() && d.range_written).then_some(d.line);
                 for dl in &d.names {
                     match merged.get_mut(&dl.name) {
@@ -127,9 +132,7 @@ impl<'a> Compiler<'a> {
                             if d.dir.is_some() {
                                 mg.dir = d.dir;
                             }
-                            if d.explicit_kind && d.kind() != NetKind::Wire {
-                                mg.kind = d.kind();
-                            }
+                            mg.decls.push(d);
                             if d.net != NetType::Wire {
                                 mg.net = d.net;
                             }
@@ -142,22 +145,12 @@ impl<'a> Compiler<'a> {
                             if d.delay.is_some() {
                                 mg.delay = d.delay.as_ref();
                             }
-                            mg.signed |= d.signed();
-                            if d.range().is_some() {
-                                mg.range = d.range();
-                                mg.packed = d.packed();
-                            }
                             if !dl.dims.is_empty() {
                                 mg.dims = &dl.dims;
                             }
                             if dl.init.is_some() {
                                 mg.init = dl.init.as_ref();
                             }
-                            if d.type_param().is_some() {
-                                mg.tparam = d.type_param();
-                            }
-                            mg.ty = Some(&d.ty);
-                            mg.dt = d.dt.as_ref();
                             if dl.heap.is_some() {
                                 mg.heap = dl.heap.as_ref();
                                 mg.inner = &dl.inner;
@@ -169,19 +162,19 @@ impl<'a> Compiler<'a> {
                                 dl.name.clone(),
                                 Merged {
                                     dir: d.dir,
-                                    kind: d.kind(),
+                                    kind: NetKind::Wire,
                                     net: d.net,
                                     real_net: d.real_net,
                                     strength: d.strength,
                                     delay: d.delay.as_ref(),
-                                    signed: d.signed(),
-                                    range: d.range(),
-                                    packed: &d.packed(),
+                                    decls: vec![d],
+                                    signed: false,
+                                    range: None,
+                                    packed: vec![],
+                                    ty: None,
+                                    tparam: false,
                                     dims: &dl.dims,
                                     init: dl.init.as_ref(),
-                                    tparam: d.type_param(),
-                                    ty: Some(&d.ty),
-                                    dt: d.dt.as_ref(),
                                     heap: dl.heap.as_ref(),
                                     inner: &dl.inner,
                                     line: dl.line,
@@ -200,38 +193,40 @@ impl<'a> Compiler<'a> {
         Ok((order, merged))
     }
 
+    /// Kind, sign, packed range and dimensions and type of a signal from the types of its
+    /// declarations (`output [3:0] q; reg q;`), resolved in scope `sid` before the declared
+    /// name is in it (`input [w-1:0] w` uses an outer `w`).
+    fn merge_types(&mut self, mg: &mut Merged, sid: usize) -> R<()> {
+        for (i, &d) in mg.decls.clone().iter().enumerate() {
+            if self.r4.check {
+                self.line = d.line;
+                self.r4check_kind(d, sid);
+            }
+            let t = self.decl_ty(d, sid)?;
+            if i == 0 || (d.explicit_kind && t.kind != NetKind::Wire) {
+                mg.kind = t.kind;
+            }
+            mg.signed |= t.signed;
+            if t.range.is_some() {
+                mg.range = t.range;
+                mg.packed = t.packed.clone();
+            }
+            mg.tparam |= t.r.param;
+            if t.r.param {
+                // (an input port of a logic type is a net)
+                mg.kind = if t.kind == NetKind::Reg && matches!(mg.dir, Some(Dir::Input | Dir::Inout)) { NetKind::Wire } else { t.kind };
+                (mg.signed, mg.range, mg.packed) = (t.signed, t.range, t.packed.clone());
+            }
+            mg.ty = Some(t);
+        }
+        self.line = mg.line;
+        Ok(())
+    }
+
     /// The range, packed and unpacked dimensions and kind of a declared signal, evaluated.
     fn decl_shape(&mut self, name: &str, mg: &mut Merged, sid: usize) -> R<Shape> {
-        // the range and further packed dimensions, evaluated
-        let mut range_v = None;
-        let mut packed_v = Vec::new();
-        if let Some(tp) = mg.tparam {
-            let Some(Sym::Type(t)) = self.lookup(tp, sid) else {
-                return self.err(format!("'{tp}' is not a type"));
-            };
-            // (with the declaration's own packed dimensions: `T [1:0] x`)
-            let t = match mg.ty {
-                Some(dt) if !dt.dims.is_empty() => Rc::new(self.resolve_type(dt, sid)?),
-                _ => t,
-            };
-            let (k, sg, r, p) = t.decl_parts();
-            // (an input port of a logic type is a net)
-            mg.kind = if k == NetKind::Reg && matches!(mg.dir, Some(Dir::Input | Dir::Inout)) { NetKind::Wire } else { k };
-            mg.signed = sg;
-            if let Some((a, b)) = r {
-                range_v = Some((self.const_int(&a, sid)?, self.const_int(&b, sid)?));
-            }
-            for (a, b) in &p {
-                packed_v.push((self.const_int(a, sid)?, self.const_int(b, sid)?));
-            }
-        } else {
-            if let Some((a, b)) = &mg.range {
-                range_v = Some((self.const_int(a, sid)?, self.const_int(b, sid)?));
-            }
-            for (a, b) in mg.packed {
-                packed_v.push((self.const_int(a, sid)?, self.const_int(b, sid)?));
-            }
-        }
+        let range_v = mg.range;
+        let packed_v = mg.packed.clone();
         let (mut msb, mut lsb) = range_v.unwrap_or((0, 0));
         // packed dimensions: one flat vector [W-1:0], the dimensions kept for selects
         let mut pk: Option<Vec<(i64, i64)>> = None;
@@ -242,12 +237,7 @@ impl<'a> Compiler<'a> {
             (msb, lsb) = (w - 1, 0);
             pk = Some(dims);
         }
-        let layout = self.layout_for(mg.ty, sid)?;
-        if self.r4.check {
-            if let Some(t) = mg.ty {
-                self.r4check(name, t, mg.dt.map(|d| &**d), layout.as_ref(), sid, mg.heap.is_some());
-            }
-        }
+        let layout = mg.ty.as_ref().and_then(|t| t.layout());
         let mut signed = mg.signed;
         let kind = match mg.kind {
             NetKind::Wire => SigKind::Wire,
@@ -335,20 +325,13 @@ impl<'a> Compiler<'a> {
             if mg.dir.is_some() && module_level {
                 return self.err(format!("port '{name}': a queue or dynamic array port is not supported"));
             }
-            // (of a type parameter: its type)
-            let pt = match mg.tparam.map(|tp| self.lookup(tp, sid)) {
-                Some(Some(Sym::Type(t))) => Some(t),
-                _ => None,
-            };
-            let elem = self.elem_for(mg.kind, width, signed, pt.as_deref().or(mg.ty.map(|t| &**t)), sid)?;
+            let class = mg.ty.as_ref().and_then(|t| t.r.packed.class.clone());
+            let elem = self.elem_for(mg.kind, width, signed, class.as_deref(), sid)?;
             let elem = self.nest_elem(elem, mg.inner, sid)?;
             let s = self.new_dyn(full, &name, elem, h, sid)?;
-            // (of a type parameter: its type)
-            let et = match mg.tparam.map(|tp| self.lookup(tp, sid)) {
-                Some(Some(Sym::Type(t))) => Some(t),
-                _ => mg.ty.cloned(),
-            };
-            self.dyn_enum(s, et.as_deref(), sid);
+            if let Some(t) = &mg.ty {
+                self.dyn_enum(s, &t.r.packed, sid);
+            }
             self.dyn_layout(s, layout.as_ref());
             if let Some(init) = mg.init {
                 let line = self.line;
@@ -363,7 +346,7 @@ impl<'a> Compiler<'a> {
             if mg.dir.is_some() {
                 return self.err(format!("'{name}': a class handle port is not supported"));
             }
-            let c = match mg.ty.and_then(|t| t.class.clone()) {
+            let c = match mg.ty.as_ref().and_then(|t| t.r.packed.class.clone()) {
                 Some(n) => self.class_named(&n, sid)?,
                 None => return self.err(format!("'{name}': a class handle without its class")),
             };
@@ -375,7 +358,7 @@ impl<'a> Compiler<'a> {
             }
         }
         if mg.kind == NetKind::Class && class_arr.is_none() {
-            let c = self.find_class(mg.ty.and_then(|t| t.class.as_deref()).unwrap_or_default(), sid).unwrap();
+            let Some(types::Type::Class(c)) = mg.ty.as_ref().map(|t| t.r.ty) else { unreachable!() };
             let s = self.new_signal(full, 64, false, 0, 63, 0, 0, SigKind::Reg);
             self.sigs.types[s as usize] = types::Type::Class(c);
             self.zero_init(s);
@@ -498,7 +481,7 @@ impl<'a> Compiler<'a> {
         // an unpacked array port: another name for a connected array of the
         // same shape (element type, index range and direction)
         if depth > 0 {
-            let typed = mg.ty.is_some_and(|t| t.has_struct() || t.param.is_some());
+            let typed = mg.ty.as_ref().is_some_and(|t| t.r.packed.fields.is_some()) || mg.tparam;
             let same = match self.whole_array(conn, ps)? {
                 Some((a, _)) => {
                     let ai = self.sig(a);
@@ -520,7 +503,7 @@ impl<'a> Compiler<'a> {
         }
         if let Some(s) = aliased {
             let si = self.sig(s);
-            let typed = mg.ty.is_some_and(|t| t.has_struct() || t.param.is_some());
+            let typed = mg.ty.as_ref().is_some_and(|t| t.r.packed.fields.is_some()) || mg.tparam;
             // (an array port of a struct type has the connected array's layout)
             let view = (si.msb, si.lsb, si.signed) != (msb, lsb, signed) || pk.is_some() || (typed && depth == 0);
             let s = if view {

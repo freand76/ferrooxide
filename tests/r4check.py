@@ -9,8 +9,7 @@ every declaration's type as written (`compiler::resolve`) next to the lowering's
 type and prints a line `R4CHECK file:line: 'name': difference` for each one that differs,
 and `R4CHECK: N declarations compared, M differ` at the end. This script prints the
 difference lines (prefixed with the test) and the totals; the goal is 0 differences before
-a slice switches a computation from the lowering to the compiler. FX_R4DEBUG=1 (passed
-through) adds the scopes each failed lookup searched.
+a slice switches a computation from the lowering to the compiler.
 
 The sv-tests commands are those of tests/svtests.py (its `jobs()`), with --elab-only;
 parsing-only tests are skipped. The totals count only the main compiler's declarations
