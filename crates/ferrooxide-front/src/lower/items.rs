@@ -307,12 +307,12 @@ impl Lower {
             }
             t::Item::Genvar(v) => {
                 let line = v.first().map(|x| x.1).unwrap_or_default();
-                self.decl_type = None;
+                self.decl_var = false;
                 let mut names = Vec::new();
                 for (n, loc) in v {
                     let n = self.name(n, *loc);
                     self.genvars.0.insert(n.clone());
-                    self.declare_var(&n, &[]);
+                    self.declare_var(&n);
                     names.push(Declarator { name: n, dims: vec![], heap: None, inner: vec![], init: None, line: *loc });
                 }
                 let d = Decl { genvar: true, ..Decl::var(DataType::of(TypeKind::Implicit, line), names, false, line) };
@@ -577,8 +577,8 @@ impl Lower {
         }
         let name = if method && s.name.name == "new" { s.name.name.clone() } else { self.name(&s.name.name, s.name.loc) };
         // the function's own name is its result variable
-        self.decl_type = ret_type.clone();
-        self.declare_var(&name, &[]);
+        self.decl_var = ret_type.is_some();
+        self.declare_var(&name);
         let mut decls = Vec::new();
         // `ref` ports: passed in and out (`Inout`), checked by the compiler; `const ref`: in
         let mut refs = Vec::new();
@@ -613,9 +613,8 @@ impl Lower {
                 if cur_ref {
                     refs.push(n.clone());
                 }
-                let ((dims, heap), (own, own_heap)) = self.declarator_dims(&p.dims, p.loc)?;
-                self.declare_var_heap(&n, &dims, heap.as_ref());
-                let (dims, heap) = (own, own_heap);
+                let (dims, heap) = self.declarator_dims(&p.dims, p.loc)?;
+                self.declare_var(&n);
                 let init = match &p.default {
                     Some(e) => Some(self.expr(e)?),
                     None => None,

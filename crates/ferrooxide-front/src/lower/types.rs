@@ -47,7 +47,7 @@ pub struct SvType {
 #[derive(Debug, Default)]
 pub struct Package {
     /// its variables (in the package's own module) and their types
-    pub vars: std::collections::HashMap<String, (Rc<SvType>, Vec<Range>)>,
+    pub vars: std::collections::HashSet<String>,
     /// its functions and tasks (in the package's own module)
     pub funcs: std::collections::HashSet<String>,
     pub types: std::collections::HashMap<String, Rc<SvType>>,
@@ -947,8 +947,8 @@ impl Lower {
             None => return self.err(d.loc, format!("parameter '{name}' needs a value (only a parameter port may leave it out)")),
         };
         // (an array parameter is known with its element type, as an array variable)
-        self.decl_type = if unpacked.is_empty() { pt.sv.clone() } else { pt.ty.clone() }.map(Rc::new);
-        self.declare_var(&name, &unpacked);
+        self.decl_var = if unpacked.is_empty() { pt.sv.is_some() } else { pt.ty.is_some() };
+        self.declare_var(&name);
         Ok(ParamDecl { local, spec: false, signed: pt.signed, ty: dt, unpacked: own, name, value, line: d.loc })
     }
 
@@ -975,7 +975,7 @@ impl Lower {
         loc: t::Loc,
     ) -> Result<Decl> {
         let line = loc;
-        self.decl_type = None;
+        self.decl_var = false;
         let strength = strength.and_then(drive_strength);
         let delay = match delay {
             Some(d) => Some(self.delay(d)?),
@@ -989,7 +989,7 @@ impl Lower {
             let is_net = t.kind == NetKind::Wire || net.is_some_and(|n| n != t::NetTypeKw::Interconnect);
             let t = Rc::new(t);
             let dt = Rc::new(DataType::of_sv(&t, ty.loc));
-            self.decl_type = Some(t);
+            self.decl_var = true;
             let netk = net.map(net_type).unwrap_or_default();
             return Ok(Decl { dir, is_net, net: netk, explicit_kind: true, real_net: false, strength, delay, range_written, ty: dt, genvar: false, names: vec![], automatic: false, static_: false, konst: false, single: false, interconnect: false, line });
         }
@@ -1028,7 +1028,7 @@ impl Lower {
                         d.delay = delay;
                         let mut t = SvType::vector(NetKind::Wire, signed, vec![(ExprKind::Num(dec(w)).into(), ExprKind::Num(dec(0)).into())]);
                         t.int_kind = true;
-                        self.decl_type = Some(Rc::new(t));
+                        self.decl_var = true;
                         d.ty = Rc::new(DataType { kind: TypeKind::Int(*k), signed: ty.signed, packed: vec![], line: ty.loc });
                         return Ok(d);
                     }
@@ -1091,8 +1091,7 @@ impl Lower {
         let mut t = Rc::new(SvType::flat(kind, signed, dims));
         match kind {
             NetKind::Event => {}
-            NetKind::Real => self.decl_type = Some(Rc::new(real_type())),
-            _ => self.decl_type = Some(t.clone()),
+            _ => self.decl_var = true,
         }
         // `var` without a type: a logic variable (not a net, also as a port)
         if var && kind == NetKind::Wire {
@@ -1108,82 +1107,46 @@ impl Lower {
         let mut out = Vec::new();
         for d in v {
             let name = self.name(&d.name, d.loc);
-            let ((dims, heap, inner), own) = self.declarator_dims_inner(&d.dims, d.loc)?;
+            let (dims, heap, inner) = self.declarator_dims_inner(&d.dims, d.loc)?;
             // (the variable is declared in its own initializer: `T e = e.first();`)
-            self.declare_var_heap(&name, &dims, heap.as_ref());
-            if let (Some(i), Some(v)) = (inner.first(), self.vars.get_mut(&name)) {
-                Rc::make_mut(&mut v.0).inner_heap = Some(i.clone());
-            }
+            self.declare_var(&name);
             let init = match &d.init {
                 Some(e) => Some(self.expr(e)?),
                 None => None,
             };
-            let (dims, heap, inner) = own;
             out.push(Declarator { name, dims, heap, inner, init, line: d.loc });
         }
         Ok(out)
     }
 
-    /// The unpacked dimensions of a declarator with those of an array typedef before them, or
-    /// the declarator's (or the typedef's) queue or dynamic dimension (for the lowering's
-    /// tables); and the declarator's own (for the compiler, which adds the type's).
-    pub(crate) fn declarator_dims(&mut self, v: &[t::Dim], loc: t::Loc) -> Result<((Vec<Range>, Option<HeapKind>), (Vec<Range>, Option<HeapKind>))> {
-        let ((dims, heap, inner), (own, own_heap, _)) = self.declarator_dims_inner(v, loc)?;
+    /// The unpacked dimensions of a declarator, or its queue or dynamic dimension (the
+    /// compiler adds those of the type).
+    pub(crate) fn declarator_dims(&mut self, v: &[t::Dim], loc: t::Loc) -> Result<(Vec<Range>, Option<HeapKind>)> {
+        let (dims, heap, inner) = self.declarator_dims_inner(v, loc)?;
         if !inner.is_empty() {
             return self.unsupported(loc, "an array of queues or dynamic arrays here");
         }
-        Ok(((dims, heap), (own, own_heap)))
+        Ok((dims, heap))
     }
 
-    /// `declarator_dims`, also of a queue, dynamic or associative array of the typedef's
-    /// queues, dynamic or associative arrays (`q_t a[string]`): their kind (the third).
-    pub(crate) fn declarator_dims_inner(&mut self, v: &[t::Dim], loc: t::Loc) -> Result<(DeclDims, DeclDims)> {
-        let (mut dims, mut inner) = self.unpacked_dims_all(v, loc)?;
-        let own = {
-            let mut i = inner.clone();
-            let h = (!i.is_empty()).then(|| i.remove(0));
-            (dims.clone(), h, i)
-        };
-        if let Some(t) = &self.decl_type {
-            if let Some(h) = &t.heap {
-                if !dims.is_empty() || !t.unpacked.is_empty() {
-                    return self.unsupported(loc, "a fixed-size array of queues or dynamic arrays");
-                }
-                inner.push(h.clone());
-                inner.extend(t.inner_heap.iter().cloned());
-            }
-            if !inner.is_empty() && !t.unpacked.is_empty() {
-                return self.unsupported(loc, "a queue or dynamic array of unpacked arrays");
-            }
-            // (the declarator's dimensions are outer to the type's, IEEE 1800-2017 7.4.5)
-            dims.extend(t.unpacked.iter().cloned());
-        }
+    /// `declarator_dims`, also of a queue, dynamic or associative array of queues, dynamic
+    /// or associative arrays (`a[string][$]`): their kinds (the third).
+    pub(crate) fn declarator_dims_inner(&mut self, v: &[t::Dim], loc: t::Loc) -> Result<DeclDims> {
+        let (dims, mut inner) = self.unpacked_dims_all(v, loc)?;
         let heap = (!inner.is_empty()).then(|| inner.remove(0));
         if heap.is_some() && !dims.is_empty() {
             return self.unsupported(loc, "a queue or dynamic array of unpacked arrays");
         }
-        Ok(((dims, heap, inner), own))
+        Ok((dims, heap, inner))
     }
 
-    /// `declare_var` of a queue or dynamic array (`heap`).
-    pub(crate) fn declare_var_heap(&mut self, name: &str, unpacked: &[Range], heap: Option<&HeapKind>) {
-        self.declare_var(name, unpacked);
-        if let (Some(h), Some(v)) = (heap, self.vars.get_mut(name)) {
-            let mut t = (*v.0).clone();
-            t.heap = Some(h.clone());
-            v.0 = Rc::new(t);
-        }
-    }
-
-    /// Note the type of a declared name (struct members are resolved through it).
-    pub(crate) fn declare_var(&mut self, name: &str, unpacked: &[Range]) {
-        match &self.decl_type {
-            Some(t) => {
-                self.vars.insert(name.to_string(), (t.clone(), unpacked.to_vec()));
-            }
-            None => {
-                self.vars.remove(name);
-            }
+    /// Note a declared name: a variable (`decl_var`, the names of package variables), or
+    /// none that hides one.
+    pub(crate) fn declare_var(&mut self, name: &str) {
+        if self.decl_var {
+            self.vars.insert(name.to_string());
+        } else {
+            self.vars.remove(name);
         }
     }
 

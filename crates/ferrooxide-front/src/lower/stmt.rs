@@ -135,20 +135,18 @@ impl Lower {
                     for (k, t) in &p.types {
                         self.types.insert(k.clone(), t.clone());
                     }
-                    for (k, t) in &p.vars {
-                        self.vars.insert(k.clone(), t.clone());
-                    }
+                    self.vars.extend(p.vars.iter().cloned());
                     out.push(im.package.clone());
                 }
                 Some(n) => {
-                    if !(p.names.contains(n) || p.types.contains_key(n) || p.vars.contains_key(n) || p.funcs.contains(n)) {
+                    if !(p.names.contains(n) || p.types.contains_key(n) || p.vars.contains(n) || p.funcs.contains(n)) {
                         return self.err(im.loc, format!("'{n}' is not declared in package '{}'", im.package));
                     }
                     if let Some(t) = p.types.get(n) {
                         self.types.insert(n.clone(), t.clone());
                     }
-                    if let Some(t) = p.vars.get(n) {
-                        self.vars.insert(n.clone(), t.clone());
+                    if p.vars.contains(n) {
+                        self.vars.insert(n.clone());
                     }
                     out.push(format!("{}::{n}", im.package));
                 }
@@ -635,7 +633,7 @@ impl Lower {
         }
         if let t::ExprKind::Scoped(n) = &base.kind {
             if let ([p], false, None) = (n.scopes.as_slice(), members.is_empty(), &n.params) {
-                if p.params.is_none() && self.packages.get(&p.name).is_some_and(|pk| pk.vars.contains_key(&n.name)) {
+                if p.params.is_none() && self.packages.get(&p.name).is_some_and(|pk| pk.vars.contains(&n.name)) {
                     let mut path = vec![p.name.clone(), n.name.clone()];
                     self.use_package(&p.name);
                     path.extend(members.into_iter().rev());

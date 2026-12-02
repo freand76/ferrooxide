@@ -303,7 +303,7 @@ impl Lower {
             })
             .into(),
             // Verilog code may name a variable `new`
-            t::ExprKind::New { size: None, args: None, copy: None } if self.vars.contains_key("new") => ExprKind::Ident(self.name("new", loc)).into(),
+            t::ExprKind::New { size: None, args: None, copy: None } if self.vars.contains("new") => ExprKind::Ident(self.name("new", loc)).into(),
             t::ExprKind::New { size: Some(n), args, copy: None } => {
                 let n = self.expr(n)?;
                 let init = match args.as_deref() {
@@ -409,7 +409,7 @@ impl Lower {
         }
         match b {
             Base::Name(..) => self.chain(b, &ops, true),
-            Base::Other(t::Expr { kind: t::ExprKind::New { size: None, args: None, copy: None }, loc }) if self.vars.contains_key("new") => {
+            Base::Other(t::Expr { kind: t::ExprKind::New { size: None, args: None, copy: None }, loc }) if self.vars.contains("new") => {
                 self.chain(Base::Name("new", *loc), &ops, true)
             }
             // `C::p = ...`, `C #(..)::p = ...`: a static property (found by the compiler);
@@ -523,7 +523,7 @@ impl Lower {
             }
             if dt.signed.is_none() && dt.packed.is_empty() {
                 // (a keyword only where such a variable exists)
-                let var = |l: &Self, n: &str| l.vars.contains_key(n).then(|| n.to_string());
+                let var = |l: &Self, n: &str| l.vars.contains(n).then(|| n.to_string());
                 let n = match &dt.kind {
                     t::TypeKind::Int(k) => var(self, super::types::int_name(*k)),
                     t::TypeKind::String => var(self, "string"),
@@ -806,16 +806,12 @@ impl Lower {
                         p = o.clone();
                         pk = self.packages[&p].clone();
                     }
-                    let Some(v) = pk.vars.get(&n.name) else {
+                    if !pk.vars.contains(&n.name) {
                         return self.unsupported(e.loc, "this scoped name as an assignment target");
-                    };
-                    if v.0.class.is_some() && !ops.is_empty() {
-                        return self.unsupported(e.loc, "a property of a package's class handle as an assignment target");
                     }
-                    let has_struct = v.0.has_struct();
                     self.use_package(&p);
-                    let base = ExprKind::Hier(vec![p, n.name.clone()]);
-                    return if has_struct { self.members(base.into(), ops) } else { self.selects(base.into(), ops) };
+                    let base: Expr = ExprKind::Hier(vec![p, n.name.clone()]).into();
+                    return if ops.iter().any(|o| matches!(o, Op::Member(..))) { self.members(base, ops) } else { self.selects(base, ops) };
                 }
                 let Some(mut pk) = self.packages.get(&p).cloned() else {
                     return self.err(e.loc, format!("unknown package '{p}'"));
@@ -828,7 +824,7 @@ impl Lower {
                 let call = matches!(ops.first(), Some(Op::Call(..)));
                 // `P::v`, `P::v[i]`, `P::v.m`, `P::q.size()`: a variable of the package, its
                 // members and methods (as the compiler finds them)
-                if pk.vars.contains_key(&n.name) && !call {
+                if pk.vars.contains(&n.name) && !call {
                     self.use_package(&p);
                     let base: Expr = ExprKind::Hier(vec![p, n.name.clone()]).into();
                     return if ops.iter().any(|o| matches!(o, Op::Member(..))) { self.members(base, ops) } else { self.selects(base, ops) };

@@ -40,9 +40,10 @@ pub(crate) struct Lower {
     /// typedefs in scope (file scope and packages carry over to the next file)
     types: HashMap<String, Rc<SvType>>,
     /// declared names of the current module with their type and unpacked dimensions
-    vars: HashMap<String, (Rc<SvType>, Vec<Range>)>,
+    vars: HashSet<String>,
     /// the data type of the declaration being lowered
-    decl_type: Option<Rc<SvType>>,
+    /// the declaration being lowered declares variables (`declare_var`)
+    decl_var: bool,
     /// the specializations named in the module, package or class being lowered
     /// (`Item::SpecUse`)
     pub(crate) specs: Vec<SpecUse>,
@@ -65,7 +66,7 @@ pub(crate) struct Lower {
     unit_items: Vec<Item>,
     /// variables, functions and tasks at file scope (in the `$unit` module) and the types
     unit_vars: Vec<Item>,
-    unit_var_types: HashMap<String, (Rc<SvType>, Vec<Range>)>,
+    unit_var_types: HashSet<String>,
     /// packages imported at file scope
     unit_pkgs: Vec<String>,
     unit_name: String,
@@ -182,7 +183,7 @@ pub fn lower_files(files: &[t::SourceFile], opts: &Options) -> Result<Vec<Module
             l.unit_vars.clear();
             l.unit_pkgs.clear();
             l.unit_items.clear();
-            l.unit_var_types = HashMap::new();
+            l.unit_var_types = HashSet::new();
             l.file_tu = (None, None);
             l.unit_name = format!("$unit#{k}");
             import_std(&mut l)?;
@@ -209,8 +210,8 @@ impl Lower {
             unconnected_drive: None,
             unnamed: 0,
             types: HashMap::new(),
-            vars: HashMap::new(),
-            decl_type: None,
+            vars: HashSet::new(),
+            decl_var: false,
             specs: Vec::new(),
             local_typedefs: Vec::new(),
             spec_count: 0,
@@ -221,7 +222,7 @@ impl Lower {
             new_typedefs: Vec::new(),
             unit_items: Vec::new(),
             unit_vars: Vec::new(),
-            unit_var_types: HashMap::new(),
+            unit_var_types: HashSet::new(),
             unit_pkgs: Vec::new(),
             unit_name: "$unit".into(),
             file_tu: (None, None),
@@ -360,12 +361,12 @@ impl Lower {
             }
             t::Item::Net(_) | t::Item::Var(_) => {
                 // a file-scope variable: one instance, shared by all modules
-                let before: HashSet<String> = self.vars.keys().cloned().collect();
+                let before: HashSet<String> = self.vars.clone();
                 let mut v = Vec::new();
                 self.module_item(it, rest, &mut v)?;
-                for (k, t) in &self.vars {
+                for k in &self.vars {
                     if !before.contains(k) {
-                        self.unit_var_types.insert(k.clone(), t.clone());
+                        self.unit_var_types.insert(k.clone());
                     }
                 }
                 for it in v {
@@ -507,7 +508,7 @@ impl Lower {
         self.local_tu = (None, None);
         if !nested {
             self.vars.clear();
-            self.vars.extend(self.unit_var_types.iter().map(|(k, v)| (k.clone(), v.clone())));
+            self.vars.extend(self.unit_var_types.iter().cloned());
             self.mod_pkgs.clear();
         }
         let mut items = Vec::new();
@@ -833,13 +834,12 @@ impl Lower {
             if p.default.is_some() && cur.as_ref().is_some_and(|d| d.dir == Some(Dir::Inout)) {
                 return self.err(p.loc, format!("inout port '{pname}' cannot have a default value"));
             }
-            let ((dims, heap), own) = self.declarator_dims(&p.dims, p.loc)?;
+            let (dims, heap) = self.declarator_dims(&p.dims, p.loc)?;
             let init = match &p.default {
                 Some(e) => Some(self.expr(e)?),
                 None => None,
             };
-            self.declare_var_heap(&pname, &dims, heap.as_ref());
-            let (dims, heap) = own;
+            self.declare_var(&pname);
             let mut d = cur.clone().unwrap();
             d.line = pline;
             d.names = vec![Declarator { name: pname.clone(), dims, heap, inner: vec![], init, line: pline }];
@@ -1004,13 +1004,13 @@ impl Lower {
             }
         }
         let funcs = var_items.iter().filter_map(|it| if let Item::Subroutine(f) = it { Some(f.name.clone()) } else { None }).collect();
-        let mut vars = HashMap::new();
+        let mut vars = HashSet::new();
         let declared = std::mem::replace(&mut self.vars, saved_vars);
         for it in &var_items {
             if let Item::Decl(d) = it {
                 for n in &d.names {
-                    if let Some(t) = declared.get(&n.name) {
-                        vars.insert(n.name.clone(), t.clone());
+                    if declared.contains(&n.name) {
+                        vars.insert(n.name.clone());
                     }
                 }
             }
@@ -1097,7 +1097,7 @@ impl Lower {
             let mut pkg = via.clone();
             let mut p = vp.clone();
             if let Some(n) = &im.name {
-                let known = vp.names.contains(n) || vp.exports.contains_key(n) || vp.types.contains_key(n) || vp.vars.contains_key(n) || vp.funcs.contains(n);
+                let known = vp.names.contains(n) || vp.exports.contains_key(n) || vp.types.contains_key(n) || vp.vars.contains(n) || vp.funcs.contains(n);
                 if !known {
                     return self.err(im.loc, format!("'{n}' is not declared in or exported by package '{via}'"));
                 }
@@ -1133,10 +1133,10 @@ impl Lower {
                     for (k, v) in &p.types {
                         self.types.insert(k.clone(), v.clone());
                     }
-                    for (k, v) in &p.vars {
-                        self.vars.entry(k.clone()).or_insert_with(|| v.clone());
+                    for k in &p.vars {
+                        self.vars.insert(k.clone());
                         if file_scope {
-                            self.unit_var_types.entry(k.clone()).or_insert_with(|| v.clone());
+                            self.unit_var_types.insert(k.clone());
                         }
                     }
                 }
@@ -1144,10 +1144,10 @@ impl Lower {
                     if let Some(t) = p.types.get(n) {
                         self.types.insert(n.clone(), t.clone());
                     }
-                    if let Some(v) = p.vars.get(n) {
-                        self.vars.entry(n.clone()).or_insert_with(|| v.clone());
+                    if p.vars.contains(n) {
+                        self.vars.insert(n.clone());
                         if file_scope {
-                            self.unit_var_types.entry(n.clone()).or_insert_with(|| v.clone());
+                            self.unit_var_types.insert(n.clone());
                         }
                     }
                 }
