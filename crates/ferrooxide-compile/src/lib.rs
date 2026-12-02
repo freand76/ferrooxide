@@ -42,8 +42,8 @@ pub(crate) enum Sym {
     Const(Const),
     /// a real parameter
     Real(f64),
-    /// a type parameter's type, its dimensions evaluated (constants)
-    Type(Rc<SvType>),
+    /// a type parameter's type
+    Type(Rc<resolve::Resolved>),
 }
 
 /// A bidirectional connection between bits of two nets (`tran`, an inout port connected to a
@@ -68,7 +68,7 @@ pub(crate) enum PVal {
     /// an empty positional override (`#( , 4)`): the parameter keeps its default
     Default,
     Real(f64),
-    Type(Rc<SvType>),
+    Type(Rc<resolve::Resolved>),
     /// the value of an unpacked array parameter: its memory words
     Array(Rc<Vec<u64>>),
 }

@@ -55,7 +55,10 @@ impl<'a> Compiler<'a> {
                 let t = match (ov, default) {
                     (Some(PVal::Type(t)), _) => t,
                     (Some(_), _) => return self.err(format!("type parameter '{name}' needs a type")),
-                    (None, Some(d)) => Rc::new(self.resolve_type(d, sid)?),
+                    (None, Some(d)) => match self.type_value(d, sid) {
+                        Ok(t) => t,
+                        Err(e) => Rc::new(crate::resolve::Resolved::failed(e.msg)),
+                    },
                     (None, None) => return self.err(format!("type parameter '{name}' has no type")),
                 };
                 self.scopes[sid].syms.insert(name.clone(), Sym::Type(t));
@@ -358,7 +361,8 @@ impl<'a> Compiler<'a> {
         };
         if let Some(t) = t.filter(|t| t.has_struct() || t.dims.len() > 1) {
             let t = self.resolve_type(&t, sid)?;
-            self.scopes[sid].syms.insert(format!("$type:{}", p.name), Sym::Type(Rc::new(t)));
+            let r = self.resolved_sv(&t, sid)?;
+            self.scopes[sid].syms.insert(format!("$type:{}", p.name), Sym::Type(Rc::new(r)));
             self.scopes[sid].syms.insert(format!("$flat:{}", p.name), v.clone());
             self.sigs.has_structs = true;
         }
@@ -418,13 +422,7 @@ impl<'a> Compiler<'a> {
     /// evaluate a parameter override in the instantiating scope
     pub(crate) fn pval(&mut self, e: &Expr, sid: usize) -> R<PVal> {
         if let ExprKind::Type(t) = &e.kind {
-            let mut r = self.resolve_type(t, sid)?;
-            // a class: named so that it is found where the parameter is used (a class
-            // declared in another scope, e.g. `std::mailbox #(C)`)
-            if let Some(c) = r.class.as_deref().and_then(|n| self.find_class(n, sid)) {
-                r.class = Some(format!("$class#{c}"));
-            }
-            return Ok(PVal::Type(Rc::new(r)));
+            return Ok(PVal::Type(self.type_value(t, sid)?));
         }
         // another unpacked array parameter: its elements
         let sym = match &e.kind {
@@ -546,7 +544,10 @@ impl<'a> Compiler<'a> {
             let Some(Sym::Type(base)) = self.lookup(p, sid) else {
                 return self.err(format!("'{p}' is not a type"));
             };
-            let mut r = (*base).clone();
+            if let Some(e) = &base.error {
+                return self.err(e.to_string());
+            }
+            let mut r = self.sv_of(&base);
             if !dims.is_empty() {
                 r.int_kind = false;
                 dims.extend(r.dims);

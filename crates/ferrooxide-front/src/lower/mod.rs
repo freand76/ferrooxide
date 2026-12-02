@@ -17,7 +17,7 @@ mod stmt;
 mod types;
 
 use crate::ast::*;
-pub use types::{minus_one, tag_bits, Package, SvType};
+pub use types::{minus_one, tag_bits, Package, Struct, SvType};
 use crate::syntax::kw::Kw;
 use crate::syntax::tree as t;
 use crate::{Error, Options, Result};

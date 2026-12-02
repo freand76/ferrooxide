@@ -72,6 +72,9 @@ pub(crate) struct Classes<'a> {
     /// names of specializations of classes still being declared (`C #(T)` inside C): their
     /// scopes (`Hier::pkg_scopes`) once the classes are declared
     pub pending_names: Vec<(String, u32)>,
+    /// a class scope -> the specializations its class uses (`ClassDecl::specs`): declared
+    /// with the class's body, or before where a parameter's default names one
+    pub spec_items: HashMap<usize, &'a [Item]>,
     /// the classes being declared (`declare_class` of a base class on demand)
     pub declaring: Vec<u32>,
     /// specializations whose declaration waits until no class is being declared: (class,
@@ -134,6 +137,7 @@ impl<'a> Compiler<'a> {
         self.classes.of_scope.insert(scope, id);
         // (resolved where they are used, also before the class's body is declared)
         self.declare_typedefs(&c.typedefs, scope);
+        self.classes.spec_items.insert(scope, &c.specs);
         self.eval_param_items(&c.params, overrides, scope)?;
         Ok(scope)
     }
@@ -714,8 +718,8 @@ impl<'a> Compiler<'a> {
         }
         // a type parameter (or typedef) naming a class
         if let Some(Sym::Type(t)) = self.lookup(name, sid) {
-            if let Some(cn) = t.class.as_deref().filter(|cn| *cn != name) {
-                return self.find_class(cn, sid);
+            if let Type::Class(c) = t.ty {
+                return Some(c);
             }
         }
         if let Some((a, n)) = name.rsplit_once("::") {
@@ -869,7 +873,10 @@ impl<'a> Compiler<'a> {
         }
         let ExprKind::ClassMember { class, name } = &e.kind else { return Ok(None) };
         let cn = match self.lookup(class, sid) {
-            Some(Sym::Type(t)) => t.class.clone(),
+            Some(Sym::Type(t)) => match t.ty {
+                Type::Class(c) => Some(format!("$class#{c}")),
+                _ => None,
+            },
             // (a specialization `C#k`)
             _ => Some(class.clone()),
         };
@@ -1913,4 +1920,30 @@ impl<'a> Compiler<'a> {
 pub(crate) enum PropRhs<'e> {
     Expr(&'e Expr),
     Slot(u32, u32),
+}
+
+impl<'a> Compiler<'a> {
+    /// Class `name`, a specialization (`C#n`) a class whose scope encloses `sid` uses but
+    /// has not declared yet (a type parameter's default names it): declared now. None if
+    /// there is no such specialization.
+    pub(crate) fn spec_on_demand(&mut self, name: &str, sid: usize) -> R<Option<u32>> {
+        let mut s = Some(sid);
+        while let Some(k) = s {
+            let found = self.classes.spec_items.get(&k).and_then(|v| {
+                v.iter().find_map(|it| match it {
+                    Item::ClassSpec { name: n, class, args, line } if n == name => Some((class, args, *line)),
+                    _ => None,
+                })
+            });
+            if let Some((class, args, line)) = found {
+                let saved = self.line;
+                self.line = line;
+                self.class_spec(name, class, args, k)?;
+                self.line = saved;
+                return Ok(self.find_class(name, sid));
+            }
+            s = self.scopes[k].parent;
+        }
+        Ok(None)
+    }
 }

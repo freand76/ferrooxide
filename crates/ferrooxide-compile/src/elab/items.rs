@@ -203,7 +203,7 @@ impl<'a> Compiler<'a> {
             for it in items {
                 if let Item::TypeParam { name, default: Some(d), line, .. } = it {
                     self.line = *line;
-                    let t = Rc::new(self.resolve_type(d, sid)?);
+                    let t = self.type_value(d, sid)?;
                     self.scopes[sid].syms.insert(name.clone(), Sym::Type(t));
                 }
                 if let Item::Param(p) = it {

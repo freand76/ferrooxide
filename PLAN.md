@@ -177,8 +177,13 @@ machinery must not assume static targets only (A3).
       keys, stream slices and `$typename` take their type from `Compiler::expr_dt` (the
       type as written, resolved in the compiler; `FX_R4CHECK` found no differences in 73k
       expression types of sv-tests). The AST still carries `Rc<SvType>` there (its `dt`).
-      Left: type parameters (`Sym::Type` holds an `SvType`, also the specialization key),
-      `types_match` (type compares, case on types), parameter types, `ret_ty`,
+      Type parameter values (`Sym::Type`, `PVal::Type`) are the compiler's `Resolved`
+      (`type_value`, with the struct/enum `origin`), also as specialization keys;
+      `types_match` uses them. A specialization a type parameter's default names is
+      declared on demand (`spec_on_demand`). Bridges until the rest moves: `sv_of` (an
+      `SvType` of a `Resolved`, for `resolve_type` of the `SvType`s left) and the
+      lowering's type for a specialization argument naming a block's typedef (specs are
+      evaluated in the class or module scope: slice 8). Left: parameter types, `ret_ty`,
       `HeapKind::Assoc`, `ClassDecl::types`; then the payloads become `ast::DataType` and
       `SvType` goes.
    5. **Enums in the compiler.** The constants are declared by the compiler when the

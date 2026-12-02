@@ -1711,7 +1711,10 @@ impl<'a> Compiler<'a> {
                 // a type parameter
                 if let Some(ExprKind::Ident(n)) = args.first().map(|a| &a.kind) {
                     if let Some(Sym::Type(t)) = self.lookup(n, sid) {
-                        let bw = self.const_int(&t.bits(), sid)?;
+                        if let Some(e) = &t.error {
+                            return self.err(e.to_string());
+                        }
+                        let bw = t.bits();
                         return Ok(self.const_slot(&Const::from_i64(bw, w, false)));
                     }
                 }

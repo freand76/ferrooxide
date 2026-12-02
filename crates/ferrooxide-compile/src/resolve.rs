@@ -27,14 +27,33 @@ pub(crate) struct Resolved {
     pub(crate) heap: Vec<HeapKind>,
     /// given by a type parameter
     pub(crate) param: bool,
+    /// the value of a type parameter: the declaration of its struct, union or enum type
+    /// (`type_origin`, kept with the value)
+    pub(crate) origin: Option<usize>,
+    /// a type parameter's default that does not resolve: the error, reported where the
+    /// parameter is used (a class never used may name an undeclared type)
+    pub(crate) error: Option<Rc<str>>,
+}
+
+impl Resolved {
+    /// A type parameter's default that does not resolve (`error`).
+    pub(crate) fn failed(msg: String) -> Resolved {
+        let packed = vec_packed(vec![(0, 0)], false, false);
+        Resolved { ty: Type::Vec { w: 1, signed: false }, packed, unpacked: vec![], heap: vec![], param: false, origin: None, error: Some(msg.into()) }
+    }
+
+    /// `$bits` of the type: the packed width times the unpacked dimensions.
+    pub(crate) fn bits(&self) -> i64 {
+        self.unpacked.iter().map(|(a, b)| (a - b).abs() + 1).product::<i64>() * self.packed.width()
+    }
 }
 
 /// Where a type name leads.
 enum Named {
     /// a typedef, declared in this scope
     Typedef(Rc<Typedef>, usize),
-    /// a type parameter's type (resolved, its dimensions numbers)
-    Param(Rc<ferrooxide_front::lower::SvType>),
+    /// a type parameter's type
+    Param(Rc<Resolved>),
 }
 
 fn vec_packed(dims: Vec<(i64, i64)>, signed: bool, int_kind: bool) -> Packed {
@@ -121,7 +140,7 @@ impl<'a> Compiler<'a> {
 
     /// `Resolved` of a type the lowering resolved (its dimensions numbers): a type
     /// parameter's.
-    fn resolved_sv(&mut self, sv: &ferrooxide_front::lower::SvType, sid: usize) -> R<Resolved> {
+    pub(crate) fn resolved_sv(&mut self, sv: &ferrooxide_front::lower::SvType, sid: usize) -> R<Resolved> {
         // (an array or queue type: its element type and its dimensions)
         let mut el = sv.clone();
         el.unpacked.clear();
@@ -131,7 +150,7 @@ impl<'a> Compiler<'a> {
         let ty = self.resolved_type(&el, sid)?;
         let unpacked = self.eval_dims(&sv.unpacked, sid)?;
         let heap = sv.heap.iter().chain(&sv.inner_heap).cloned().collect();
-        Ok(Resolved { ty, packed: p, unpacked, heap, param: false })
+        Ok(Resolved { ty, packed: p, unpacked, heap, param: false, origin: None, error: None })
     }
 
     fn eval_dims(&mut self, dims: &[Range], sid: usize) -> R<Vec<(i64, i64)>> {
@@ -140,11 +159,11 @@ impl<'a> Compiler<'a> {
 
     /// The type `t` as written, in scope `sid`.
     pub(crate) fn resolve_dt(&mut self, t: &DataType, sid: usize) -> R<Resolved> {
-        let plain = |ty: Type, packed: Packed| Resolved { ty, packed, unpacked: vec![], heap: vec![], param: false };
+        let plain = |ty: Type, packed: Packed| Resolved { ty, packed, unpacked: vec![], heap: vec![], param: false, origin: None, error: None };
         let packed = self.eval_dims(&t.packed, sid)?;
         let vec_of = |p: Packed| {
             let w = p.width() as u32;
-            Resolved { ty: Type::Vec { w, signed: p.signed }, packed: p, unpacked: vec![], heap: vec![], param: false }
+            Resolved { ty: Type::Vec { w, signed: p.signed }, packed: p, unpacked: vec![], heap: vec![], param: false, origin: None, error: None }
         };
         Ok(match &t.kind {
             TypeKind::Implicit => vec_of(vec_packed(packed, t.signed.unwrap_or(false), false)),
@@ -233,7 +252,10 @@ impl<'a> Compiler<'a> {
                         }
                         r
                     }
-                    Some(Named::Param(sv)) => Resolved { param: true, ..self.resolved_sv(&sv, sid)? },
+                    Some(Named::Param(p)) => match &p.error {
+                        Some(e) => return self.err(e.to_string()),
+                        None => Resolved { param: true, ..(*p).clone() },
+                    },
                     None => {
                         let full = match scope {
                             Some(p) => format!("{p}::{name}"),
@@ -248,6 +270,9 @@ impl<'a> Compiler<'a> {
                             full = name.clone();
                         }
                         self.classes.quiet.set(quiet);
+                        if c.is_none() && scope.is_none() {
+                            c = self.spec_on_demand(name, sid)?;
+                        }
                         match c {
                             Some(c) => plain(Type::Class(c), leaf64(Leaf::Bits, false, Some(full))),
                             None => return self.err(format!("unknown type '{full}'")),
@@ -383,7 +408,7 @@ impl<'a> Compiler<'a> {
             TypeKind::Enum(et) => Some(Rc::as_ptr(&et.names) as usize),
             TypeKind::Named { scope, name } => match self.find_type_name(scope.as_deref(), name, sid)? {
                 Named::Typedef(td, ts) => self.type_origin(&td.ty, ts),
-                Named::Param(sv) => sv_origin(&sv),
+                Named::Param(p) => p.origin,
             },
             TypeKind::Resolved(sv) => sv_origin(sv),
             _ => None,
@@ -584,4 +609,107 @@ fn typed_patterns(x: &Expr, t: &Rc<SvType>) -> Expr {
         k => k.clone(),
     };
     Expr::new(kind, x.line)
+}
+
+impl<'a> Compiler<'a> {
+    /// The value of a type parameter: type `t` (written in scope `sid`) resolved, with the
+    /// declaration of its struct or enum type and a class named by its number (so that it
+    /// is found from any scope).
+    pub(crate) fn type_value(&mut self, t: &Rc<SvType>, sid: usize) -> R<Rc<Resolved>> {
+        let mut r = match self.expr_dt(t, sid) {
+            Ok(r) => r,
+            // (a specialization's argument naming a type local to where it is used, e.g. a
+            // block's typedef, is evaluated in the class or module scope (`Item::ClassSpec`):
+            // the lowering's type, until specializations are resolved where they are used,
+            // R4 slice 8)
+            Err(_) if t.dt.is_some() => self.resolve_dt(&DataType::of(TypeKind::Resolved(t.clone()), Loc::NONE), sid)?,
+            Err(e) => return Err(e),
+        };
+        // (another type parameter's value: the same value)
+        r.param = false;
+        r.origin = self.type_origin(&DataType::of_sv(t, Loc::NONE), sid);
+        if let Type::Class(c) = r.ty {
+            r.packed.class = Some(format!("$class#{c}"));
+        }
+        Ok(Rc::new(r))
+    }
+
+    /// Whether types `x` (in scope `sx`) and `y` (in `sy`) match (IEEE 1800-2017 6.22.1):
+    /// the same built-in type, packed and unpacked dimensions and signing, or the same
+    /// enum, struct or class.
+    pub(crate) fn types_match(&mut self, x: &Rc<SvType>, sx: usize, y: &Rc<SvType>, sy: usize) -> R<bool> {
+        let (dx, dy) = (DataType::of_sv(x, Loc::NONE), DataType::of_sv(y, Loc::NONE));
+        if self.type_origin(&dx, sx) != self.type_origin(&dy, sy) {
+            return Ok(false);
+        }
+        let (rx, ry) = (self.expr_dt(x, sx)?, self.expr_dt(y, sy)?);
+        if !rx.heap.is_empty() || !ry.heap.is_empty() {
+            return self.err("matching of queue, dynamic or associative array types is not supported");
+        }
+        let (px, py) = (&rx.packed, &ry.packed);
+        let same_enum = match (&px.enum_names, &py.enum_names) {
+            (Some(p), Some(q)) => Rc::ptr_eq(p, q),
+            (p, q) => p.is_none() && q.is_none(),
+        };
+        Ok(rx.ty == ry.ty
+            && same_enum
+            && px.signed == py.signed
+            && px.int_kind == py.int_kind
+            && px.two_state == py.two_state
+            && px.dims == py.dims
+            && rx.unpacked == ry.unpacked)
+    }
+
+    /// A type the lowering would have made of type parameter value `r` (for the uses of
+    /// `SvType` left: until R4 slice 4 removes them).
+    pub(crate) fn sv_of(&self, r: &Resolved) -> SvType {
+        sv_of_packed(&r.packed, &r.ty, r)
+    }
+}
+
+fn num_range((a, b): (i64, i64)) -> Range {
+    let num = |v: i64| -> Expr {
+        let n = ExprKind::Num(dec(v.unsigned_abs()));
+        if v < 0 { ExprKind::Unary(UnOp::Neg, Box::new(n.into())).into() } else { n.into() }
+    };
+    (num(a), num(b))
+}
+
+fn sv_of_packed(p: &Packed, ty: &Type, r: &Resolved) -> SvType {
+    let int = p.int_kind && p.fields.is_none() && p.dims.len() == 1;
+    let w = p.width() as u32;
+    let kind = match (ty, p.leaf) {
+        (Type::Real, _) | (_, Leaf::Real) => NetKind::Real,
+        (Type::Str, _) | (_, Leaf::Str) => NetKind::String,
+        (Type::Event, _) => NetKind::Event,
+        (Type::Class(_), _) => NetKind::Class,
+        _ if p.class.is_some() => NetKind::Class,
+        _ if int => match (p.two_state, w) {
+            (true, w) => NetKind::Int(w),
+            (false, 64) => NetKind::Time,
+            (false, _) => NetKind::Integer,
+        },
+        _ if p.two_state => NetKind::Bit,
+        _ => NetKind::Reg,
+    };
+    // (a real or string: no dimensions, except as a member of a struct: a 64-bit leaf)
+    let top = std::ptr::eq(p, &r.packed);
+    let atom = top && matches!(kind, NetKind::Real | NetKind::String | NetKind::Event);
+    let mut t = SvType::vector(kind, p.signed, if atom { vec![] } else { p.dims.iter().copied().map(num_range).collect() });
+    t.int_kind = int || (!atom && matches!(kind, NetKind::Class | NetKind::Real | NetKind::String));
+    t.enum_names = p.enum_names.clone();
+    t.class = p.class.clone();
+    if let Some(f) = &p.fields {
+        let fields = f.fields.iter().map(|(n, fp)| (n.clone(), sv_of_packed(fp, &Type::Vec { w: fp.width() as u32, signed: fp.signed }, r))).collect::<Vec<_>>();
+        let packed = f.fields.iter().all(|x| x.1.leaf == Leaf::Bits && x.1.class.is_none());
+        let defaults = vec![None; fields.len()];
+        t.fields = Some(Rc::new(ferrooxide_front::lower::Struct { union: f.union, tagged: f.tagged, packed, fields, defaults }));
+    }
+    if top {
+        t.unpacked = r.unpacked.iter().copied().map(num_range).collect();
+        let mut h = r.heap.iter().cloned();
+        t.heap = h.next();
+        t.inner_heap = h.next();
+    }
+    t
 }
