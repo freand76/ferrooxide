@@ -464,7 +464,13 @@ impl Lower {
                     }
                     kt
                 };
-                Ok((vec![], Some(HeapKind::Assoc(Some(Rc::new(kt))))))
+                let kt = Rc::new(kt);
+                let dt = Rc::new(match matches!(k.kind, t::TypeKind::String) && k.packed.is_empty() {
+                    true => DataType::of(TypeKind::String, k.loc),
+                    false => DataType::of_sv(&kt, k.loc),
+                });
+                self.assoc_keys.insert(Rc::as_ptr(&dt) as usize, (dt.clone(), kt));
+                Ok((vec![], Some(HeapKind::Assoc(Some(dt)))))
             }
             v if v.iter().any(heap) => self.unsupported(loc, "an array of queues or dynamic arrays"),
             v => Ok((self.dims(v, loc)?, None)),

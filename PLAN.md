@@ -186,8 +186,9 @@ machinery must not assume static targets only (A3).
       evaluated in the class or module scope: slice 8). Value parameters carry their type
       as written (`ParamDecl::ty`, `Compiler::param_ty`): a parameter of a type
       parameter's type now takes that type. Function results too (`SubroutineDecl::ret`,
-      `Compiler::ret_ty`). Left:
-      `HeapKind::Assoc`, `ClassDecl::types`; then the payloads become `ast::DataType` and
+      `Compiler::ret_ty`), associative array keys (`HeapKind::Assoc`: the lowering keeps
+      its own key type in `assoc_keys` for `foreach` until slice 6). Left:
+      `ClassDecl::types`; then the payloads become `ast::DataType` and
       `SvType` goes.
    5. **Enums in the compiler.** The constants are declared by the compiler when the
       typedef or declaration with the enum type is elaborated (in that scope; `p::C`,

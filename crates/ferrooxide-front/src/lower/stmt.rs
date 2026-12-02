@@ -895,7 +895,7 @@ impl Lower {
         Ok(Stmt::Block { name: None, decls: vec![d], imports: vec![], params: vec![], typedefs: vec![], stmts: vec![run], fork: None })
     }
 
-    fn foreach_assoc(&mut self, name: &str, v: &str, key: Option<&super::SvType>, body: Stmt, line: Loc) -> Stmt {
+    fn foreach_assoc(&mut self, name: &str, v: &str, key: Option<&DataType>, body: Stmt, line: Loc) -> Stmt {
         let ok = format!("{v}$ok");
         let call = |m: &str| ExprKind::Call(format!("{name}.{m}"), vec![ExprKind::Ident(v.to_string()).into()]);
         let set = |rhs: Expr| Stmt::Assign { lhs: ExprKind::Ident(ok.clone()).into(), rhs, nonblocking: false, timing: None, line };
@@ -911,13 +911,7 @@ impl Lower {
         };
         // the loop variable: of the key type (`[*]`: 64-bit)
         let kd = match key {
-            Some(k) if k.kind == NetKind::String => decl(NetKind::String, false, None, v),
-            Some(k) if k.has_struct() || k.class.is_some() || k.enum_names.is_some() => Decl::var(DataType::of_sv(&std::rc::Rc::new(k.clone()), line), vec![Declarator { name: v.to_string(), dims: vec![], heap: None, inner: vec![], init: None, line }], true, line),
-            Some(k) => {
-                let (kind, signed, range, _) = k.decl_parts();
-                let range = range.or_else(|| Some((super::types::minus_one(k.width()), ExprKind::Num(dec(0)).into())));
-                decl(if kind == NetKind::Bit { NetKind::Bit } else { NetKind::Reg }, signed, range, v)
-            }
+            Some(k) => Decl::var(k.clone(), vec![Declarator { name: v.to_string(), dims: vec![], heap: None, inner: vec![], init: None, line }], true, line),
             None => decl(NetKind::Reg, false, Some((ExprKind::Num(dec(63)).into(), ExprKind::Num(dec(0)).into())), v),
         };
         Stmt::Block { name: None, decls: vec![kd, decl(NetKind::Int(32), true, None, &ok)], imports: vec![], params: vec![], typedefs: vec![], stmts: vec![lp], fork: None }
@@ -930,7 +924,7 @@ impl Lower {
         // (a struct, class handle or enum key: the loop variable's members or methods are
         // named in the body)
         let key_struct = match &heap {
-            Some(HeapKind::Assoc(Some(k))) if k.has_struct() || k.class.is_some() || k.enum_names.is_some() => Some(k.clone()),
+            Some(HeapKind::Assoc(Some(k))) => self.assoc_keys.get(&(std::rc::Rc::as_ptr(k) as usize)).map(|x| x.1.clone()).filter(|k| k.has_struct() || k.class.is_some() || k.enum_names.is_some()),
             _ => None,
         };
         let saved = match (vars, &key_struct) {

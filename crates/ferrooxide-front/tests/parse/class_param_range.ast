@@ -1,7 +1,7 @@
 module top ();
   // imports $unit
   wire [(SFR::w - 1):0] a;
-  var int m[reg [3:0]];
+  var int m[SFR::nib_t];
   var logic[SFR::w:1] b;
   initial begin
     m[4'h3] = 5;

@@ -138,13 +138,23 @@ impl<'a> Compiler<'a> {
             HeapKind::Dynamic => DynKind::Darray,
             // `[*]`: integer keys
             HeapKind::Assoc(None) => DynKind::Assoc(KeyKind::Int { w: 64, signed: false }),
-            HeapKind::Assoc(Some(k)) if k.kind == NetKind::String => DynKind::Assoc(KeyKind::Str),
             HeapKind::Assoc(Some(k)) => {
-                let w = self.const_int(&k.width(), sid)?;
+                let r = self.resolve_dt(k, sid)?;
+                if !r.unpacked.is_empty() || !r.heap.is_empty() || r.ty == Type::Real {
+                    return self.err("this associative array key type is not supported");
+                }
+                if r.ty == Type::Str {
+                    return Ok(DynKind::Assoc(KeyKind::Str));
+                }
+                let w = r.packed.width();
                 if w < 1 {
                     return self.err("an associative array key type without bits");
                 }
-                DynKind::Assoc(KeyKind::Int { w: w as u32, signed: k.signed })
+                let signed = match r.ty {
+                    Type::Vec { signed, .. } => signed,
+                    _ => r.packed.signed,
+                };
+                DynKind::Assoc(KeyKind::Int { w: w as u32, signed })
             }
         })
     }

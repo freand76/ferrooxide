@@ -153,6 +153,28 @@ impl<'a> Compiler<'a> {
         Ok(Resolved { ty, packed: p, unpacked, heap, param: false, origin: None, error: None })
     }
 
+    /// Queue, dynamic or associative dimension `h` of a typedef in scope `ts`, its key type
+    /// in a form that means the same in any scope (a vector or string key; others as
+    /// written).
+    fn heap_here(&mut self, h: &HeapKind, ts: usize) -> HeapKind {
+        let HeapKind::Assoc(Some(k)) = h else { return h.clone() };
+        let line = self.line;
+        let r = self.resolve_dt(k, ts);
+        self.line = line;
+        let Ok(r) = r else { return h.clone() };
+        let p = &r.packed;
+        let plain = r.unpacked.is_empty() && r.heap.is_empty() && p.fields.is_none() && p.enum_names.is_none() && p.class.is_none();
+        let dt = match r.ty {
+            Type::Str => DataType::of(TypeKind::String, Loc::NONE),
+            Type::Vec { w, signed } if plain => {
+                let kw = if p.two_state { IntKw::Bit } else { IntKw::Logic };
+                DataType::int(kw, Some(signed), vec![num_range((w as i64 - 1, 0))], Loc::NONE)
+            }
+            _ => return h.clone(),
+        };
+        HeapKind::Assoc(Some(Rc::new(dt)))
+    }
+
     fn eval_dims(&mut self, dims: &[Range], sid: usize) -> R<Vec<(i64, i64)>> {
         dims.iter().map(|(a, b)| Ok((self.const_int(a, sid)?, self.const_int(b, sid)?))).collect()
     }
@@ -248,7 +270,7 @@ impl<'a> Compiler<'a> {
                         own.append(&mut r.unpacked);
                         r.unpacked = own;
                         if !td.heap.is_empty() {
-                            r.heap = td.heap.clone();
+                            r.heap = td.heap.iter().map(|h| self.heap_here(h, ts)).collect();
                         }
                         r
                     }

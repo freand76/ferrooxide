@@ -282,8 +282,8 @@ pub enum HeapKind {
     Queue(Option<Expr>),
     /// `[]`
     Dynamic,
-    /// `[key_type]` associative array (`string` keys: kind `String`); None: `[*]`
-    Assoc(Option<std::rc::Rc<crate::lower::SvType>>),
+    /// `[key_type]` associative array, its key type as written; None: `[*]`
+    Assoc(Option<std::rc::Rc<DataType>>),
 }
 
 #[derive(Debug, Clone)]

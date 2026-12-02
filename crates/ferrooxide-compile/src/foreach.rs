@@ -108,7 +108,7 @@ impl<'a> Compiler<'a> {
                 let kd = match key {
                     _ if self.struct_key(probe, sid).is_some() => {
                         let names = vec![Declarator { name: v.to_string(), dims: vec![], heap: None, inner: vec![], init: None, line }];
-                        Decl::var(DataType::of(TypeKind::Resolved(self.struct_key(probe, sid).unwrap()), line), names, true, line)
+                        Decl::var((*self.struct_key(probe, sid).unwrap()).clone(), names, true, line)
                     }
                     rt::KeyKind::Str => var_decl(NetKind::String, false, None, v, line),
                     rt::KeyKind::Int { w, signed } => var_decl(NetKind::Reg, signed, Some((num(w as i64 - 1), num(0))), v, line),
@@ -128,7 +128,7 @@ impl<'a> Compiler<'a> {
 
     /// The struct or class key type of the associative array property `e` (`obj.p`), if it
     /// has one.
-    fn struct_key(&mut self, e: &Expr, sid: usize) -> Option<Rc<SvType>> {
+    fn struct_key(&mut self, e: &Expr, sid: usize) -> Option<Rc<DataType>> {
         // (a property named in a method: through `this`)
         let this = self.this_member(e, sid);
         let e = this.as_ref().unwrap_or(e);
@@ -142,10 +142,10 @@ impl<'a> Compiler<'a> {
                     // (also of an associative array type: `typedef int m_t[C]; m_t p;`)
                     let t = self.decl_ty(d, scope).ok()?;
                     let n = self.full_declarator(&t, n).ok()?;
-                    return match &n.heap {
-                        Some(HeapKind::Assoc(Some(k))) if k.has_struct() || k.class.is_some() => Some(k.clone()),
-                        _ => None,
-                    };
+                    let Some(HeapKind::Assoc(Some(k))) = &n.heap else { return None };
+                    let k = k.clone();
+                    let r = self.resolve_dt(&k, scope).ok()?;
+                    return (r.packed.fields.is_some() || matches!(r.ty, Type::Class(_))).then_some(k);
                 }
             }
             c = base?;

@@ -293,7 +293,7 @@ fn heap_dim(h: &HeapKind) -> String {
         HeapKind::Queue(None) => "[$]".into(),
         HeapKind::Queue(Some(m)) => format!("[$:{}]", expr(m)),
         HeapKind::Assoc(None) => "[*]".into(),
-        HeapKind::Assoc(Some(k)) => format!("[{}]", sv_type(k)),
+        HeapKind::Assoc(Some(k)) => format!("[{}]", data_type(k)),
     }
 }
 
@@ -542,7 +542,7 @@ impl Printer {
                     Some(HeapKind::Queue(None)) => "[$]".into(),
                     Some(HeapKind::Queue(Some(m))) => format!("[$:{}]", expr(m)),
                 Some(HeapKind::Assoc(None)) => "[*]".into(),
-                Some(HeapKind::Assoc(Some(k))) => format!("[{}]", sv_type(k)),
+                Some(HeapKind::Assoc(Some(k))) => format!("[{}]", data_type(k)),
                 };
                 format!("{}{}{heap}{init}", n.name, ranges(&n.dims))
             })

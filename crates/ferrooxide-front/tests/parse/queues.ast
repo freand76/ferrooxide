@@ -3,7 +3,7 @@ module top ();
   var int q[$], b[$:3];
   var bit[3:0] d[];
   var int aa[string], w[*];
-  var logic[7:0] m[bit [3:0]];
+  var logic[7:0] m[bit[3:0]];
   var iq_t t;
   function automatic iq_t f;
     input var int a[$];
