@@ -615,7 +615,18 @@ impl<'a> Compiler<'a> {
     }
 
     pub(crate) fn codegen_jobs(&mut self) -> R<()> {
-        let jobs = std::mem::take(&mut self.code.jobs);
+        let mut jobs = std::mem::take(&mut self.code.jobs);
+        for j in &mut jobs {
+            match j {
+                Job::Assign { lhs, rhs, scope, .. } | Job::Init { lhs, rhs, scope, .. } => {
+                    self.names_expr(lhs, *scope);
+                    self.names_expr(rhs, *scope);
+                }
+                Job::PortIn { expr, scope, .. } => self.names_expr(expr, *scope),
+                Job::PortOut { lhs, scope, .. } => self.names_expr(lhs, *scope),
+                _ => {}
+            }
+        }
         let jobs = self.alias_assigns(jobs)?;
         // nets with more than one continuous driver are resolved from per-driver signals
         let mut count: HashMap<u32, u32> = HashMap::new();

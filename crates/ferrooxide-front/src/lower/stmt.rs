@@ -599,7 +599,7 @@ impl Lower {
         while let t::ExprKind::Index(x, _) = &b.kind {
             b = x;
         }
-        matches!(&b.kind, t::ExprKind::Ident(n) if self.vars.get(n).is_some_and(|v| v.0.inner_heap.is_some()))
+        !super::novars() && matches!(&b.kind, t::ExprKind::Ident(n) if self.vars.get(n).is_some_and(|v| v.0.inner_heap.is_some()))
     }
 
     /// A call through a class handle (`obj.m(..)`, `this.m`, `super.new(..)`).

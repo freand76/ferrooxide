@@ -15,6 +15,7 @@ mod heap;
 mod konst;
 mod lint;
 mod matches;
+mod names;
 mod query;
 mod random;
 mod resolve;

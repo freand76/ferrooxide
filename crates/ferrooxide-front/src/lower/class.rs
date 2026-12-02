@@ -761,6 +761,6 @@ impl Lower {
 
     /// The type of a variable named `n` is a class.
     pub(crate) fn is_class_var(&self, n: &str) -> bool {
-        n == "this" || n == "super" || self.vars.get(n).is_some_and(|v| v.0.class.is_some())
+        n == "this" || n == "super" || (!super::novars() && self.vars.get(n).is_some_and(|v| v.0.class.is_some()))
     }
 }

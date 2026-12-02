@@ -884,6 +884,7 @@ impl Lower {
             }
         };
         let _ = loc;
+        let novars = super::novars();
         if self.is_class_var(&name) {
             // `f()` of a function returning a class handle: a call (`f().m` a member of it)
             if let Some((Op::Call(a, _), rest)) = ops.split_first() {
@@ -892,7 +893,7 @@ impl Lower {
             }
             return self.class_chain(ExprKind::Ident(name).into(), ops, lvalue);
         }
-        let var = self.vars.get(&name).map(|v| v.0.clone());
+        let var = if novars { None } else { self.vars.get(&name).map(|v| v.0.clone()) };
         // `a[k].m(args)`, `a[k][i]`: an element of an array of queues, dynamic or associative
         // arrays is one itself
         if let (Some(t), Some(Op::Index(_))) = (&var, ops.first()) {
@@ -932,6 +933,10 @@ impl Lower {
         if lvalue {
             let (parts, k) = self.hier_tail(&name, ops)?;
             let base = if parts.len() == 1 { ExprKind::Ident(name) } else { ExprKind::Hier(parts) };
+            // (members after a select: of a variable, which the compiler finds)
+            if novars && ops[k..].iter().any(|o| matches!(o, Op::Member(..))) {
+                return self.members(base.into(), &ops[k..]);
+            }
             return self.selects(base.into(), &ops[k..]);
         }
         if let Some(t) = &var {
@@ -977,7 +982,15 @@ impl Lower {
                 }
                 return Ok(call);
             }
-            return self.selects(ExprKind::Hier(parts).into(), &ops[k..]);
+            let base: Expr = ExprKind::Hier(parts).into();
+            // (members after a select: of a variable, which the compiler finds)
+            if novars && ops[k..].iter().any(|o| matches!(o, Op::Member(..))) {
+                return self.members(base, &ops[k..]);
+            }
+            return self.selects(base, &ops[k..]);
+        }
+        if novars && ops[k..].iter().any(|o| matches!(o, Op::Member(..) | Op::Call(..))) {
+            return self.members(ExprKind::Ident(name).into(), &ops[k..]);
         }
         self.selects(ExprKind::Ident(name).into(), &ops[k..])
     }

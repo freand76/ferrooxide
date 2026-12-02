@@ -1184,35 +1184,6 @@ impl<'a> Compiler<'a> {
         self.classes.of_scope.get(&cs).copied()
     }
 
-    /// Statement `st` with its static properties named `C::x` (`ExprKind::ClassMember`)
-    /// replaced by names of their variables that any scope resolves, so that they are
-    /// used as any variable (`C::q.size()`, `foreach (C::a[i])`); None when it has none.
-    pub(crate) fn statics_stmt(&mut self, st: &Stmt, sid: usize) -> Option<Stmt> {
-        if self.classes.list.is_empty() {
-            return None;
-        }
-        let is_cm = |e: &Expr| matches!(e.kind, ExprKind::ClassMember { .. });
-        if !Self::own_exprs(st).iter().any(|e| e.any(&is_cm)) {
-            return None;
-        }
-        fn go(c: &mut Compiler<'_>, e: &mut Expr, sid: usize, changed: &mut bool) {
-            if let ExprKind::ClassMember { .. } = &e.kind {
-                if let Ok(Some(n)) = c.static_lhs(e, sid) {
-                    let line = e.line;
-                    *e = n;
-                    e.line = line;
-                    *changed = true;
-                }
-                return;
-            }
-            e.for_each_child_mut(&mut |x| go(c, x, sid, changed));
-        }
-        let mut x = st.clone();
-        let mut changed = false;
-        Self::stmt_exprs(&mut x, &mut |e| go(self, e, sid, &mut changed));
-        changed.then_some(x)
-    }
-
     /// A static property `e` through a handle or a class name (`static_via_handle`,
     /// `static_lhs`), with a name that any scope resolves.
     fn static_anywhere(&mut self, e: &Expr, sid: usize) -> Option<Expr> {
@@ -2053,14 +2024,12 @@ impl<'a> Compiler<'a> {
                 Some(s) => s,
             };
             match sym {
-                Sym::Sig(s) if matches!(self.sig_type(s), Type::Class(_)) || self.layout(s).is_some_and(|l| l.fields.is_some()) => {
+                sym if self.sym_has_members(&sym, &prefix, sid) => {
                     let mut x: Expr = if k == 1 { ExprKind::Ident(prefix.remove(0)) } else { ExprKind::Hier(prefix) }.into();
                     if let Some(i) = index {
                         x = ExprKind::Index(Box::new(x), Box::new(i)).into();
                     }
-                    for m in &p[k..] {
-                        x = ExprKind::Member(Box::new(x), m.clone()).into();
-                    }
+                    let x = crate::names::member_chain(x, &p[k..])?;
                     return Some(x);
                 }
                 _ => return None,

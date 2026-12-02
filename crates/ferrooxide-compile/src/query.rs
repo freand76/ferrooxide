@@ -30,6 +30,9 @@ impl<'a> Compiler<'a> {
     /// The dimensions of `e`, unpacked first, and how many of them are unpacked; None where
     /// the types do not tell (a queue, dynamic or associative array, an expression).
     pub(crate) fn query_dims(&mut self, e: &Expr, sid: usize) -> R<Option<(Vec<(i64, i64)>, usize)>> {
+        if let Some(x) = self.later_members(e, sid) {
+            return self.query_dims(&x, sid);
+        }
         let mut base = e;
         let mut nidx = 0;
         while let ExprKind::Index(a, _) = &base.kind {

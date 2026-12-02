@@ -131,12 +131,22 @@ fn this_expr(e: &mut Expr, c: &Ctx, locals: &[String]) {
 fn this_expr_here(e: &mut Expr, c: &Ctx, locals: &[String]) {
     match &mut e.kind {
         ExprKind::Ident(n) if this_name(n, c, locals) => *e = ExprKind::Member(c.obj(), n.clone()).into(),
-        ExprKind::Hier(p) if this_name(&p[0], c, locals) => {
-            let mut x = ExprKind::Member(c.obj(), p[0].clone());
-            for m in &p[1..] {
-                x = ExprKind::Member(Box::new(x.into()), m.clone());
+        ExprKind::Hier(p) if crate::names::seg_split(&p[0]).is_some_and(|(n, _)| this_name(n, c, locals)) => {
+            if let Some(x) = crate::names::member_chain(*c.obj(), p) {
+                *e = x;
+                // (the indexes of the segments)
+                fn indexes(e: &mut Expr, c: &Ctx, locals: &[String]) {
+                    match &mut e.kind {
+                        ExprKind::Index(a, i) => {
+                            indexes(a, c, locals);
+                            this_expr(i, c, locals);
+                        }
+                        ExprKind::Member(a, _) => indexes(a, c, locals),
+                        _ => {}
+                    }
+                }
+                indexes(e, c, locals);
             }
-            *e = x.into();
         }
         ExprKind::Call(n, args) => {
             args.iter_mut().for_each(|a| this_expr(a, c, locals));

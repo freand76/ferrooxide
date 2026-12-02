@@ -1764,7 +1764,8 @@ impl<'a> Compiler<'a> {
                 }
                 // a fixed-size array or a vector (also one declared after a parameter whose
                 // value asks): the bits of all its dimensions
-                let a = &args[0];
+                let later_m = self.later_members(&args[0], sid);
+                let a = later_m.as_ref().unwrap_or(&args[0]);
                 let mut root = a;
                 while let ExprKind::Member(x, _) | ExprKind::Index(x, _) = &root.kind {
                     root = x;

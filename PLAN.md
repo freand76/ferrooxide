@@ -270,6 +270,14 @@ machinery must not assume static targets only (A3).
       static properties used as variables (`C::q.size()`, `foreach (C::a[i])`) by their
       variables (`statics_stmt`). Left: the lowering's `ClassNames` (types, constants,
       interface class conflicts, pure constraints), `in_class`, `extern_bodies`.
+      Dotted names IN PROGRESS 2026-12-02: the compiler gives `a.b.c`, `a.b.f(..)` and
+      `C::x` their meaning before a statement, continuous assignment or port connection
+      is compiled (`names.rs`: members of a variable or struct parameter from the
+      longest prefix that is one, methods of handles and enum values, static properties;
+      a variable declared after the parameter that asks: `later_members`). With
+      `FX_NOVARS=1` the lowering stops using `vars` to tell them apart: the own suite
+      passes; sv-tests has 123 worse (unresolved hierarchical names, mostly in
+      randomization and UVM). When none are left, `vars` and `is_class_var` go.
       Nested classes DONE 2026-12-02 (`ClassDecl::classes`, declared in the outer class's
       scope; sv-test class_member_test_10).
    8. **Specializations.** `C #(args)` is resolved where it is used, in the compiler
