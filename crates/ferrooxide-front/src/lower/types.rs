@@ -167,6 +167,10 @@ impl SvType {
     /// Width of one element after the packed dimensions.
     pub fn leaf_width(&self) -> Expr {
         if let Some(p) = &self.param {
+            // (of `type(e)`: the bits of that type)
+            if let Some(dt) = self.dt.as_ref().filter(|d| matches!(d.kind, TypeKind::TypeOf(_))) {
+                return ExprKind::SysCall("$bits".into(), vec![ExprKind::Type(dt.clone()).into()]).into();
+            }
             return ExprKind::SysCall("$bits".into(), vec![ExprKind::Ident(p.clone()).into()]).into();
         }
         match &self.fields {
@@ -756,85 +760,21 @@ impl Lower {
                 }
                 match &e.kind {
                     t::ExprKind::Type(dt) => self.data_type(dt),
-                    _ => match self.expr_type(e)? {
-                        Some(t) => {
-                            let x = self.expr(e)?;
-                            Ok(Some(SvType { dt: Written(Some(Rc::new(DataType { kind: TypeKind::TypeOf(Box::new(x)), signed: None, packed: vec![], line: ty.loc }))), ..t }))
-                        }
-                        None => self.unsupported(e.loc, "type() of this expression"),
-                    },
+                    // (the type of an expression: the compiler's; here as a type parameter's,
+                    // known only in elaboration)
+                    _ => {
+                        let x = self.expr(e)?;
+                        let mut t = SvType::vector(NetKind::Reg, false, vec![]);
+                        t.param = Some("type()".into());
+                        *t.dt = Some(Rc::new(DataType { kind: TypeKind::TypeOf(Box::new(x)), signed: None, packed: vec![], line: ty.loc }));
+                        Ok(Some(t))
+                    }
                 }
             }
             _ => Ok(None),
         }
     }
 
-    /// The self-determined type of an expression for `type(e)` (IEEE 1800-2017 6.23, 11.6,
-    /// 11.8.1), for variables and the operators on them; None for anything else.
-    pub(crate) fn expr_type(&mut self, e: &t::Expr) -> Result<Option<SvType>> {
-        let real = real_type;
-        let is_real = |t: &SvType| t.kind == NetKind::Real;
-        let four = |t: &SvType| !matches!(t.kind, NetKind::Bit | NetKind::Int(_));
-        let bit1 = |four_state: bool| SvType::vector(if four_state { NetKind::Reg } else { NetKind::Bit }, false, vec![(num(0), num(0))]);
-        // an integral operand: its width, sign and state (no arrays, strings, handles)
-        let integral = |t: &SvType| {
-            t.unpacked.is_empty() && t.heap.is_none() && t.class.is_none() && t.param.is_none() && !matches!(t.kind, NetKind::String | NetKind::Event | NetKind::Class)
-        };
-        Ok(match &e.kind {
-            t::ExprKind::Ident(n) => match self.vars.get(n) {
-                Some((t, unpacked)) if unpacked.is_empty() => Some((**t).clone()),
-                _ => None,
-            },
-            t::ExprKind::Real(_) => Some(real()),
-            // (`i++`, `(a = b)`: the variable's type)
-            t::ExprKind::IncDec { e, .. } | t::ExprKind::Assign(_, e, _) => self.expr_type(e)?,
-            t::ExprKind::Unary(op, a) => {
-                let Some(ta) = self.expr_type(a)? else { return Ok(None) };
-                match op {
-                    t::UnOp::Plus | t::UnOp::Neg if is_real(&ta) => Some(real()),
-                    _ if !integral(&ta) || is_real(&ta) => None,
-                    t::UnOp::Plus | t::UnOp::Neg | t::UnOp::Not => Some(SvType::vector(if four(&ta) { NetKind::Reg } else { NetKind::Bit }, ta.signed, vec![(sub(ta.width(), num(1)), num(0))])),
-                    _ => Some(bit1(four(&ta))),
-                }
-            }
-            t::ExprKind::Binary(op, a, b) => {
-                let (Some(ta), Some(tb)) = (self.expr_type(a)?, self.expr_type(b)?) else { return Ok(None) };
-                use t::BinOp as B;
-                let arith = matches!(op, B::Add | B::Sub | B::Mul | B::Div | B::Mod | B::Pow);
-                let bitwise = matches!(op, B::And | B::Or | B::Xor | B::Xnor);
-                let shift = matches!(op, B::Shl | B::Shr | B::AShl | B::AShr);
-                let compare = matches!(op, B::Eq | B::Ne | B::Lt | B::Le | B::Gt | B::Ge | B::LAnd | B::LOr | B::LImpl | B::LEquiv);
-                if (arith || compare) && (is_real(&ta) || is_real(&tb)) {
-                    if !(integral(&ta) || is_real(&ta)) || !(integral(&tb) || is_real(&tb)) || *op == B::Mod {
-                        return Ok(None);
-                    }
-                    return Ok(Some(if arith { real() } else { bit1(false) }));
-                }
-                if !integral(&ta) || !integral(&tb) || is_real(&ta) || is_real(&tb) {
-                    return Ok(None);
-                }
-                let fs = four(&ta) || four(&tb);
-                let kind = if fs { NetKind::Reg } else { NetKind::Bit };
-                if compare || matches!(op, B::CaseEq | B::CaseNe | B::WildEq | B::WildNe) {
-                    // (the case equalities give 0 or 1 only)
-                    Some(bit1(fs && !matches!(op, B::CaseEq | B::CaseNe)))
-                } else if shift || *op == B::Pow {
-                    // the left operand's size and sign
-                    Some(SvType::vector(if four(&ta) || four(&tb) { NetKind::Reg } else { NetKind::Bit }, ta.signed, vec![(sub(ta.width(), num(1)), num(0))]))
-                } else if arith || bitwise {
-                    let (wa, wb) = (ta.width(), tb.width());
-                    let w = match (lit(&wa), lit(&wb)) {
-                        (Some(x), Some(y)) => num(x.max(y)),
-                        _ => ExprKind::Cond(Box::new(ExprKind::Binary(BinOp::Ge, Box::new(wa.clone()), Box::new(wb.clone())).into()), Box::new(wa), Box::new(wb)).into(),
-                    };
-                    Some(SvType::vector(kind, ta.signed && tb.signed, vec![(sub(w, num(1)), num(0))]))
-                } else {
-                    None
-                }
-            }
-            _ => None,
-        })
-    }
 
     /// A data type that must resolve.
     pub(crate) fn data_type_req(&mut self, ty: &t::DataType) -> Result<SvType> {

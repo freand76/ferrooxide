@@ -215,8 +215,8 @@ machinery must not assume static targets only (A3).
    6. **Array queries, member types, struct details.** `$size`/`$left`/... /`$dimensions`,
       `$bits(var)`, `member_chain_type`, `struct_defaults` from the compiler's types; the
       lowering's `vars`/`declare_var`/`var_dims`/`array_query`/`expr_type` go.
-      STARTED 2026-12-02. The array queries, `$bits` of values and `$typename(e)` are the
-      compiler's (`query.rs`: `query_dims` from the signal's dimensions and layout, a
+      DONE 2026-12-02 (but for `vars`, see the end). The array queries, `$bits` of
+      values and `$typename(e)` are the compiler's (`query.rs`: `query_dims` from the signal's dimensions and layout, a
       struct member's layout, an object property's declaration; `typeof_resolved` for
       `type(e)` and `$typename`, with unpacked dimensions and the 2-state rule of 11.8.1;
       a variable or port declared after the parameter that asks is read from its
@@ -229,11 +229,16 @@ machinery must not assume static targets only (A3).
       matching is the compiler's (`Stmt::IfMatches`/`CaseMatches`, `ExprKind::
       CondMatches` with `MatchPattern`s as written; `compile/matches.rs` makes the tests
       from `typeof_resolved` of the value, pattern variables `type()` of their part):
-      now of any value (elements, members, properties), not only variables. Left: the
-      member/hierarchy/method dispatch
-      in `chain` (with slice 7); then `vars` and `expr_type` go. Member defaults of
-      structs (7.2.2) are the compiler's: `Fields::defaults`, the start value made in
-      `full_declarator` (`init_of` for subroutine locals and class properties).
+      now of any value (elements, members, properties), not only variables. Member
+      defaults of structs (7.2.2) are the compiler's: `Fields::defaults`, the start
+      value made in `full_declarator` (`init_of` for subroutine locals and class
+      properties). `expr_type` is gone: `type(e)` of an expression is a type the lowering
+      does not know (as a type parameter's), so `type(arr[1])`, `type(s.f)` now work.
+      What is left of `vars` tells kinds of names apart, not types: class handles
+      (`is_class_var`, constraints, static properties: slice 7), package variables
+      (slice 9), struct members vs hierarchical names and arrays of queues in `chain`
+      (`members`, `nested_call`: with slice 7, where the compiler decides a dotted name's
+      meaning); it goes with those.
    7. **Class name resolution.** Inside a class, an unqualified name is looked up in the
       class scope chain (own members, then base classes, then the enclosing scopes), in
       the compiler (`lookup` gets a class step); `this_expr`/`this_stmt`, `ClassNames`,
