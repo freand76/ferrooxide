@@ -255,6 +255,8 @@ impl<'a> Compiler<'a> {
         // passes or failures; the sampled value functions go on)
         let mut skip = None;
         if let Some(d) = &a.disable {
+            let named = self.named(d, sid);
+            let d: &Expr = &named;
             let (c, cw) = self.truth(d, sid)?;
             let j = self.emit(Instr::Jz { c, w: cw, to: 0 });
             self.emit(Instr::Assert(rt::AssertOp::Disable { id }));
@@ -321,6 +323,8 @@ impl<'a> Compiler<'a> {
             let ctl = self.make_ctl(Vec::new());
             let top = self.here();
             self.emit(Instr::Wait { ctl });
+            let named = self.named(d, sid);
+            let d: &Expr = &named;
             let (c, cw) = self.truth(d, sid)?;
             self.emit(Instr::Jz { c, w: cw, to: top });
             self.emit(Instr::Assert(rt::AssertOp::Disable { id }));
@@ -505,6 +509,8 @@ impl<'a> Compiler<'a> {
 
     /// The leaf for boolean expression `e`: true when its sampled value is known nonzero.
     fn leaf(&mut self, e: &Expr, b: &mut Build, sid: usize) -> R<u32> {
+        let named = self.named(e, sid);
+        let e: &Expr = &named;
         let s = self.at(e.line, |c| c.sampled(e, b, sid))?;
         let one = ExprKind::Num(Number { size: Some(1), signed: false, base: 2, based: true, digits: "1".into(), fill: false });
         let t: Expr = ExprKind::Binary(BinOp::CaseEq, Box::new(ExprKind::Unary(UnOp::RedOr, Box::new(s)).into()), Box::new(one.into())).into();

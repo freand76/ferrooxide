@@ -675,6 +675,7 @@ impl<'a> Compiler<'a> {
                                     self.sigs.automatic.insert(s);
                                 }
                                 if let Some(init) = &dl.init {
+                                    let init = &self.named(init, b);
                                     let ty = self.sig_type(s);
                                     let v = self.value_for(init, b, 64, ty, None)?;
                                     self.emit(Instr::Store { t: Target::Whole { sig: s }, s: v, mode: StoreMode::Blocking });
@@ -747,6 +748,7 @@ impl<'a> Compiler<'a> {
                                 let hi = lo + rt::words(i.width) * i.depth.max(1);
                                 self.subr.static_mem.push((lo, hi));
                                 if let Some(init) = &dl.init {
+                                    let init = &self.named(init, b);
                                     self.decl_init(init, s, kind, dk, is_real, depth, w, None, None, &dl.name, b)?;
                                 }
                                 continue;
@@ -756,13 +758,15 @@ impl<'a> Compiler<'a> {
                             // implicitly static one with an initializer, which 6.21 does not
                             // allow, is set at each entry)
                             if let Some(init) = dl.init.as_ref().filter(|_| d.static_ && !self.sigs.automatic.contains(&s)) {
+                                let init = &self.named(init, b);
                                 if self.is_const(init, b) && !matches!(self.sig_type(s), Type::Class(_) | Type::Dyn { .. } | Type::Event) {
                                     self.decl_init(init, s, kind, dk, is_real, depth, w, None, None, &dl.name, b)?;
                                 } else {
                                     let line = self.line;
-                                    self.push_init(Job::Init { lhs: ExprKind::Ident(dl.name.clone()).into(), rhs: init.clone(), scope: b, line });
+                                    self.push_init(Job::Init { lhs: ExprKind::Ident(dl.name.clone()).into(), rhs: (**init).clone(), scope: b, line });
                                 }
                             } else if let Some(init) = &dl.init {
+                                let init = &self.named(init, b);
                                 let ty = self.sig_type(s);
                                 let l = self.layout(s);
                                 let v = self.value_for(init, b, w, ty, l.as_deref())?;

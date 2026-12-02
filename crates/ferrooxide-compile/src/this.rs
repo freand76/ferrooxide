@@ -473,6 +473,11 @@ fn this_stmt(s: &mut Stmt, c: &Ctx, locals: &mut Vec<String>) {
             }
         }
         Stmt::Return { value: Some(v), .. } | Stmt::Discard { e: v, .. } | Stmt::Trigger { target: v, .. } => ex(v, locals),
+        Stmt::Deferred { cond, pass, fail, .. } => {
+            ex(cond, locals);
+            this_stmt(pass, c, locals);
+            this_stmt(fail, c, locals);
+        }
         _ => {}
     }
 }

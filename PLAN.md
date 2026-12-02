@@ -274,10 +274,11 @@ machinery must not assume static targets only (A3).
       `C::x` their meaning before a statement, continuous assignment or port connection
       is compiled (`names.rs`: members of a variable or struct parameter from the
       longest prefix that is one, methods of handles and enum values, static properties;
-      a variable declared after the parameter that asks: `later_members`). With
-      `FX_NOVARS=1` the lowering stops using `vars` to tell them apart: the own suite
-      passes; sv-tests has 123 worse (unresolved hierarchical names, mostly in
-      randomization and UVM). When none are left, `vars` and `is_class_var` go.
+      a variable declared after the parameter that asks: `later_members`; also block
+      variable initializers, assertion leaves and constant expressions). With
+      `FX_NOVARS=1` the lowering stops using `vars` to tell them apart: the own suite and
+      sv-tests unchanged. Next: make that the only way, then `vars` and `is_class_var`
+      go.
       Nested classes DONE 2026-12-02 (`ClassDecl::classes`, declared in the outer class's
       scope; sv-test class_member_test_10).
    8. **Specializations.** `C #(args)` is resolved where it is used, in the compiler

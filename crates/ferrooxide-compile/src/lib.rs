@@ -1100,6 +1100,8 @@ impl<'a> Compiler<'a> {
         if let ExprKind::Real(r) = &e.kind {
             return Ok(Const::from_i64(r.round() as i64, 64, false));
         }
+        let named = self.named(e, sid);
+        let e: &Expr = &named;
         self.code.pb.push(PState { proc: NONE, ..Default::default() });
         let r = self.self_expr(e, sid);
         let r = r.and_then(|x| self.finish_subs().map(|_| x));

@@ -70,6 +70,16 @@ impl<'a> Compiler<'a> {
         }
     }
 
+    /// `names_expr` of a copy of `e` (a variable's initializer), or `e` itself.
+    pub(crate) fn named<'e>(&mut self, e: &'e Expr, sid: usize) -> std::borrow::Cow<'e, Expr> {
+        if !e.any(&|x| self.needs_meaning(x, sid)) {
+            return std::borrow::Cow::Borrowed(e);
+        }
+        let mut x = e.clone();
+        self.give_meaning(&mut x, sid, &mut false);
+        std::borrow::Cow::Owned(x)
+    }
+
     /// `e` and the expressions in it with their names given their meaning.
     fn give_meaning(&mut self, e: &mut Expr, sid: usize, changed: &mut bool) {
         let line = e.line;
@@ -118,10 +128,15 @@ impl<'a> Compiler<'a> {
         }
     }
 
-    /// `a.m` (`ExprKind::Hier`) where `a` is declared after the parameter whose value asks
-    /// (no name of it is known yet): members of `a`, read from its declaration (`query.rs`).
+    /// `a.m` (`ExprKind::Hier`) where `a` is a variable with members (`hier_member`), or is
+    /// declared after the parameter whose value asks (no name of it is known yet): members
+    /// of `a`, read from its declaration (`query.rs`).
     pub(crate) fn later_members(&self, e: &Expr, sid: usize) -> Option<Expr> {
         let ExprKind::Hier(p) = &e.kind else { return None };
+        // (of a variable declared before)
+        if let Some(m) = self.hier_member(e, sid) {
+            return Some(m);
+        }
         let (n, index) = seg_split(&p[0])?;
         if self.lookup(n, sid).is_some() || self.scopes[sid].children.contains_key(n) || self.lookup_hier(p, sid).is_some() {
             return None;
