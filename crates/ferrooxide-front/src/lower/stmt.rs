@@ -205,6 +205,7 @@ impl Lower {
                     self.typedef(td, &[])?;
                     for td in std::mem::take(&mut self.new_typedefs) {
                         params.extend(td.ty.enums_vec().into_iter().map(LocalConst::Enum));
+                        self.local_typedefs.push(td.clone());
                         typedefs.push(td);
                     }
                     continue;
@@ -252,6 +253,8 @@ impl Lower {
                         imports.extend(self.block_import(v)?);
                     }
                 }
+                // (an error ends the lowering: the tables are not restored then)
+                let nlocal = self.local_typedefs.len();
                 let (decls, params, typedefs) = self.block_decls(decls)?;
                 let nlocals = self.wild.locals.len();
                 self.wild.locals.extend(decls.iter().flat_map(|d| d.names.iter().map(|n| n.name.clone())));
@@ -263,6 +266,7 @@ impl Lower {
                 });
                 self.wild.locals.truncate(nlocals);
                 r?;
+                self.local_typedefs.truncate(nlocal);
                 if let Some(types) = saved {
                     self.types = types;
                 }

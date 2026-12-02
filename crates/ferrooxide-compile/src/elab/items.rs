@@ -232,18 +232,11 @@ impl<'a> Compiler<'a> {
                 ids.push(id);
             }
         }
-        // the specializations of parameterized classes this scope uses: their names first
-        // (the classes' properties may name them), their declarations once the classes'
-        // are done (or when one is a base class)
+        // the specializations this scope names, their declarations once the classes' are
+        // done (or when one is a base class)
         self.classes.declaring.push(NONE);
-        let r = items.iter().try_for_each(|it| match it {
-            Item::ClassSpec { name, class, args, line } => {
-                self.line = *line;
-                self.class_spec(name, class, args, sid)
-            }
-            _ => Ok(()),
-        });
-        let r = r.and_then(|_| self.spec_typedefs(items.iter().filter_map(|it| if let Item::Typedef(t) = it { Some(&**t) } else { None }), sid));
+        self.spec_uses(items.iter().filter_map(|it| if let Item::SpecUse(u) = it { Some(u) } else { None }), sid);
+        let r = self.spec_typedefs(items.iter().filter_map(|it| if let Item::Typedef(t) = it { Some(&**t) } else { None }), sid);
         self.classes.declaring.pop();
         r?;
         let mut k = 0;
@@ -268,7 +261,7 @@ impl<'a> Compiler<'a> {
             | Item::TypeParam { .. }
             | Item::Subroutine(_)
             | Item::Class(_)
-            | Item::ClassSpec { .. }
+            | Item::SpecUse(_)
             | Item::Defparam { .. }
             | Item::Typedef(_)
             | Item::SpecPath { .. } => {}

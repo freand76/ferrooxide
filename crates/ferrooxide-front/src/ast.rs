@@ -196,9 +196,10 @@ pub enum TypeKind {
     Void,
     Struct(std::rc::Rc<StructType>),
     Enum(std::rc::Rc<EnumType>),
-    /// a type name: a typedef, type parameter or class (`scope`: `p::T`, `C::T`; a
-    /// specialization of a parameterized class has its name `C#n`)
+    /// a type name: a typedef, type parameter or class (`scope`: `p::T`, `C::T`)
     Named { scope: Option<String>, name: String },
+    /// `C #(args)::T`: typedef T of a specialization
+    SpecMember { class: ClassRef, name: String },
     /// `C #(args)`, `p::C #(args)`: the specialization of parameterized class C with these
     /// parameter values (a type in `args` as written), made where the type is resolved
     Spec { scope: Option<String>, name: String, args: std::rc::Rc<Vec<Conn>> },
@@ -461,6 +462,42 @@ pub struct ParamDecl {
     pub line: Loc,
 }
 
+/// A class as an expression or type names it: `C`, `P::C`, a type parameter or typedef
+/// `T` (`name`), and `C #(args)` with its parameter values as written (`args`: the
+/// compiler makes the specialization where the name is used), then typedefs of the
+/// class naming classes (`path`: `C #(args)::T`).
+#[derive(Debug, Clone)]
+pub struct ClassRef {
+    pub name: String,
+    pub args: Option<std::rc::Rc<Vec<Conn>>>,
+    pub path: Vec<String>,
+}
+
+/// A specialization named in a module, package or class (`Item::SpecUse`), with the
+/// typedefs of the blocks and subroutines around it (its arguments may name them).
+#[derive(Debug, Clone)]
+pub struct SpecUse {
+    pub class: ClassRef,
+    pub typedefs: Vec<std::rc::Rc<Typedef>>,
+}
+
+impl ClassRef {
+    /// The class `name` without parameter values.
+    pub fn named(name: impl Into<String>) -> ClassRef {
+        ClassRef { name: name.into(), args: None, path: vec![] }
+    }
+}
+
+impl std::fmt::Display for ClassRef {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "{}", self.name)?;
+        if self.args.is_some() {
+            write!(f, " #(..)")?;
+        }
+        self.path.iter().try_for_each(|p| write!(f, "::{p}"))
+    }
+}
+
 #[derive(Debug, Clone)]
 pub enum Conn {
     Positional(Option<Expr>),
@@ -530,10 +567,10 @@ pub enum Item {
     Instances { module: String, params: Vec<Conn>, insts: Vec<Instance>, line: Loc },
     Subroutine(SubroutineDecl),
     Class(std::rc::Rc<ClassDecl>),
-    /// `C #(args)` (IEEE 1800-2017 8.25): the specialization of parameterized class `class`
-    /// with these parameter values (evaluated where it is used), named `name` (`C#<n>`) in
-    /// the code that uses it
-    ClassSpec { name: String, class: String, args: Vec<Conn>, line: Loc },
+    /// a specialization `C #(args)` the module or package names (made by the compiler
+    /// before code is compiled: virtual calls see the classes that exist then; until they
+    /// dispatch through tables, A3)
+    SpecUse(SpecUse),
     GenFor { init_var: String, init: Expr, cond: Expr, step_var: String, step: Expr, name: Option<String>, items: Vec<Item>, line: Loc },
     /// `direct`: the whole block of an enclosing conditional (written without begin-end):
     /// its blocks are in the enclosing conditional's scope (IEEE 1800 27.5)
@@ -642,9 +679,8 @@ pub struct ClassDecl {
     /// the parameter ports `#(...)` of a parameterized class (`Item::Param` and
     /// `Item::TypeParam`): each specialization has its own values
     pub params: Vec<Item>,
-    /// the specializations of parameterized classes the class uses (`Item::ClassSpec`,
-    /// evaluated in its scope, so their arguments may use its parameters)
-    pub specs: Vec<Item>,
+    /// the specializations the class names (`Item::SpecUse`, made in its scope)
+    pub spec_uses: Vec<SpecUse>,
     /// `extends B` and the arguments of `extends B(args)` (for B's constructor)
     pub base: Option<String>,
     /// `extends B #(params)`: B's parameter values as written (the compiler specializes B
@@ -795,7 +831,7 @@ pub enum Stmt {
     /// a method call as a statement (a task, or a function whose result is not used)
     MethodCall { obj: Expr, name: String, args: Vec<Expr>, line: Loc },
     /// `C::m(args);`: a static method call as a statement
-    StaticCall { class: String, name: String, args: Vec<Expr>, line: Loc },
+    StaticCall { class: ClassRef, name: String, args: Vec<Expr>, line: Loc },
     Disable { name: String, line: Loc },
     /// `force lhs = rhs` (`rhs` None: `release lhs`)
     Force { lhs: Expr, rhs: Option<Expr>, line: Loc },
@@ -1065,13 +1101,13 @@ pub enum ExprKind {
     /// `new` / `new(args)`: an object of the class the target's type names
     New(Vec<Expr>),
     /// `C::new(args)`: an object of class C
-    NewTyped(String, Vec<Expr>),
+    NewTyped(ClassRef, Vec<Expr>),
     /// `new obj`: a shallow copy of an object
     NewCopy(Box<Expr>),
     /// `obj.m(args)` (`this.m`, `super.m`): a method call
     MethodCall(Box<Expr>, String, Vec<Expr>),
     /// `C::m(args)`: a call of static method m of class C (also `m(args)` in C's methods)
-    StaticCall(String, String, Vec<Expr>),
+    StaticCall(ClassRef, String, Vec<Expr>),
     /// `arr.m with (e)` (IEEE 1800-2017 7.12): array method `m` with `e` evaluated for each
     /// element; in `e` the element is `$it<depth>` and its index `$ix<depth>` (`depth`:
     /// of `with` expressions nested in one another, from 0)
@@ -1091,9 +1127,10 @@ pub enum ExprKind {
     /// `(lhs = rhs)` in an expression (IEEE 1800-2017 11.3.6; `(a += b)` has `a + b` as
     /// `rhs`): assigns lhs (blocking) and gives its new value
     AssignExpr { lhs: Box<Expr>, rhs: Box<Expr> },
-    /// `T::x` through a type parameter `T` (a class, known per specialization): a static
-    /// property or a constant of the class (`T::f()` is a `StaticCall` of `T`)
-    ClassMember { class: String, name: String },
+    /// `T::x` through a type parameter `T` (a class, known per specialization), `C #(..)::x`
+    /// of a specialization: a static property or a constant of the class (`T::f()` is a
+    /// `StaticCall` of `T`)
+    ClassMember { class: ClassRef, name: String },
     /// a streaming concatenation (IEEE 1800-2017 11.4.14): `{>> {items}}` (the items as a
     /// stream), `{<< slice {items}}` (blocks of `slice` bits, a constant or a type, from the
     /// right end in reverse order; default 1)

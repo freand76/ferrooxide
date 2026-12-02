@@ -108,7 +108,7 @@ impl<'a> Compiler<'a> {
     }
 
     /// The typedef or type parameter `name` (in scope `scope`: `p::T`) visible from `sid`.
-    fn find_type_name(&self, scope: Option<&str>, name: &str, mut sid: usize) -> Option<Named> {
+    pub(crate) fn find_type_name(&self, scope: Option<&str>, name: &str, mut sid: usize) -> Option<Named> {
         let here = |c: &Self, s: usize| c.type_name_in(name, s);
         if let Some(p) = scope {
             return here(self, self.qualifier_scope(p, sid)?);
@@ -300,9 +300,6 @@ impl<'a> Compiler<'a> {
                             full = name.clone();
                         }
                         self.classes.quiet.set(quiet);
-                        if c.is_none() && scope.is_none() {
-                            c = self.spec_on_demand(name, sid)?;
-                        }
                         match c {
                             Some(c) => plain(Type::Class(c), leaf64(Leaf::Bits, false, Some(full))),
                             None => return self.err(format!("unknown type '{full}'")),
@@ -324,6 +321,15 @@ impl<'a> Compiler<'a> {
                     r.ty = Type::Vec { w: r.packed.width() as u32, signed: r.packed.signed };
                 }
                 r
+            }
+            TypeKind::SpecMember { class, name } => {
+                // `C #(..)::T`: typedef T in the specialization's scope
+                let cn = self.class_ref(class, sid)?;
+                if let Some(c) = self.find_class(&cn, sid) {
+                    self.ensure_declared(c)?;
+                }
+                let named = DataType { kind: TypeKind::Named { scope: Some(cn), name: name.clone() }, ..t.clone() };
+                return self.resolve_dt(&named, sid);
             }
             TypeKind::Spec { scope, name, args } => {
                 let full = match scope {
@@ -516,6 +522,10 @@ impl<'a> Compiler<'a> {
                 Named::Param(p) => p.origin,
             },
             TypeKind::Resolved(sv) => sv_origin(sv),
+            TypeKind::SpecMember { class, name } => {
+                let named = DataType { kind: TypeKind::Named { scope: Some(self.class_ref_ro(class, sid)?), name: name.clone() }, ..t.clone() };
+                self.type_origin(&named, sid)
+            }
             _ => None,
         }
     }
@@ -702,23 +712,10 @@ impl<'a> Compiler<'a> {
     /// declaration of its struct or enum type and a class named by its number (so that it
     /// is found from any scope).
     pub(crate) fn type_value(&mut self, t: &DataType, sid: usize) -> R<Rc<Resolved>> {
-        let (mut r, written) = match &t.kind {
-            // (a specialization's argument: the type as written, else the lowering's
-            // resolution of a type local to where it is used, e.g. a block's typedef, which
-            // the compiler evaluates in the class or module scope (`Item::ClassSpec`), until
-            // specializations are resolved where they are used, R4 slice 8)
-            TypeKind::Resolved(sv) if sv.dt.is_some() => {
-                let w = (**sv.dt.as_ref().unwrap()).clone();
-                match self.resolve_dt(&w, sid) {
-                    Ok(r) => (r, w),
-                    Err(_) => (self.resolve_dt(t, sid)?, w),
-                }
-            }
-            _ => (self.resolve_dt(t, sid)?, t.clone()),
-        };
+        let mut r = self.resolve_dt(t, sid)?;
         // (another type parameter's value: the same value)
         r.param = false;
-        r.origin = self.type_origin(&written, sid);
+        r.origin = self.type_origin(t, sid);
         if let Type::Class(c) = r.ty {
             r.packed.class = Some(format!("$class#{c}"));
         }

@@ -3,15 +3,15 @@ module m ();
   var ext_cls #(15, type(int)) inst;
   var ext_cls d;
   initial begin
-    inst = ext_cls#3::new();
-    $display(base_cls#4::b, (base_cls#5::b + 1));
-    base_cls#6::twice();
+    inst = ext_cls #(.e(3))::new();
+    $display(base_cls #()::b, (base_cls #(4)::b + 1));
+    base_cls #(6)::twice();
   end
-  // specialization ext_cls#2 = ext_cls #(15, type(int(32) signed))
-  // specialization ext_cls#3 = ext_cls #(.e(3))
-  // specialization base_cls#4 = base_cls #()
-  // specialization base_cls#5 = base_cls #(4)
-  // specialization base_cls#6 = base_cls #(6)
+  // uses ext_cls #(15, type(int))
+  // uses ext_cls #(.e(3))
+  // uses base_cls #()
+  // uses base_cls #(4)
+  // uses base_cls #(6)
 endmodule
 package $unit ();
   class base_cls;
@@ -28,7 +28,7 @@ package $unit ();
     parameter int e = 25;
     // parameter port
     parameter type T = byte;
-    // specialization base_cls#1 = base_cls #((e + 1))
+    // uses base_cls #((e + 1))
     var T v;
     function automatic T get;
       return v;

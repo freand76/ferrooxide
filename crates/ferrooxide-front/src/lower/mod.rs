@@ -43,13 +43,16 @@ pub(crate) struct Lower {
     vars: HashMap<String, (Rc<SvType>, Vec<Range>)>,
     /// the data type of the declaration being lowered
     decl_type: Option<Rc<SvType>>,
-    /// the specializations of parameterized classes used in the module, package or class
-    /// being lowered (`Item::ClassSpec`), and how many were made
-    pub(crate) specs: Vec<Item>,
+    /// the specializations named in the module, package or class being lowered
+    /// (`Item::SpecUse`)
+    pub(crate) specs: Vec<SpecUse>,
+    /// the typedefs of the blocks and subroutines being lowered (`SpecUse::typedefs`)
+    pub(crate) local_typedefs: Vec<Rc<Typedef>>,
+    /// a counter for names the lowering makes
     pub(crate) spec_count: usize,
     /// the class being lowered
     pub(crate) in_class: Option<String>,
-    /// the specializations made: (specialization, class)
+    /// the lowering's names of specializations (`C#()`, `despec`): (name, class)
     pub(crate) spec_of: Vec<(String, String)>,
     /// typedefs lowered ahead of their place for a forward declaration (node addresses)
     early: HashSet<usize>,
@@ -209,6 +212,7 @@ impl Lower {
             vars: HashMap::new(),
             decl_type: None,
             specs: Vec::new(),
+            local_typedefs: Vec::new(),
             spec_count: 0,
             in_class: None,
             spec_of: Vec::new(),
@@ -409,7 +413,7 @@ impl Lower {
 
     /// After the last file: the `$unit` module holding the file-scope variables, if any.
     fn unit_module(&mut self) -> Option<Module> {
-        self.unit_vars.append(&mut self.specs);
+        self.unit_vars.extend(self.specs.drain(..).map(Item::SpecUse));
         if self.unit_vars.is_empty() && !self.unit_items.iter().any(|i| matches!(i, Item::Param(_) | Item::Typedef(_))) {
             return None;
         }
@@ -483,10 +487,9 @@ impl Lower {
         let saved_specs = std::mem::take(&mut self.specs);
         let r = self.module_inner(m, nested);
         self.default_automatic = saved_auto;
-        // (the specializations it uses are its items)
         let specs = std::mem::replace(&mut self.specs, saved_specs);
         r.map(|mut md| {
-            md.items.extend(specs);
+            md.items.extend(specs.into_iter().map(Item::SpecUse));
             md
         })
     }
@@ -954,8 +957,7 @@ impl Lower {
                 names.extend(new_params.into_iter().map(|p| (p, name.clone())));
             }
         }
-        own.append(&mut self.specs);
-        self.specs = saved_specs;
+        own.extend(std::mem::replace(&mut self.specs, saved_specs).into_iter().map(Item::SpecUse));
         self.type_scope = saved_scope;
         let ctx = std::mem::replace(&mut self.pkg_ctx, saved_ctx).unwrap_or_default();
         // the package's typedefs: those added while lowering it

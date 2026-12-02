@@ -3,12 +3,12 @@ module m ();
   var E::J q;
   var Cfg cfg;
   initial begin
-    D#1::set(1);
+    P::D #(type(int))::set(1);
     E::reg_t::bump(5);
     #(cfg.offset)
       ;
   end
-  // specialization D#1 = P::D #(type(int(32) signed))
+  // uses P::D #(type(int))
 endmodule
 package P ();
   class D;

@@ -676,15 +676,21 @@ impl Lower {
                 if n.name == "mailbox" && n.params.is_none() && n.scopes.is_empty() && self.in_class.as_deref() != Some("mailbox") && self.classes.get("mailbox").is_some_and(|c| c.parameterized) {
                     return self.unsupported(ty.loc, "an untyped mailbox (give its type: `mailbox #(T)`)");
                 }
-                // (`C #(args)` as written: the compiler makes the specialization)
+                // (`C #(args)`, `C #(args)::T` as written: the compiler makes the
+                // specialization)
                 let spec = match (&n.params, n.scopes.as_slice()) {
                     (Some(args), [] | [t::NamePart { params: None, .. }]) => {
                         let mut v = Vec::new();
                         for a in args {
-                            v.push(self.spec_conn(a, true)?);
+                            v.push(self.spec_conn(a)?);
                         }
                         Some(TypeKind::Spec { scope: n.scopes.first().map(|s| s.name.clone()), name: n.name.clone(), args: Rc::new(v) })
                     }
+                    (None, _) => match self.spec_scope(n, ty.loc)? {
+                        Some((class, _, [])) => Some(TypeKind::SpecMember { class, name: n.name.clone() }),
+                        Some(_) => return self.unsupported(ty.loc, "a type name with more than one scope"),
+                        None => None,
+                    },
                     _ => None,
                 };
                 let n = &self.despec(n, ty.loc)?;

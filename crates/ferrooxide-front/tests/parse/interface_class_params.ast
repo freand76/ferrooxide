@@ -11,8 +11,8 @@ module t ();
     else
       $display("FAILED: %0d %0d", a, b);
   end
-  // specialization Counter#2 = Counter #(4)
-  // specialization Source#3 = Source #(type(reg [3:0]))
+  // uses Counter #(4)
+  // uses Source #(type(logic[3:0]))
 endmodule
 package $unit ();
   virtual class Source;
@@ -27,7 +27,7 @@ package $unit ();
   class Counter implements Source #(type(logic[(W - 1):0]));
     // parameter port
     parameter int W = 8;
-    // specialization Source#1 = Source #(type(reg [(W - 1):0]))
+    // uses Source #(type(logic[(W - 1):0]))
     var logic[(W - 1):0] n = '1;
     // virtual
     function automatic logic[(W - 1):0] get;

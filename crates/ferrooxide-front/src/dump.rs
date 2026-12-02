@@ -195,12 +195,12 @@ pub fn expr(e: &Expr) -> String {
             let s = slice.as_ref().map(|s| expr(s)).unwrap_or_default();
             format!("{{{}{s}{{{}}}}}", if *left { "<<" } else { ">>" }, list(items))
         }
-        ExprKind::ClassMember { class, name } => format!("{class}::{name}"),
+        ExprKind::ClassMember { class, name } => format!("{}::{name}", class_ref(class)),
         ExprKind::Null => "null".into(),
         ExprKind::EmptyArg => String::new(),
         ExprKind::NamedArg(n, e) => format!(".{n}({})", expr(e)),
         ExprKind::New(args) => format!("new({})", list(args)),
-        ExprKind::NewTyped(c, args) => format!("{c}::new({})", list(args)),
+        ExprKind::NewTyped(c, args) => format!("{}::new({})", class_ref(c), list(args)),
         ExprKind::NewCopy(x) => format!("new {}", expr(x)),
         ExprKind::MethodCall(o, m, args) => format!("{}.{m}({})", expr(o), list(args)),
         ExprKind::Randomize { obj, vars, with, std, only } => {
@@ -214,7 +214,7 @@ pub fn expr(e: &Expr) -> String {
             format!("{f}({}){w}", list(vars))
         }
         ExprKind::ArrayWith { arr, method, depth, with } => format!("{}.{method}($it{depth}) with ({})", expr(arr), expr(with)),
-        ExprKind::StaticCall(c, m, args) => format!("{c}::{m}({})", list(args)),
+        ExprKind::StaticCall(c, m, args) => format!("{}::{m}({})", class_ref(c), list(args)),
         ExprKind::Pattern(t, items) => {
             let items: Vec<String> = items
                 .iter()
@@ -311,6 +311,7 @@ pub fn data_type(t: &DataType) -> String {
         }
         TypeKind::Named { scope: Some(p), name } => format!("{p}::{name}"),
         TypeKind::Named { scope: None, name } => name.clone(),
+        TypeKind::SpecMember { class, name } => format!("{}::{name}", class_ref(class)),
         TypeKind::Spec { scope, name, args } => {
             format!("{}{name} #({})", scope.as_ref().map(|p| format!("{p}::")).unwrap_or_default(), args.iter().map(conn).collect::<Vec<_>>().join(", "))
         }
@@ -354,6 +355,16 @@ fn delay(d: &Option<Expr>) -> String {
         Some(d) => format!(" #({})", expr(d)),
         None => String::new(),
     }
+}
+
+/// A class as an expression names it, with its parameter values.
+fn class_ref(c: &ClassRef) -> String {
+    let mut s = match &c.args {
+        None => c.name.clone(),
+        Some(a) => format!("{} #({})", c.name, a.iter().map(conn).collect::<Vec<_>>().join(", ")),
+    };
+    c.path.iter().for_each(|p| s += &format!("::{p}"));
+    s
 }
 
 fn conn(c: &Conn) -> String {
@@ -653,9 +664,7 @@ impl Printer {
                 self.stmt(&a.fail);
                 self.ind -= 1;
             }
-            Item::ClassSpec { name, class, args, .. } => {
-                self.line(format!("// specialization {name} = {class} #({})", args.iter().map(conn).collect::<Vec<_>>().join(", ")))
-            }
+            Item::SpecUse(u) => self.line(format!("// uses {}", class_ref(&u.class))),
             Item::Class(c) => {
                 let mut head = format!("{}class {}", if c.abstract_ { "virtual " } else { "" }, c.name);
                 if let Some(b) = &c.base {
@@ -680,8 +689,8 @@ impl Printer {
                     self.line("// parameter port");
                     self.item(p);
                 }
-                for s in &c.specs {
-                    self.item(s);
+                for s in &c.spec_uses {
+                    self.line(format!("// uses {}", class_ref(&s.class)));
                 }
                 for p in c.consts.iter().filter_map(LocalConst::param) {
                     self.line(Self::param_text(p));
@@ -943,7 +952,7 @@ impl Printer {
             }
             Stmt::TaskCall { name: n, args, .. } => self.line(format!("{n}({});", list(args))),
             Stmt::MethodCall { obj, name: n, args, .. } => self.line(format!("{}.{n}({});", expr(obj), list(args))),
-            Stmt::StaticCall { class, name: n, args, .. } => self.line(format!("{class}::{n}({});", list(args))),
+            Stmt::StaticCall { class, name: n, args, .. } => self.line(format!("{}::{n}({});", class_ref(class), list(args))),
             Stmt::Disable { name: n, .. } => self.line(format!("disable {n};")),
             Stmt::Force { lhs, rhs: Some(r), .. } => self.line(format!("force {} = {};", expr(lhs), expr(r))),
             Stmt::Force { lhs, rhs: None, .. } => self.line(format!("release {};", expr(lhs))),

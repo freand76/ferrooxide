@@ -2055,6 +2055,7 @@ impl<'a> Compiler<'a> {
         let fs = self.new_scope(path.clone(), Some(def_scope), file);
         self.declare_typedefs(&f.typedefs, fs);
         self.local_params(&f.params, fs)?;
+        self.spec_typedefs(f.typedefs.iter().map(|t| &**t), fs)?;
         // `static` variables of an automatic subroutine: one for all its instances
         // (IEEE 1800-2017 6.21), outside the instance's memory
         let shared = |d: &Decl| d.static_ && d.dir.is_none() && f.automatic && !key.1.ends_with("$const");

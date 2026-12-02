@@ -30,7 +30,7 @@ impl<'a> Compiler<'a> {
             let decl: &'a ClassDecl = Box::leak(Box::new(ClassDecl {
                 name: name.clone(),
                 params: vec![],
-                specs: vec![],
+                spec_uses: vec![],
                 base: None,
                 base_args: None,
                 interface: false,

@@ -511,7 +511,9 @@ impl Lower {
         // (its typedefs, ports and variables stay inside)
         let saved_types = self.types.clone();
         let saved_vars = self.vars.clone();
+        let nlocal = self.local_typedefs.len();
         let r = self.subroutine_here(s, method);
+        self.local_typedefs.truncate(nlocal);
         self.types = saved_types;
         self.vars = saved_vars;
         r
@@ -642,6 +644,7 @@ impl Lower {
                     self.typedef(td, &[])?;
                     for td in std::mem::take(&mut self.new_typedefs) {
                         params.extend(td.ty.enums_vec().into_iter().map(LocalConst::Enum));
+                        self.local_typedefs.push(td.clone());
                         typedefs.push(td);
                     }
                     continue;

@@ -72,9 +72,9 @@ pub(crate) struct Classes<'a> {
     /// names of specializations of classes still being declared (`C #(T)` inside C): their
     /// scopes (`Hier::pkg_scopes`) once the classes are declared
     pub pending_names: Vec<(String, u32)>,
-    /// a class scope -> the specializations its class uses (`ClassDecl::specs`): declared
-    /// with the class's body, or before where a parameter's default names one
-    pub spec_items: HashMap<usize, &'a [Item]>,
+    /// the specializations names make (`ClassRef::args`): (its arguments' address, the
+    /// scope using it) -> class
+    pub spec_uses: HashMap<(usize, usize), u32>,
     /// the classes being declared (`declare_class` of a base class on demand)
     pub declaring: Vec<u32>,
     /// specializations whose declaration waits until no class is being declared: (class,
@@ -85,6 +85,8 @@ pub(crate) struct Classes<'a> {
     pub used: std::cell::RefCell<HashSet<u32>>,
     /// `find_class` does not count as a use (the class of a specialization being made)
     pub quiet: std::cell::Cell<bool>,
+    /// `find_class` looks for a typedef naming a class
+    pub typedef_lookup: std::cell::Cell<bool>,
     /// specializations named in the bodies of parameterized classes: those classes
     pub owners: HashMap<u32, Vec<u32>>,
     /// unused parameterized classes left out of virtual calls
@@ -144,7 +146,6 @@ impl<'a> Compiler<'a> {
         self.classes.of_scope.insert(scope, id);
         // (resolved where they are used, also before the class's body is declared)
         self.declare_typedefs(&c.typedefs, scope);
-        self.classes.spec_items.insert(scope, &c.specs);
         self.eval_param_items(&c.params, overrides, scope)?;
         Ok(scope)
     }
@@ -273,13 +274,7 @@ impl<'a> Compiler<'a> {
         self.line = c.line;
         let path = format!("{}.{name}", self.scopes[sid].name);
         let file = self.file.clone();
-        // the specializations the class uses (their values may use the parameters)
-        for s in &c.specs {
-            if let Item::ClassSpec { name, class, args, line } = s {
-                self.line = *line;
-                self.class_spec(name, class, args, scope)?;
-            }
-        }
+        self.spec_uses(c.spec_uses.iter(), scope);
         self.spec_typedefs(c.typedefs.iter().map(|t| &**t), scope)?;
         self.line = c.line;
         let base = match &c.base {
@@ -528,18 +523,68 @@ impl<'a> Compiler<'a> {
         }
     }
 
-    /// `C #(args)` used in scope `sid` as class `name` (`Item::ClassSpec`): the class with
-    /// these parameter values, declared where C is (once for equal values).
-    pub(crate) fn class_spec(&mut self, name: &str, class: &str, args: &'a [Conn], sid: usize) -> R<()> {
-        let id = self.specialize(class, args, sid)?;
-        self.classes.by_name.insert((sid, name.to_string()), id);
-        let cs = self.classes.list[id as usize].scope;
-        if cs == UNDECLARED {
-            self.classes.pending_names.push((name.to_string(), id));
-        } else {
-            self.hier.pkg_scopes.insert(name.to_string(), cs);
+    /// The name `find_class` finds class `r` by from scope `sid`: as written, or `$class#N`
+    /// of the specialization its parameter values make there (made now, once per name and
+    /// scope).
+    pub(crate) fn class_ref(&mut self, r: &ClassRef, sid: usize) -> R<String> {
+        let Some(args) = &r.args else { return Ok(r.name.clone()) };
+        let key = (Rc::as_ptr(args) as usize, sid);
+        let c = match self.classes.spec_uses.get(&key) {
+            Some(&c) => c,
+            None => {
+                let c = self.specialize(&r.name, args, sid)?;
+                self.classes.spec_uses.insert(key, c);
+                c
+            }
+        };
+        // (typedefs of it: found in its scope)
+        if !r.path.is_empty() {
+            self.ensure_declared(c)?;
         }
-        Ok(())
+        Ok(Self::spec_name(c, &r.path))
+    }
+
+    /// The specializations `uses` named in scope `sid` (`Item::SpecUse`), made before code
+    /// is compiled where their arguments can be evaluated in `sid` (others, naming a
+    /// block's or subroutine's names, are made where they are used).
+    pub(crate) fn spec_uses<'u>(&mut self, uses: impl Iterator<Item = &'u SpecUse>, sid: usize) {
+        let line = self.line;
+        for u in uses {
+            let Some(args) = &u.class.args else { continue };
+            // (the typedefs around it: in a scope of their own)
+            let s = match u.typedefs.is_empty() {
+                true => sid,
+                false => {
+                    let file = self.file.clone();
+                    let s = self.new_scope(format!("{}.$spec", self.scopes[sid].name), Some(sid), file);
+                    self.declare_typedefs(&u.typedefs, s);
+                    s
+                }
+            };
+            let _ = self.specialize(&u.class.name, args, s);
+        }
+        self.line = line;
+    }
+
+    /// The name of class `c`, then of the classes typedefs `path` in it name.
+    fn spec_name(c: u32, path: &[String]) -> String {
+        let mut s = format!("$class#{c}");
+        path.iter().for_each(|p| s += &format!("::{p}"));
+        s
+    }
+
+    /// `class_ref` of a specialization made before (from scope `sid` or one enclosing it).
+    pub(crate) fn class_ref_ro(&self, r: &ClassRef, sid: usize) -> Option<String> {
+        let Some(args) = &r.args else { return Some(r.name.clone()) };
+        let p = Rc::as_ptr(args) as usize;
+        let mut s = Some(sid);
+        while let Some(k) = s {
+            if let Some(&c) = self.classes.spec_uses.get(&(p, k)) {
+                return Some(Self::spec_name(c, &r.path));
+            }
+            s = self.scopes[k].parent;
+        }
+        None
     }
 
     /// `C #(args)` used in scope `sid`: the class with these parameter values, declared
@@ -564,12 +609,19 @@ impl<'a> Compiler<'a> {
             Some(&id) => id,
             None => {
                 self.classes.spec_count += 1;
-                // (`C#sN`: not a name of the lowering's specializations, `C#N`)
+                // (`C#sN`: a name no class has)
                 let own = format!("{}#s{}", decl.name, self.classes.spec_count);
                 let id = self.reserve_class(decl, &own, dscope);
                 // (the class may use this specialization itself: `typedef C #(T) this_type;`)
                 self.classes.specs.insert(written.clone(), id);
-                let scope = self.at(Loc::NONE, |c| c.class_params(decl, dscope, &own, &ovs, id))?;
+                let scope = match self.at(Loc::NONE, |c| c.class_params(decl, dscope, &own, &ovs, id)) {
+                    Ok(s) => s,
+                    Err(e) => {
+                        // (no class for these values: a use made up front may fail, `spec_uses`)
+                        self.classes.specs.remove(&written);
+                        return Err(e);
+                    }
+                };
                 // the same parameter values as the class itself or another specialization:
                 // that class (the new one goes unused)
                 let key = self.spec_key(g, scope);
@@ -835,13 +887,25 @@ impl<'a> Compiler<'a> {
         Some(self.class_scope(c)).filter(|&s| s != UNDECLARED)
     }
 
-    fn find_class_here(&self, name: &str, mut sid: usize) -> Option<u32> {
+    fn find_class_here(&self, name: &str, sid: usize) -> Option<u32> {
+        let c = self.find_class_named(name, sid);
+        // a typedef naming a class (`typedef C #(..) T;`; not again while looking for one:
+        // the lookup asks for base classes)
+        if c.is_none() && !name.contains("::") && !self.classes.typedef_lookup.replace(true) {
+            let c = self.find_type_name(None, name, sid).and_then(|n| self.named_type_class(n, 0));
+            self.classes.typedef_lookup.set(false);
+            return c;
+        }
+        c
+    }
+
+    fn find_class_named(&self, name: &str, mut sid: usize) -> Option<u32> {
         if let Some(i) = name.strip_prefix("virtual ") {
             return self.classes.vifs.get(i).copied();
         }
         // (a class itself, `pval`)
-        if let Some(id) = name.strip_prefix("$class#") {
-            return id.parse().ok();
+        if let Some(Ok(id)) = name.strip_prefix("$class#").map(str::parse) {
+            return Some(id);
         }
         // a type parameter (or typedef) naming a class
         if let Some(Sym::Type(t)) = self.lookup(name, sid) {
@@ -881,11 +945,6 @@ impl<'a> Compiler<'a> {
             }
             match self.scopes[sid].parent {
                 Some(p) => sid = p,
-                // a specialization the lowering made in another class (`C#N`, its names
-                // are unique), named here through a typedef of that class
-                None if name.contains('#') => {
-                    return self.classes.by_name.iter().filter(|((_, n), _)| n == name).map(|(_, &c)| c).min();
-                }
                 // a class of the built-in package `std`, imported into every scope (IEEE
                 // 1800-2017 26.7)
                 None => return self.hier.pkg_scopes.get("std").and_then(|ps| self.classes.by_name.get(&(*ps, name.to_string()))).copied(),
@@ -994,6 +1053,9 @@ impl<'a> Compiler<'a> {
     /// Also a static property through any handle expression, and selects of one
     /// (`static_root`).
     pub(crate) fn class_member(&mut self, e: &Expr, sid: usize) -> R<Option<(Expr, usize)>> {
+        if let ExprKind::ClassMember { class, .. } = &e.kind {
+            self.class_ref(class, sid)?;
+        }
         if let Some(x) = self.class_member_ro(e, sid)? {
             return Ok(Some(x));
         }
@@ -1011,7 +1073,11 @@ impl<'a> Compiler<'a> {
         if let Some(x) = self.static_via_name(e, sid, false) {
             return Ok(Some(x));
         }
-        let ExprKind::ClassMember { class, name } = &e.kind else { return Ok(None) };
+        let ExprKind::ClassMember { class: cref, name } = &e.kind else { return Ok(None) };
+        let Some(class) = self.class_ref_ro(cref, sid) else {
+            return self.err(format!("'{cref}::{name}': the specialization is not made yet"));
+        };
+        let class = &class;
         let cn = match self.lookup(class, sid) {
             Some(Sym::Type(t)) => match t.ty {
                 Type::Class(c) => Some(format!("$class#{c}")),
@@ -1027,7 +1093,7 @@ impl<'a> Compiler<'a> {
         if self.class_const(c, name).is_none() && !self.classes.list[c as usize].props.iter().any(|p| p.name == *name) {
             if let Some((_, owner)) = self.find_method(c, name) {
                 if self.classes.list[owner as usize].decl.statics.iter().any(|s| s == name) {
-                    return Ok(Some((ExprKind::StaticCall(class.clone(), name.clone(), vec![]).into(), sid)));
+                    return Ok(Some((ExprKind::StaticCall(cref.clone(), name.clone(), vec![]).into(), sid)));
                 }
             }
         }
@@ -1086,6 +1152,25 @@ impl<'a> Compiler<'a> {
         self.static_of_class(c, m, sid, anywhere)
     }
 
+    /// `C::x` / `C #(..)::x` (`ExprKind::ClassMember`) of a static property: a name of the
+    /// property that any scope resolves.
+    pub(crate) fn static_lhs(&mut self, e: &Expr, sid: usize) -> R<Option<Expr>> {
+        let ExprKind::ClassMember { class, name } = &e.kind else { return Ok(None) };
+        let cn = self.class_ref(class, sid)?;
+        let c = self.named_class(&cn, sid)?;
+        self.ensure_declared(c)?;
+        Ok(self.static_of_class(c, name, sid, true).map(|x| x.0))
+    }
+
+    /// A static property `e` through a handle or a class name (`static_via_handle`,
+    /// `static_lhs`), with a name that any scope resolves.
+    fn static_anywhere(&mut self, e: &Expr, sid: usize) -> Option<Expr> {
+        if let ExprKind::ClassMember { .. } = &e.kind {
+            return self.static_lhs(e, sid).ok().flatten();
+        }
+        self.static_via_handle(e, sid, true).map(|x| x.0)
+    }
+
     /// Static property `m` of class `c` (or of a base class): `static_via_handle`.
     pub(crate) fn static_of_class(&self, mut c: u32, m: &str, sid: usize, anywhere: bool) -> Option<(Expr, usize)> {
         if c == NONE {
@@ -1111,13 +1196,13 @@ impl<'a> Compiler<'a> {
     pub(crate) fn static_root(&mut self, e: &Expr, sid: usize) -> Option<Expr> {
         let b = |x: Expr| Box::new(x);
         Some(match &e.kind {
-            ExprKind::Index(a, i) => ExprKind::Index(b(self.static_root(a, sid).or_else(|| self.static_via_handle(a, sid, true).map(|x| x.0))?), i.clone()),
-            ExprKind::Range(a, l, r) => ExprKind::Range(b(self.static_root(a, sid).or_else(|| self.static_via_handle(a, sid, true).map(|x| x.0))?), l.clone(), r.clone()),
+            ExprKind::Index(a, i) => ExprKind::Index(b(self.static_root(a, sid).or_else(|| self.static_anywhere(a, sid))?), i.clone()),
+            ExprKind::Range(a, l, r) => ExprKind::Range(b(self.static_root(a, sid).or_else(|| self.static_anywhere(a, sid))?), l.clone(), r.clone()),
             ExprKind::IndexedRange(a, l, r, up) => {
-                ExprKind::IndexedRange(b(self.static_root(a, sid).or_else(|| self.static_via_handle(a, sid, true).map(|x| x.0))?), l.clone(), r.clone(), *up)
+                ExprKind::IndexedRange(b(self.static_root(a, sid).or_else(|| self.static_anywhere(a, sid))?), l.clone(), r.clone(), *up)
             }
             ExprKind::Member(a, m) if self.static_via_handle(e, sid, true).is_none() => {
-                ExprKind::Member(b(self.static_root(a, sid).or_else(|| self.static_via_handle(a, sid, true).map(|x| x.0))?), m.clone())
+                ExprKind::Member(b(self.static_root(a, sid).or_else(|| self.static_anywhere(a, sid))?), m.clone())
             }
             _ => return None,
         }
@@ -1223,6 +1308,12 @@ impl<'a> Compiler<'a> {
 
     /// The class of a handle expression (`super`: the base class of the method's class).
     pub(crate) fn handle_class(&mut self, e: &Expr, sid: usize) -> R<Option<u32>> {
+        // (`C::h`, `C #(..)::h`: a static property)
+        if let ExprKind::ClassMember { .. } = &e.kind {
+            if let Some((n, s)) = self.class_member(e, sid)? {
+                return self.handle_class(&n, s);
+            }
+        }
         if let ExprKind::Ident(n) = &e.kind {
             if n == "super" {
                 let Some(c) = self.class_of_scope(sid) else { return self.err("`super` outside a class") };
@@ -1261,8 +1352,12 @@ impl<'a> Compiler<'a> {
         match &e.kind {
             ExprKind::Null | ExprKind::New(_) => Ok(Some(Type::Class(NONE))),
             ExprKind::NewCopy(x) => self.type_of(x, sid).map(Some),
-            ExprKind::NewTyped(c, _) => Ok(Some(Type::Class(self.named_class(c, sid)?))),
+            ExprKind::NewTyped(c, _) => {
+                let c = self.class_ref(c, sid)?;
+                Ok(Some(Type::Class(self.named_class(&c, sid)?)))
+            }
             ExprKind::StaticCall(cn, m, _) => {
+                let cn = &self.class_ref(cn, sid)?;
                 let c = self.named_class(cn, sid)?;
                 self.ensure_declared(c)?;
                 let (f, owner) = self.static_method(cn, m, sid)?;
@@ -1336,7 +1431,8 @@ impl<'a> Compiler<'a> {
             ExprKind::Null => Ok(Some((self.const_slot(&Const::zero(64)), Type::Class(NONE)))),
             ExprKind::New(_) => self.err("`new` needs a class handle to assign to"),
             ExprKind::NewTyped(c, args) => {
-                let c = self.named_class(c, sid)?;
+                let c = self.class_ref(c, sid)?;
+                let c = self.named_class(&c, sid)?;
                 Ok(Some((self.construct(c, args, sid)?, Type::Class(c))))
             }
             ExprKind::StaticCall(cn, m, args) => {
@@ -1936,7 +2032,8 @@ impl<'a> Compiler<'a> {
     }
 
     /// `C::m(args)`: a call of a static method, without an object.
-    pub(crate) fn static_call(&mut self, cn: &str, m: &str, args: &[Expr], sid: usize) -> R<(Option<u32>, u32, bool)> {
+    pub(crate) fn static_call(&mut self, cn: &ClassRef, m: &str, args: &[Expr], sid: usize) -> R<(Option<u32>, u32, bool)> {
+        let cn = &self.class_ref(cn, sid)?;
         let c = self.named_class(cn, sid)?;
         self.ensure_declared(c)?;
         let (f, owner) = self.static_method(cn, m, sid)?;
@@ -2125,27 +2222,4 @@ pub(crate) enum PropRhs<'e> {
 }
 
 impl<'a> Compiler<'a> {
-    /// Class `name`, a specialization (`C#n`) a class whose scope encloses `sid` uses but
-    /// has not declared yet (a type parameter's default names it): declared now. None if
-    /// there is no such specialization.
-    pub(crate) fn spec_on_demand(&mut self, name: &str, sid: usize) -> R<Option<u32>> {
-        let mut s = Some(sid);
-        while let Some(k) = s {
-            let found = self.classes.spec_items.get(&k).and_then(|v| {
-                v.iter().find_map(|it| match it {
-                    Item::ClassSpec { name: n, class, args, line } if n == name => Some((class, args, *line)),
-                    _ => None,
-                })
-            });
-            if let Some((class, args, line)) = found {
-                let saved = self.line;
-                self.line = line;
-                self.class_spec(name, class, args, k)?;
-                self.line = saved;
-                return Ok(self.find_class(name, sid));
-            }
-            s = self.scopes[k].parent;
-        }
-        Ok(None)
-    }
 }

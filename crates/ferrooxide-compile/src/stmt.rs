@@ -628,6 +628,7 @@ impl<'a> Compiler<'a> {
                     self.block_imports(imports, b)?;
                     self.declare_typedefs(typedefs, b);
                     self.local_params(params, b)?;
+                    self.spec_typedefs(typedefs.iter().map(|t| &**t), b)?;
                     self.code.block_scopes.insert((sid, st as *const Stmt), b);
                     for d in decls {
                         let t = self.decl_ty(d, b)?;
@@ -980,6 +981,11 @@ impl<'a> Compiler<'a> {
                 // an element of an array property (`obj.q[i] = v`)
                 if self.sigs.has_dyn && !*nonblocking && timing.is_none() && matches!(&lhs.kind, ExprKind::Index(..)) && self.dyn_elem_assign(lhs, rhs, sid)? {
                     return Ok(());
+                }
+                // a static property of a class (`C #(..)::x = v`)
+                if let Some(n) = self.static_lhs(lhs, sid)? {
+                    let st = Stmt::Assign { lhs: n, rhs: rhs.clone(), nonblocking: *nonblocking, timing: timing.clone(), line: *line };
+                    return self.stmt(&st, sid);
                 }
                 // a static property through a handle (`h.x = v`)
                 if let Some((n, _)) = self.static_via_handle(lhs, sid, true) {

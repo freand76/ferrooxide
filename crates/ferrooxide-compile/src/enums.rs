@@ -307,7 +307,7 @@ impl<'a> Compiler<'a> {
                 }
                 None => EnumOf::No,
             },
-            ExprKind::StaticCall(cn, m, _) => match self.find_class(cn, sid).and_then(|c| self.find_method(c, m)) {
+            ExprKind::StaticCall(cn, m, _) => match self.class_ref_ro(cn, sid).and_then(|cn| self.find_class(&cn, sid)).and_then(|c| self.find_method(c, m)) {
                 Some((f, owner)) => {
                     let fs = self.class_scope(owner);
                     self.ret_enum(f, fs)

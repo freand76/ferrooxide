@@ -111,68 +111,96 @@ impl Lower {
         self.extern_cbodies = saved_cbodies;
         let specs = std::mem::replace(&mut self.specs, saved_specs);
         r.map(|mut d| {
-            d.specs = specs;
+            d.spec_uses = specs;
             d
         })
     }
 
-    /// `n` with the parameter values of a parameterized class (`C #(..)`, `C #(..)::x`,
-    /// `P::C #(..)`) replaced by the name of a new specialization (`C#1`, see
-    /// `Item::ClassSpec`); `n` itself where it has none.
+    /// `n` with the parameter values of a parameterized class (`C #(..)`, `C #(..)::T`,
+    /// `P::C #(..)`) replaced by the lowering's name for the class's specializations (`C#()`,
+    /// for its own tables: it never reaches the compiler, which makes the specializations
+    /// from the names as written); `n` itself where it has none.
     pub(crate) fn despec(&mut self, n: &t::Name, loc: t::Loc) -> Result<t::Name> {
-        if let Some(args) = &n.params {
+        if n.params.is_some() {
             if n.scopes.iter().any(|s| s.params.is_some()) || n.scopes.len() > 1 {
                 return self.unsupported(loc, "this parameterized class name");
             }
-            let (full, names) = match n.scopes.first() {
-                None => match self.classes.get(&n.name) {
-                    Some(c) => (n.name.clone(), c.clone()),
-                    // a class declared later (`typedef class C;`): its names come with it
-                    None if self.types.get(&n.name).is_some_and(|t| t.class.is_some()) => (n.name.clone(), Rc::new(ClassNames { later: true, ..Default::default() })),
-                    None => return self.err(loc, format!("'{}' is not a class", n.name)),
-                },
-                Some(p) => match self.packages.get(&p.name).and_then(|k| k.classes.get(&n.name)).cloned() {
-                    Some(c) => {
-                        self.use_package(&p.name);
-                        (format!("{}::{}", p.name, n.name), c)
-                    }
-                    None => return self.err(loc, format!("'{}::{}' is not a class", p.name, n.name)),
-                },
-            };
-            let spec = self.new_spec(&full, &n.name, names, args, loc)?;
+            let (cref, names) = self.spec_class(n.scopes.first().map(|s| s.name.as_str()), &n.name, n.params.as_deref().unwrap_or(&[]), loc)?;
+            let spec = self.spec_marker(&cref.name, names);
             return Ok(t::Name { scopes: vec![], name: spec, params: None, loc: n.loc });
         }
-        // `P::C #(..)::x`: of a specialization of package P's class C
-        if let [p, s, more @ ..] = n.scopes.as_slice() {
-            if let (None, Some(args), true) = (&p.params, &s.params, more.iter().all(|m| m.params.is_none())) {
-                if let Some(names) = self.packages.get(&p.name).and_then(|k| k.classes.get(&s.name)).cloned() {
-                    self.use_package(&p.name);
-                    let spec = self.new_spec(&format!("{}::{}", p.name, s.name), &s.name, names, args, loc)?;
-                    let mut scopes = vec![t::NamePart { name: spec, params: None }];
-                    scopes.extend(more.iter().cloned());
-                    return Ok(t::Name { scopes, name: n.name.clone(), params: None, loc: n.loc });
-                }
-            }
-        }
-        // `C #(..)::x`, `C #(..)::T::x`
-        if let Some((s, more)) = n.scopes.split_first() {
-            if let (Some(args), true) = (&s.params, more.iter().all(|m| m.params.is_none())) {
-                let names = match self.classes.get(&s.name) {
-                    Some(c) => c.clone(),
-                    // a class declared later (`typedef class C;`): its names come with it
-                    None if self.types.get(&s.name).is_some_and(|t| t.class.is_some()) => Rc::new(ClassNames { later: true, ..Default::default() }),
-                    None => return self.err(loc, format!("'{}' is not a class", s.name)),
-                };
-                let spec = self.new_spec(&s.name, &s.name, names, args, loc)?;
-                let mut scopes = vec![t::NamePart { name: spec, params: None }];
-                scopes.extend(more.iter().cloned());
-                return Ok(t::Name { scopes, name: n.name.clone(), params: None, loc: n.loc });
-            }
-        }
-        if n.scopes.iter().any(|s| s.params.is_some()) {
-            return self.unsupported(loc, "this parameterized class name");
+        if let Some((cref, names, more)) = self.spec_scope(n, loc)? {
+            let spec = self.spec_marker(&cref.name, names);
+            let mut scopes = vec![t::NamePart { name: spec, params: None }];
+            scopes.extend(more.iter().cloned());
+            return Ok(t::Name { scopes, name: n.name.clone(), params: None, loc: n.loc });
         }
         Ok(n.clone())
+    }
+
+    /// The specialization `n`'s scopes start with (`C #(..)::x`, `P::C #(..)::x`,
+    /// `C #(..)::T::x`): the class as written, its names and the scopes after it.
+    pub(crate) fn spec_scope<'n>(&mut self, n: &'n t::Name, loc: t::Loc) -> Result<Option<(ClassRef, Rc<ClassNames>, &'n [t::NamePart])>> {
+        let (pkg, s, more) = match n.scopes.as_slice() {
+            [p, s, more @ ..] if p.params.is_none() && s.params.is_some() && self.packages.contains_key(&p.name) => (Some(p.name.as_str()), s, more),
+            [s, more @ ..] if s.params.is_some() => (None, s, more),
+            _ => {
+                if n.scopes.iter().any(|s| s.params.is_some()) || n.params.is_some() {
+                    return self.unsupported(loc, "this parameterized class name");
+                }
+                return Ok(None);
+            }
+        };
+        if n.params.is_some() || more.iter().any(|m| m.params.is_some()) {
+            return self.unsupported(loc, "this parameterized class name");
+        }
+        let (cref, names) = self.spec_class(pkg, &s.name, s.params.as_deref().unwrap_or(&[]), loc)?;
+        Ok(Some((cref, names, more)))
+    }
+
+    /// `pkg::name #(args)`: the class as written for the compiler, and its names.
+    pub(crate) fn spec_class(&mut self, pkg: Option<&str>, name: &str, args: &[t::ParamArg], loc: t::Loc) -> Result<(ClassRef, Rc<ClassNames>)> {
+        let (full, names) = match pkg {
+            None => match self.classes.get(name) {
+                Some(c) => (name.to_string(), c.clone()),
+                // a class declared later (`typedef class C;`): its names come with it
+                None if self.types.get(name).is_some_and(|t| t.class.is_some()) => (name.to_string(), Rc::new(ClassNames { later: true, ..Default::default() })),
+                None => return self.err(loc, format!("'{name}' is not a class")),
+            },
+            Some(p) => match self.packages.get(p).and_then(|k| k.classes.get(name)).cloned() {
+                Some(c) => {
+                    self.use_package(p);
+                    (format!("{p}::{name}"), c)
+                }
+                None => return self.err(loc, format!("'{p}::{name}' is not a class")),
+            },
+        };
+        let mut conns = Vec::new();
+        for p in args {
+            conns.push(self.spec_conn(p)?);
+        }
+        let cref = ClassRef { name: full, args: Some(Rc::new(conns)), path: vec![] };
+        self.specs.push(SpecUse { class: cref.clone(), typedefs: self.local_typedefs.clone() });
+        Ok((cref, names))
+    }
+
+    /// The lowering's name for the specializations of class `full` (`C#()`), known as a
+    /// class with `names` (its own tables only).
+    fn spec_marker(&mut self, full: &str, names: Rc<ClassNames>) -> String {
+        let spec = format!("{full}#()");
+        // (the tables are restored after a module, package or class)
+        if !self.classes.contains_key(&spec) {
+            let mut names = (*names).clone();
+            names.parameterized = false;
+            self.classes.insert(spec.clone(), Rc::new(names));
+        }
+        if !self.spec_of.iter().any(|(s, _)| *s == spec) {
+            self.spec_of.push((spec.clone(), full.to_string()));
+        }
+        if !self.types.contains_key(&spec) {
+            self.types.insert(spec.clone(), Self::class_type(&spec));
+        }
+        spec
     }
 
     /// `n` with leading scopes `C::T` (T a typedef in class C that names a class D) replaced
@@ -186,56 +214,31 @@ impl Lower {
         n
     }
 
-    /// Parameter value `e` of a specialization: a type also with the lowering's resolution
-    /// of it (`TypeKind::Resolved`, its form as written inside), for a type named where the
-    /// specialization is used but not where the compiler evaluates its values (a block's
-    /// typedef), until specializations are resolved where they are used (R4 slice 8).
-    /// `written`: a type as written only (resolved where it is used, `TypeKind::Spec`).
-    fn spec_arg(&mut self, e: &t::Expr, written: bool) -> Result<Expr> {
+    /// Parameter value `e` of a specialization, as written (a type is resolved where it is
+    /// used).
+    fn spec_arg(&mut self, e: &t::Expr) -> Result<Expr> {
         match &e.kind {
             t::ExprKind::Type(dt) => {
-                let sv = Rc::new(self.data_type_req(dt)?);
-                let t = match sv.dt.is_some() && !written {
-                    true => DataType::of(TypeKind::Resolved(sv), e.loc),
-                    false => DataType::of_sv(&sv, e.loc),
-                };
-                Ok(ExprKind::Type(Rc::new(t)).into())
+                let t = self.written(dt)?;
+                Ok(ExprKind::Type(t).into())
             }
             _ => self.expr(e),
         }
     }
 
-    /// Parameter value `p` of a specialization, as written (`TypeKind::Spec`).
-    pub(crate) fn spec_conn(&mut self, p: &t::ParamArg, written: bool) -> Result<Conn> {
+    /// Parameter value `p` of a specialization, as written.
+    pub(crate) fn spec_conn(&mut self, p: &t::ParamArg) -> Result<Conn> {
         Ok(match p {
-            t::ParamArg::Positional(e) => Conn::Positional(Some(self.spec_arg(e, written)?)),
+            t::ParamArg::Positional(e) => Conn::Positional(Some(self.spec_arg(e)?)),
             t::ParamArg::Empty => Conn::Positional(None),
             t::ParamArg::Named(n, e) => Conn::Named(
                 n.clone(),
                 match e {
-                    Some(e) => Some(self.spec_arg(e, written)?),
+                    Some(e) => Some(self.spec_arg(e)?),
                     None => None,
                 },
             ),
         })
-    }
-
-    /// A new specialization of class `full` (named `base` without its package) with
-    /// parameter values `args`: its name, known as a class with `names` from here on.
-    fn new_spec(&mut self, full: &str, base: &str, names: Rc<ClassNames>, args: &[t::ParamArg], loc: t::Loc) -> Result<String> {
-        let mut conns = Vec::new();
-        for p in args {
-            conns.push(self.spec_conn(p, false)?);
-        }
-        self.spec_count += 1;
-        let spec = format!("{base}#{}", self.spec_count);
-        let mut names = (*names).clone();
-        names.parameterized = false;
-        self.classes.insert(spec.clone(), Rc::new(names));
-        self.spec_of.push((spec.clone(), full.to_string()));
-        self.types.insert(spec.clone(), Self::class_type(&spec));
-        self.specs.push(Item::ClassSpec { name: spec.clone(), class: full.to_string(), args: conns, line: loc });
-        Ok(spec)
     }
 
     fn class_decl_inner(&mut self, c: &t::ClassDecl) -> Result<ClassDecl> {
@@ -313,7 +316,7 @@ impl Lower {
             if let (Some(ps), [] | [t::NamePart { params: None, .. }]) = (&n.params, n.scopes.as_slice()) {
                 let mut v = Vec::new();
                 for p in ps {
-                    v.push(self.spec_conn(p, true)?);
+                    v.push(self.spec_conn(p)?);
                 }
                 params = Some(Rc::new(v));
                 bname = n.scopes.iter().map(|s| s.name.as_str()).chain([n.name.as_str()]).collect::<Vec<_>>().join("::");
@@ -353,7 +356,7 @@ impl Lower {
                 if let (Some(ps), [] | [t::NamePart { params: None, .. }]) = (&n.params, n.scopes.as_slice()) {
                     let mut v = Vec::new();
                     for p in ps {
-                        v.push(self.spec_conn(p, true)?);
+                        v.push(self.spec_conn(p)?);
                     }
                     base_params = Some(Rc::new(v));
                     bname = n.scopes.iter().map(|s| s.name.as_str()).chain([n.name.as_str()]).collect::<Vec<_>>().join("::");
@@ -681,7 +684,7 @@ impl Lower {
         Ok(ClassDecl {
             name,
             params,
-            specs: vec![],
+            spec_uses: vec![],
             base,
             base_params,
             base_args,

@@ -141,7 +141,7 @@ fn this_expr_here(e: &mut Expr, c: &Ctx, locals: &[String]) {
         ExprKind::Call(n, args) => {
             args.iter_mut().for_each(|a| this_expr(a, c, locals));
             if static_call(n, c, locals) {
-                *e = ExprKind::StaticCall(c.names.name.clone(), n.clone(), std::mem::take(args)).into();
+                *e = ExprKind::StaticCall(ClassRef::named(c.names.name.clone()), n.clone(), std::mem::take(args)).into();
             } else if let Some(x) = this_call(n, c, locals) {
                 *e = ExprKind::MethodCall(Box::new(x.0), x.1, std::mem::take(args)).into();
             }
@@ -446,7 +446,7 @@ fn this_stmt(s: &mut Stmt, c: &Ctx, locals: &mut Vec<String>) {
         Stmt::TaskCall { name, args, line } => {
             args.iter_mut().for_each(|a| ex(a, locals));
             if static_call(name, c, locals) {
-                *s = Stmt::StaticCall { class: c.names.name.clone(), name: name.clone(), args: std::mem::take(args), line: *line };
+                *s = Stmt::StaticCall { class: ClassRef::named(c.names.name.clone()), name: name.clone(), args: std::mem::take(args), line: *line };
             } else if let Some((obj, m)) = this_call(name, c, locals) {
                 *s = Stmt::MethodCall { obj, name: m, args: std::mem::take(args), line: *line };
             }

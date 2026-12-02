@@ -181,9 +181,7 @@ machinery must not assume static targets only (A3).
       (`type_value`, with the struct/enum `origin`), also as specialization keys;
       `types_match` uses them. A specialization a type parameter's default names is
       declared on demand (`spec_on_demand`). Bridges until the rest moves: `sv_of` (an
-      `SvType` of a `Resolved`, for `resolve_type` of the `SvType`s left) and the
-      lowering's type for a specialization argument naming a block's typedef (specs are
-      evaluated in the class or module scope: slice 8). Value parameters carry their type
+      `SvType` of a `Resolved`, for `resolve_type` of the `SvType`s left). Value parameters carry their type
       as written (`ParamDecl::ty`, `Compiler::param_ty`): a parameter of a type
       parameter's type now takes that type. Function results too (`SubroutineDecl::ret`,
       `Compiler::ret_ty`), associative array keys (`HeapKind::Assoc`: the lowering keeps
@@ -191,7 +189,7 @@ machinery must not assume static targets only (A3).
       class (`ClassDecl::types` is gone). The AST's types (casts, `ExprKind::Type`,
       patterns, type keys, type parameter defaults) are `ast::DataType`; the compiler
       takes no `SvType` but through `TypeKind::Resolved`, which only the lowering's types
-      of a variable or expression (`$typename(x)`) and specialization arguments still use
+      of a variable or expression (`$typename(x)`) still use
       (`FX_R4CHECK` reports each that reaches the compiler: only `$typename` in the suite
       and sv-tests). Left for slices 6 and 8: deleting `SvType` and the lowering's type
       code (it still resolves every type for its own tables), and with it
@@ -275,9 +273,20 @@ machinery must not assume static targets only (A3).
       (`Compiler::specialize`); a typedef of one is specialized with its scope's
       specializations (`spec_typedefs`, for `T::f()` / `D::T::x`). Base classes too
       (`ClassDecl::base_params`, specialized in the class's scope), and interface classes
-      (`ClassDecl::interfaces`). Left: the specializations in expressions (`C #(..)::x`,
-      `C #(..)::f()`, typed `new`), `C #(..)::T`, then `despec` and the lowering's names
-      `C#n` go.
+      (`ClassDecl::interfaces`).
+      Expressions DONE 2026-12-02: `C #(..)::x`, `C #(..)::f()`, `C #(..)::new`,
+      `C #(..)::T` (`TypeKind::SpecMember`) and `C #(..)::T::f()` carry the class as
+      written (`ast::ClassRef`); the compiler specializes it in the scope of the use
+      (`Compiler::class_ref`, once per name and scope), so the arguments may name a
+      block's or function's typedefs and parameters. `Item::ClassSpec`,
+      `ClassDecl::specs` and `spec_on_demand` are gone; a typedef of a specialization
+      names its class in any scope (`T::x`, `find_class`). The lowering still lists the
+      specializations each module, package and class names, as written with the typedefs
+      of the blocks and subroutines around them (`Item::SpecUse`,
+      `ClassDecl::spec_uses`): the compiler makes them before code is compiled, so that
+      virtual calls see them; this goes when virtual calls dispatch through tables (A3
+      (2)). Left: `despec` keeps one name per class (`C#()`) for the lowering's own
+      tables; it goes with them.
    9. **Packages and `$unit`.** Packages are compiler scopes read from `Item::Package`
       (no `pkg_modules`), `$unit` is one scope that modules import (no copies of
       `unit_items` into each module); imports, exports and the 26.3 wildcard rule
