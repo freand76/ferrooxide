@@ -33,6 +33,8 @@ tests/parsecheck.py [--baseline]     # parser (--parse-only) over sv-tests, the 
                                      # suite, tests/ and real designs; changes vs the baseline
 tests/svtests.py [--baseline] [--tags]  # sv-tests as its ferrooxide runner runs them (all
                                      # modes, :assert: checks); changes vs the baseline
+tests/r4check.py [--suite|--svtests]  # FX_R4CHECK=1 over the suite and sv-tests: the
+                                     # compiler's type resolution vs the lowering's (R4)
 cargo build --profile speed          # with LTO, for speed measurements only (target/speed/)
 perf stat -e cycles target/speed/ferrooxide bench/cpuish.v   # perf works on this machine
 ```

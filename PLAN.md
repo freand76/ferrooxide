@@ -144,8 +144,7 @@ machinery must not assume static targets only (A3).
       yet); `compiler::resolve` (`resolve_dt`, `Packed::two_state`). `FX_R4CHECK=1`
       compares module, package, block, subroutine and class property declarations: no
       differences in the own suite and all of sv-tests (2.8M declarations, UVM included;
-      scratch script: each test `--elab-only` with `FX_R4CHECK=1`, collect the `R4CHECK`
-      lines). Static properties (`C$x`) are checked in their class's scope.
+      `tests/r4check.py`). Static properties (`C$x`) are checked in their class's scope.
    3. **Declarations use it.** `Decl::ty` becomes the syntax tree type (plus the
       declarator dims); the compiler derives kind, sign, ranges, layout, heap kinds from
       `resolve_dt` (`decls.rs`, `stmt.rs` block decls, subroutine ports and returns,
