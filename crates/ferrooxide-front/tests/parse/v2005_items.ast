@@ -5,13 +5,13 @@ module m (a, b, y, q);
   parameter [7:0] P = 8'ha5;
   input wire(implicit) [(N - 1):0] a, b;
   output wire(implicit) y;
-  output reg [(N - 1):0] q;
+  output var reg[(N - 1):0] q;
   wire (strength 6, 3) #(3) w = a[0];
   wand wa;
   tri1 [1:0] t;
   localparam real R = 1500.0;
-  integer signed i;
-  reg [7:0] mem[0:15];
+  var integer i;
+  var reg[7:0] mem[0:15];
   assign #($__delays(1, 2)) y = ((&a) | (^b));
   and #(2) g1(wa, a[0], b[0]);
   buf bb[1:0](t, a[1:0]);
@@ -36,12 +36,12 @@ module m (a, b, y, q);
     end
   endcase
   function reg [3:0] f;
-    input reg(implicit) [3:0] x;
+    input var(implicit) [3:0] x;
     f = (x + 4'sd1);
   endfunction
   task automatic t2;
-    input integer signed n;
-    output reg [3:0] r;
+    input var integer n;
+    output var reg[3:0] r;
     begin : body
       r = n;
       disable body;
@@ -64,6 +64,6 @@ primitive lat (q, d, en);
     ? 1 : ? : -;
     (01) 0 : ? : 1;
   endtable
-  output reg q;
+  output var reg q;
   input wire(implicit) d, en;
 endprimitive

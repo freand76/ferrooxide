@@ -151,6 +151,20 @@ machinery must not assume static targets only (A3).
       class properties). The lowering's `decl_head`/`declarators` keep only names and
       initializers. Fixes known bugs: 2-state members of unpacked structs (start at 0,
       no x), selects of vector properties whose range is not `[w-1:0]`.
+      MOSTLY DONE 2026-12-02. `Decl::ty` is the `ast::DataType` as written (`Decl::is_net`,
+      `genvar` flags); `Compiler::decl_ty` (`resolve.rs`) gives kind, sign, packed ranges
+      and layout to module signals, block and subroutine variables, subroutine ports and
+      class properties; declarators carry their own dimensions only, the compiler adds a
+      typedef's (`full_declarator`), the declarator's outer (deviation 9 of DEVIATIONS.md
+      removed). Declarations the compiler makes of a type it resolved already use
+      `TypeKind::Resolved(SvType)` (goes with `SvType` in slice 4). A struct whose members
+      are all 2-state is 2-state. Left: 2-state members of a struct with 4-state ones
+      (per-member start values and masks), selects of vector properties whose range is
+      not `[w-1:0]` (reads ignore the range, part writes are rejected: the selects need
+      mapping through the declared range, e.g. a layout for such properties without the
+      struct walker re-walking its own flat select), function results (`ret_ty`, with
+      slice 4). `decl_head` still builds an `SvType` for the lowering's own tables (until
+      slices 4 and 6).
    4. **Types in expressions.** Casts `T'(e)` (today `$__cast`), `$bits(T)`, `$typename`,
       typed patterns `T'{...}`, `ExprKind::Type`, parameter types (`parameter T x`), type
       parameter values, `new` of a typed class: all carry `t::DataType` and resolve in the
@@ -210,12 +224,13 @@ machinery must not assume static targets only (A3).
    - checkers, covergroups, `extern forkjoin`.
    - DPI (7) needs a C interface: last.
    `let` works in modules only (not in packages or blocks).
-3. **Known bugs**: 2-state members (`int`) of unpacked structs start as x and keep x bits
-   (the struct is one 4-state signal; `Packed` has no 2-state flag, which type keys of
-   patterns also lack); enum methods of a call's result (`p.status().name()`: the
-   lowering rejects the call); selects of vector class properties whose range is not
-   `[w-1:0]` (`logic [7:4] n; obj.n[5]` reads x; assigning to such a part is rejected).
-   All three go with R4 (item 1, slices 3 and 5).
+3. **Known bugs**: 2-state members (`int`) of unpacked structs that also have 4-state
+   members start as x and keep x bits (the struct is one 4-state signal); enum methods of a
+   call's result (`p.status().name()`: the lowering rejects the call); selects of vector
+   class properties whose range is not `[w-1:0]` (`logic [7:4] n; obj.n[5]` reads x;
+   assigning to such a part is rejected). All three go with R4 (item 1, slices 3 and 5).
+   Array queries of a subarray of a multi-dimensional unpacked array (`int c[2][3];
+   $size(c[1])` gives 32, the element's bits): with the array queries (R4 slice 6).
 4. **sv-tests invalid code** (3 accepted that must fail, see item 2): errors in
    subroutines and class methods that are never called (they are never compiled: check
    them without emitting code, or compile and drop).

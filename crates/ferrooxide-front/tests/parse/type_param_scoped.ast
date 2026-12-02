@@ -5,7 +5,7 @@ package $unit ();
       return 1;
     endfunction
   endclass
-  int(32) signed B$k;
+  var int B$k;
   class U;
     // parameter port
     parameter type T = class;

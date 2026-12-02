@@ -1,8 +1,8 @@
 module m ();
   // imports $unit
-  int(32) signed q[$];
+  var int q[$];
   function integer signed f;
-    input int(32) signed x;
+    input var int x;
     return x;
   endfunction
   initial begin

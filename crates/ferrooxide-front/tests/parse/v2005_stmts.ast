@@ -1,10 +1,10 @@
 module s ();
   // imports $unit
-  reg [7:0] a, b;
-  reg c;
-  event ev;
-  integer signed k;
-  real r;
+  var reg[7:0] a, b;
+  var reg c;
+  var event ev;
+  var integer k;
+  var real r;
   always
     @(posedge c or negedge a[0])
       a <= #(2) b;
@@ -12,7 +12,7 @@ module s ();
     @*
       b = ((a << 2) >>> 1);
   initial begin : blk
-    reg [3:0] loc;
+    var reg[3:0] loc;
     a = 8'b1010xz10;
     b = {a[3:0], {2{a[1:0]}}};
     a[3 +: 2] = b[7 -: 2];

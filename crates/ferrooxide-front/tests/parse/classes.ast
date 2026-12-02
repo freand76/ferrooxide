@@ -1,7 +1,7 @@
 module m ();
   // imports $unit
-  class Derived d;
-  class Base b;
+  var Derived d;
+  var Base b;
   initial begin
     d = new();
     b = new d;
@@ -14,9 +14,9 @@ module m ();
 endmodule
 package $unit ();
   class Base;
-    int(32) signed n = 1;
+    var int n = 1;
     function automatic reg new;
-      input int(32) signed k = 2;
+      input var int k = 2;
       this.n = k;
     endfunction
     // virtual
@@ -25,9 +25,9 @@ package $unit ();
     endfunction
   endclass
   class Derived extends Base(5);
-    string s;
+    var string s;
     task automatic run;
-      input int(32) signed n;
+      input var int n;
       begin
         this.s = "x";
         this.n = (n + this.get());

@@ -210,7 +210,7 @@ impl Lower {
             };
             let mut d = self.decl_head(None, net, var, ty, strength, delay, loc)?;
             if !d.explicit_kind {
-                d.set_kind(NetKind::Reg);
+                d.is_net = false;
             }
             d.names = self.declarators(dl)?;
             self.member_defaults(&mut d, loc)?;
@@ -891,7 +891,7 @@ impl Lower {
         };
         let body = Stmt::Block { name: None, decls: vec![], imports: vec![], params: vec![], typedefs: vec![], stmts: chain.into_iter().collect(), fork: None };
         let run = Stmt::If { cond: bin(BinOp::Ne, total, ExprKind::Num(dec(0)).into()).into(), then_s: Box::new(Stmt::Block { name: None, decls: vec![], imports: vec![], params: vec![], typedefs: vec![], stmts: vec![pick, body], fork: None }), else_s: None, line };
-        let d = Decl::var(super::SvType::flat(NetKind::Reg, false, vec![(ExprKind::Num(dec(63)).into(), ExprKind::Num(dec(0)).into())]), vec![Declarator { name: r, dims: vec![], heap: None, inner: vec![], init: None, line }], true, line);
+        let d = Decl::var(DataType::int(IntKw::Logic, None, vec![(ExprKind::Num(dec(63)).into(), ExprKind::Num(dec(0)).into())], line), vec![Declarator { name: r, dims: vec![], heap: None, inner: vec![], init: None, line }], true, line);
         Ok(Stmt::Block { name: None, decls: vec![d], imports: vec![], params: vec![], typedefs: vec![], stmts: vec![run], fork: None })
     }
 
@@ -907,12 +907,12 @@ impl Lower {
             line,
         };
         let decl = |kind: NetKind, signed: bool, range: Option<Range>, n: &str| {
-            Decl::var(super::SvType::flat(kind, signed, range.into_iter().collect()), vec![Declarator { name: n.to_string(), dims: vec![], heap: None, inner: vec![], init: None, line }], true, line)
+            Decl::var(DataType::of_sv(&std::rc::Rc::new(super::SvType::flat(kind, signed, range.into_iter().collect())), line), vec![Declarator { name: n.to_string(), dims: vec![], heap: None, inner: vec![], init: None, line }], true, line)
         };
         // the loop variable: of the key type (`[*]`: 64-bit)
         let kd = match key {
             Some(k) if k.kind == NetKind::String => decl(NetKind::String, false, None, v),
-            Some(k) if k.has_struct() || k.class.is_some() || k.enum_names.is_some() => Decl::var(k.clone(), vec![Declarator { name: v.to_string(), dims: vec![], heap: None, inner: vec![], init: None, line }], true, line),
+            Some(k) if k.has_struct() || k.class.is_some() || k.enum_names.is_some() => Decl::var(DataType::of_sv(&std::rc::Rc::new(k.clone()), line), vec![Declarator { name: v.to_string(), dims: vec![], heap: None, inner: vec![], init: None, line }], true, line),
             Some(k) => {
                 let (kind, signed, range, _) = k.decl_parts();
                 let range = range.or_else(|| Some((super::types::minus_one(k.width()), ExprKind::Num(dec(0)).into())));
@@ -971,7 +971,7 @@ impl Lower {
             body: Box::new(body),
             line,
         };
-        let d = Decl::var(super::SvType::flat(NetKind::Int(32), true, vec![]), vec![Declarator { name: v.clone(), dims: vec![], heap: None, inner: vec![], init: None, line }], true, line);
+        let d = Decl::var(DataType::int(IntKw::Int, None, vec![], line), vec![Declarator { name: v.clone(), dims: vec![], heap: None, inner: vec![], init: None, line }], true, line);
         Ok(Stmt::Block { name: None, decls: vec![d], imports: vec![], params: vec![], typedefs: vec![], stmts: vec![lp], fork: None })
     }
 
@@ -1033,7 +1033,7 @@ impl Lower {
             };
             names.push(Declarator { name: v.clone(), dims: vec![], heap: None, inner: vec![], init: None, line });
         }
-        let d = Decl::var(super::SvType::flat(NetKind::Int(32), true, vec![]), names, true, line);
+        let d = Decl::var(DataType::int(IntKw::Int, None, vec![], line), names, true, line);
         Ok(Stmt::Block { name: None, decls: vec![d], imports: vec![], params: vec![], typedefs: vec![], stmts: vec![body], fork: None })
     }
 }

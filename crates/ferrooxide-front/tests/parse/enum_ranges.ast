@@ -5,5 +5,5 @@ module m ();
   localparam signed [31:0] N1 = (N0 + 1);
   localparam signed [31:0] M4 = (N1 + 1);
   localparam signed [31:0] M3 = (M4 + 1);
-  int(32) signed e;
+  var enum {A, N0, N1, M4, M3} e;
 endmodule

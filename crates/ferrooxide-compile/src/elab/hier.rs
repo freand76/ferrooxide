@@ -449,7 +449,7 @@ impl<'a> Compiler<'a> {
         let mut w = HashMap::new();
         for it in &m.items {
             if let Item::Decl(d) = it {
-                if d.kind() == NetKind::Genvar || !d.names.iter().any(|dl| m.ports.contains(&dl.name)) {
+                if d.genvar || !d.names.iter().any(|dl| m.ports.contains(&dl.name)) {
                     continue;
                 }
                 let t = self.decl_ty(d, sid)?;

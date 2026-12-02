@@ -1,12 +1,12 @@
 module m ();
   // imports p1, p2, $unit
-  reg [3:0] n;
+  var nib_t n;
   initial
     n = x;
 endmodule
 package p1 ();
   typedef logic[3:0] nib_t;
-  integer signed x = 1;
+  var integer x = 1;
 endpackage
 package p2 ();
   // imports p1

@@ -1,7 +1,7 @@
 module m ();
   // imports P, $unit
-  int(32) signed q;
-  class Cfg cfg;
+  var E::J q;
+  var Cfg cfg;
   initial begin
     D#1::set(1);
     E::reg_t::bump(5);
@@ -17,7 +17,7 @@ package P ();
     typedef int I;
     // static
     function automatic int(0) set;
-      input reg type T a;
+      input var T a;
       begin
       end
     endfunction
@@ -27,7 +27,7 @@ package $unit ();
   class R;
     // static
     function automatic int(0) bump;
-      input int(32) signed a;
+      input var int a;
       begin
       end
     endfunction
@@ -37,6 +37,6 @@ package $unit ();
     typedef int J;
   endclass
   class Cfg;
-    int(32) signed offset = 7;
+    var int offset = 7;
   endclass
 endpackage

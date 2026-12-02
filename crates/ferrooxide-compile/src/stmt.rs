@@ -618,9 +618,6 @@ impl<'a> Compiler<'a> {
                     self.declare_typedefs(typedefs, b);
                     self.code.block_scopes.insert((sid, st as *const Stmt), b);
                     for d in decls {
-                        if self.r4.check {
-                            self.r4check_kind(d, b);
-                        }
                         let t = self.decl_ty(d, b)?;
                         let dk = t.kind;
                         let kind = match dk {
@@ -639,6 +636,8 @@ impl<'a> Compiler<'a> {
                         let in_auto = !d.static_ && self.subr.inline_stack.last().is_some_and(|f| f.2 .1.contains('#'));
                         for dl in &d.names {
                             let key = (self.subr.inline_stack.last().map_or(0, |f| f.2 .0), dl as *const Declarator);
+                            let full = self.full_declarator(&t, dl)?;
+                            let dl = &*full;
                             if shared {
                                 if let Some(&s) = self.subr.static_vars.get(&key) {
                                     self.scopes[b].syms.insert(dl.name.clone(), Sym::Sig(s));

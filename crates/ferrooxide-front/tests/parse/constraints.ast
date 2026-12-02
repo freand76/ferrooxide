@@ -1,13 +1,13 @@
 module m ();
   // imports $unit
-  class B b;
-  int(32) signed a, ok;
+  var B b;
+  var int a, ok;
   initial begin
     ok = b.randomize(b.x) with { (b.x > a); };
     void'(b.randomize());
     ok = std::randomize(a) with { a inside {[1:3]}; };
     begin
-      automatic reg [63:0] $randcase1;
+      automatic var logic[63:0] $randcase1;
       if (((1 + (a + 1)) != 0)) begin
         $randcase1 = $urandom_range(((1 + (a + 1)) - 1), 0);
         begin
@@ -23,10 +23,10 @@ module m ();
 endmodule
 package $unit ();
   class B;
-    int(32) signed x;
-    bit [3:0] k;
-    int(8) signed arr[0:(4 - 1)];
-    int(32) signed lim;
+    var int x;
+    var bit[3:0] k;
+    var byte arr[0:(4 - 1)];
+    var int lim;
     // rand x
     // randc k
     // rand arr
@@ -36,7 +36,7 @@ package $unit ();
     constraint c4 { foreach (this.arr[i]) { (this.arr[i] == i); } unique {this.x, this.lim}; solve ... before ...; }
     constraint c5 { soft ((!(this.lim > 2)) || (this.x == 1)); }
     function automatic integer signed f;
-      input int(32) signed y;
+      input var int y;
       return this.randomize() with { (this.x < y); };
     endfunction
   endclass

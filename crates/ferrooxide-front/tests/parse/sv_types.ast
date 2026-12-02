@@ -1,16 +1,16 @@
 module top (clk);
   // imports p, $unit
   parameter type T = reg [3:0];
-  input wire clk;
+  input wire logic clk;
   typedef union packed { logic[5:0] v; s_t s; } u_t;
-  reg type(reg struct { reg [3:0] hi; reg enum {A, B, C} [1:0] lo; }) [5:0] s;
-  reg type(reg union { reg [5:0] v; reg struct { reg [3:0] hi; reg enum {A, B, C} [1:0] lo; } s; }) [5:0] u;
-  reg type(reg struct { reg [3:0] hi; reg enum {A, B, C} [1:0] lo; }) [5:0] arr[0:(2 - 1)];
-  reg type T tp;
-  int(32) signed i;
-  bit [(W - 1):0] bv;
-  reg [1:0] e;
-  string str;
+  var s_t s;
+  var u_t u;
+  var s_t arr[0:(2 - 1)];
+  var T tp;
+  var int i;
+  var bit[(W - 1):0] bv;
+  var e_t e;
+  var string str;
   always_comb begin
     s = '{hi: 4'h3, lo: B};
     u.s.hi = s.hi;
@@ -33,12 +33,12 @@ module top (clk);
     end
   initial begin
     begin
-      automatic int(32) signed k;
+      automatic var int k;
       for (k = 0; ((0 >= (2 - 1)) ? (k >= (2 - 1)) : (k <= (2 - 1))); k = ((0 >= (2 - 1)) ? (k - 1) : (k + 1)))
         arr[k] = '0;
     end
     begin
-      automatic int(32) signed j;
+      automatic var int j;
       for (j = 0; (j < (((0 >= (2 - 1)) ? (0 - (2 - 1)) : (2 - 1)) + 1)); j = (j + 1)) begin
         if (((j ==? 0) || (j ==? 1)))
           continue;
@@ -59,7 +59,7 @@ package p ();
   typedef struct packed { logic[3:0] hi; e_t lo; } s_t;
   parameter integer signed W = 8;
   function automatic integer signed dbl;
-    input int(32) signed x;
+    input var int x;
     return (2 * x);
   endfunction
 endpackage

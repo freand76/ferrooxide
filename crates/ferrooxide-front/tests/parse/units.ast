@@ -7,8 +7,8 @@ module top ();
   // timescale 1e-9 / 1e-9
   // default_nettype none
   // imports q, $unit
-  reg type(reg struct { reg [(6 - 1):0] w; reg f; }) [((((((6 - 1) >= 0) ? (6 - 1) : (0 - (6 - 1))) + 1) + 1) - 1):0] r;
-  reg [(6 - 1):0] w2;
+  var rec_t r;
+  var word_t w2;
   initial begin
     r.w = 6'd5;
     w2 = q::N;
@@ -19,9 +19,9 @@ package $unit ();
   // timescale 1e-9 / 1e-9
   // default_nettype none
   typedef logic[(6 - 1):0] word_t;
-  int(32) signed counter;
+  var int counter;
   function automatic integer signed inc;
-    input int(32) signed x;
+    input var int x;
     return (x + 1);
   endfunction
 endpackage

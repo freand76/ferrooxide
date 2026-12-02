@@ -1,6 +1,6 @@
 program top_prog ();
   // imports pk, $unit
-  int(32) signed n;
+  var int n;
   initial
     n = pk::W;
   final
@@ -15,7 +15,7 @@ endprogram
 module outer ();
   // timescale 1e-9 / 1e-9
   // imports $unit
-  reg [7:0] s;
+  var reg[7:0] s;
   chk c(s);
   program setter ();
     // timescale 1e-9 / 1e-9
@@ -26,7 +26,7 @@ module outer ();
   module inner ();
     // timescale 1e-8 / 1e-9
     // imports $unit
-    reg r;
+    var reg r;
     initial
       r = s[0];
   endmodule

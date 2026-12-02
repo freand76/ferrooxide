@@ -1,7 +1,7 @@
 module m ();
   // imports $unit
-  int(32) signed d[$], q[$], r[$];
-  string s[];
+  var int d[$], q[$], r[$];
+  var string s[];
   initial begin
     q = d.find($it0) with (($it0 > 2));
     q = d.find_index($it0) with (($it0 == $ix0));

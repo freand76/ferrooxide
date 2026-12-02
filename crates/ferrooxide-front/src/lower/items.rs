@@ -277,7 +277,7 @@ impl Lower {
                 d.names = self.declarators(&n.decls)?;
                 // (IEEE 1800-2017 6.7.1: a net holds a 4-state integral or real value, or an
                 // unpacked array or struct of them)
-                if (d.ty.class.is_some() || d.ty.heap.is_some()) || d.names.iter().any(|x| x.heap.is_some()) {
+                if self.decl_type.as_ref().is_some_and(|t| t.class.is_some() || t.heap.is_some()) || d.names.iter().any(|x| x.heap.is_some()) {
                     return self.err(n.loc, "a net cannot be of a class, dynamic array, queue or associative array type");
                 }
                 items.append(&mut self.pending);
@@ -322,7 +322,7 @@ impl Lower {
                     self.declare_var(&n, &[]);
                     names.push(Declarator { name: n, dims: vec![], heap: None, inner: vec![], init: None, line: *loc });
                 }
-                let d = Decl::var(super::SvType::flat(NetKind::Genvar, false, vec![]), names, false, line);
+                let d = Decl { genvar: true, ..Decl::var(DataType::of(TypeKind::Implicit, line), names, false, line) };
                 items.append(&mut self.pending);
                 items.push(Item::Decl(d));
             }
@@ -611,7 +611,7 @@ impl Lower {
                     let implicit = t::DataType { kind: t::TypeKind::Implicit, signed: None, packed: vec![], loc: p.loc };
                     let mut d = self.decl_head(dir, None, p.var, p.ty.as_ref().unwrap_or(&implicit), None, None, p.loc)?;
                     if !d.explicit_kind {
-                        d.set_kind(NetKind::Reg);
+                        d.is_net = false;
                     }
                     cur = Some(d);
                 }
@@ -619,8 +619,9 @@ impl Lower {
                 if cur_ref {
                     refs.push(n.clone());
                 }
-                let (dims, heap) = self.declarator_dims(&p.dims, p.loc)?;
+                let ((dims, heap), (own, own_heap)) = self.declarator_dims(&p.dims, p.loc)?;
                 self.declare_var_heap(&n, &dims, heap.as_ref());
+                let (dims, heap) = (own, own_heap);
                 let init = match &p.default {
                     Some(e) => Some(self.expr(e)?),
                     None => None,
@@ -657,7 +658,7 @@ impl Lower {
             };
             let mut d = self.decl_head(dir, net, var, ty, None, None, loc)?;
             if !d.explicit_kind {
-                d.set_kind(NetKind::Reg);
+                d.is_net = false;
             }
             d.names = self.declarators(dl)?;
             if dir.is_none() {

@@ -1,6 +1,6 @@
 module m ();
   // imports $unit
-  class C c;
+  var C c;
   initial begin
     C$n = 5;
     c = new();
@@ -9,7 +9,7 @@ module m ();
 endmodule
 package $unit ();
   class C;
-    int(32) signed id;
+    var int id;
     function automatic reg new;
       begin
         C$n = (C$n + 1);
@@ -17,5 +17,5 @@ package $unit ();
       end
     endfunction
   endclass
-  int(32) signed C$n = 1;
+  var int C$n = 1;
 endpackage

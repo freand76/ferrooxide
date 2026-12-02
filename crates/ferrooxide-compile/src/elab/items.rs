@@ -26,7 +26,7 @@ impl<'a> Compiler<'a> {
     pub(crate) fn check_redeclared<'d>(&mut self, decls: impl Iterator<Item = &'d Decl>, subroutine: bool, sid: usize) -> R<()> {
         let mut seen: HashMap<&str, (Option<&Decl>, Option<&Decl>)> = HashMap::new();
         for d in decls {
-            if d.kind() == NetKind::Genvar {
+            if d.genvar {
                 continue;
             }
             for dl in &d.names {
@@ -42,7 +42,7 @@ impl<'a> Compiler<'a> {
                 self.line = dl.line;
                 let lines = format!("lines {} and {}", p.line.line.min(v.line.line), p.line.line.max(v.line.line));
                 // (IEEE 1800-2017 23.2.2.3: an inout port of a module is a net)
-                if !subroutine && p.dir == Some(Dir::Inout) && !v.is_net() && !v.real_net {
+                if !subroutine && p.dir == Some(Dir::Inout) && !v.is_net && !v.real_net {
                     return self.err(format!("inout port '{}' cannot be a variable", dl.name));
                 }
                 if p.explicit_kind {

@@ -37,7 +37,7 @@ fn index(a: &Expr, i: Expr) -> Expr {
 /// An automatic variable for a loop.
 fn var_decl(kind: NetKind, signed: bool, range: Option<Range>, n: &str, line: Loc) -> Decl {
     let names = vec![Declarator { name: n.to_string(), dims: vec![], heap: None, inner: vec![], init: None, line }];
-    Decl::var(SvType::flat(kind, signed, range.into_iter().collect()), names, true, line)
+    Decl::var(DataType::of_sv(&Rc::new(SvType::flat(kind, signed, range.into_iter().collect())), line), names, true, line)
 }
 
 fn assign(n: &str, rhs: Expr, line: Loc) -> Stmt {
@@ -108,7 +108,7 @@ impl<'a> Compiler<'a> {
                 let kd = match key {
                     _ if self.struct_key(probe, sid).is_some() => {
                         let names = vec![Declarator { name: v.to_string(), dims: vec![], heap: None, inner: vec![], init: None, line }];
-                        Decl::var((*self.struct_key(probe, sid).unwrap()).clone(), names, true, line)
+                        Decl::var(DataType::of(TypeKind::Resolved(self.struct_key(probe, sid).unwrap()), line), names, true, line)
                     }
                     rt::KeyKind::Str => var_decl(NetKind::String, false, None, v, line),
                     rt::KeyKind::Int { w, signed } => var_decl(NetKind::Reg, signed, Some((num(w as i64 - 1), num(0))), v, line),
@@ -136,15 +136,19 @@ impl<'a> Compiler<'a> {
         let mut c = self.handle_class(b, sid).ok()??;
         loop {
             let ci = &self.classes.list[c as usize];
-            for d in &ci.decl.props {
+            let (decl, base, scope) = (ci.decl, ci.base, ci.scope);
+            for d in &decl.props {
                 if let Some(n) = d.names.iter().find(|n| n.name == *m) {
+                    // (also of an associative array type: `typedef int m_t[C]; m_t p;`)
+                    let t = self.decl_ty(d, scope).ok()?;
+                    let n = self.full_declarator(&t, n).ok()?;
                     return match &n.heap {
                         Some(HeapKind::Assoc(Some(k))) if k.has_struct() || k.class.is_some() => Some(k.clone()),
                         _ => None,
                     };
                 }
             }
-            c = ci.base?;
+            c = base?;
         }
     }
 

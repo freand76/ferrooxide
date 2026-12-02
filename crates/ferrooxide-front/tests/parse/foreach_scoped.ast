@@ -1,6 +1,6 @@
 module t ();
   // imports $unit
-  class N a[0:(2 - 1)];
+  var N a[0:(2 - 1)];
   initial begin
     foreach (N$st[i])
       ;
@@ -12,7 +12,7 @@ module t ();
 endmodule
 package $unit ();
   class N;
-    int(32) signed m[0:(3 - 1)];
+    var int m[0:(3 - 1)];
   endclass
-  int(32) signed N$st[0:(3 - 1)];
+  var int N$st[0:(3 - 1)];
 endpackage

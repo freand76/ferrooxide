@@ -2,11 +2,11 @@ module m ();
   // imports $unit
   initial begin
     begin
-      automatic int(32) signed i;
+      automatic var int i;
       for (i = 0; (i < 2); i = (i + 1)) fork
-        automatic int(32) signed k = i;
+        automatic var int k = i;
         begin
-          automatic int(32) signed n = k;
+          automatic var int n = k;
           #(1)
             $display(n);
         end

@@ -29,10 +29,6 @@ while matching it (Icarus 12, `iverilog`/`vvp`):
    buf(a, b);` leaves `w` and `a` z (an undriven input is never evaluated), although `~z` and
    `buf` of z are x (1364-2005 5.1, table 7-7); `b & b` and `and` gates give x. Not matched by
    ferrooxide yet (it evaluates every continuous assignment at time 0). ivtest `sv_unit1c`.
-9. **Array typedef dimensions come first.** `typedef logic [7:0] T1[3]; T1 x[5];` gives `x`
-   the dimensions [3][5] (`$size(x, 1)` is 3, `x[4][2]` is out of bounds); 1800-2017 7.4.5
-   (`mem_type ar [0:7]`) makes the declaration's own dimension the outer one ([5][3]).
-   ivtest `sv_typedef_nested_array`. Test: `tests/suite/verilog/typedef_unpacked.v`.
 10. **Interface port arrays connect lowest index to lowest index.** A port `I p[1:0]`
    connected to `I y[2:3]()` gets `p[0]` = `y[2]` and `p[1]` = `y[3]`, whatever the
    directions; 1800-2017 23.3.3 (connections of unpacked arrays, as unpacked array

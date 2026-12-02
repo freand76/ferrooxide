@@ -662,8 +662,9 @@ impl Lower {
             let msb = ExprKind::Binary(BinOp::Sub, Box::new(ExprKind::SysCall("$bits".into(), vec![x.clone()]).into()), Box::new(one.into()));
             items.push(Item::Decl(Decl {
                 dir: Some(dir),
+                is_net: true,
                 explicit_kind: false,
-                ..Decl::var(SvType::vector(NetKind::Wire, false, vec![(msb.into(), ExprKind::Num(crate::ast::dec(0)).into())]), vec![Declarator { name: pn.clone(), dims: vec![], heap: None, inner: vec![], init: None, line }], false, line)
+                ..Decl::var(DataType { kind: TypeKind::Implicit, signed: None, packed: vec![(msb.into(), ExprKind::Num(crate::ast::dec(0)).into())], line }, vec![Declarator { name: pn.clone(), dims: vec![], heap: None, inner: vec![], init: None, line }], false, line)
             }));
             let p: Expr = ExprKind::Ident(pn).into();
             let (lhs, rhs) = if dir == Dir::Input { (x, p) } else { (p, x) };
@@ -838,12 +839,13 @@ impl Lower {
             if p.default.is_some() && cur.as_ref().is_some_and(|d| d.dir == Some(Dir::Inout)) {
                 return self.err(p.loc, format!("inout port '{pname}' cannot have a default value"));
             }
-            let (dims, heap) = self.declarator_dims(&p.dims, p.loc)?;
+            let ((dims, heap), own) = self.declarator_dims(&p.dims, p.loc)?;
             let init = match &p.default {
                 Some(e) => Some(self.expr(e)?),
                 None => None,
             };
             self.declare_var_heap(&pname, &dims, heap.as_ref());
+            let (dims, heap) = own;
             items.append(&mut self.pending);
             let mut d = cur.clone().unwrap();
             d.line = pline;
@@ -875,7 +877,7 @@ impl Lower {
                 Some(_) => return self.unsupported(loc, "this port direction in a primitive"),
             };
             let mut d = self.decl_head(dir, net, var, ty, None, None, loc)?;
-            if d.kind() == NetKind::Reg {
+            if !d.is_net {
                 sequential = true;
             }
             let mut names = Vec::new();
@@ -886,7 +888,7 @@ impl Lower {
                 }
                 // `output reg q = 1'b0`: the initial value
                 if let Some(e) = &x.init {
-                    if d.kind() != NetKind::Reg {
+                    if d.is_net {
                         return self.err(x.loc, "an initial value needs an `output reg`");
                     }
                     let v = self.expr(e)?;
@@ -1367,27 +1369,22 @@ pub(crate) fn merge_port_types(decls: Vec<Decl>) -> (Vec<Decl>, Vec<(String, cra
                 nd.names = vec![x.clone()];
                 if let Some(t) = find(&x.name) {
                     nd.net = t.net;
+                    nd.is_net = t.is_net;
                     nd.explicit_kind = true;
-                    if t.range_written && d.range().is_none() && d.packed().is_empty() && matches!(d.kind(), NetKind::Wire | NetKind::Reg) {
+                    // (a port declared with no type of its own: `input x;`, `input [3:0] x;`)
+                    let plain = |d: &Decl| matches!(d.ty.kind, TypeKind::Implicit | TypeKind::Int(IntKw::Logic | IntKw::Reg | IntKw::Bit));
+                    if t.range_written && plain(d) && d.ty.packed.is_empty() {
                         scalar_vec.push((x.name.clone(), t.line));
                     }
                     // the port takes the type; a plain kind without a range keeps the port's
                     let mut ty = (*t.ty).clone();
-                    let mut dt = t.dt.as_deref().cloned();
-                    if ty.dims.is_empty() && ty.fields.is_none() && ty.param.is_none() && matches!(ty.kind, NetKind::Wire | NetKind::Reg | NetKind::Bit) {
-                        ty.dims = d.ty.dims.clone();
-                        if let (Some(x), Some(p)) = (&mut dt, &*d.dt) {
-                            x.packed = p.packed.clone();
-                        }
+                    if plain(t) && ty.packed.is_empty() {
+                        ty.packed = d.ty.packed.clone();
                     }
-                    if d.signed() && !ty.signed {
-                        if let Some(x) = &mut dt {
-                            x.signed = Some(true);
-                        }
+                    if d.ty.signed == Some(true) {
+                        ty.signed = Some(true);
                     }
-                    ty.signed |= d.signed();
                     nd.ty = Rc::new(ty);
-                    nd.dt = Written(dt.map(Rc::new));
                 }
                 out.push(nd);
             }

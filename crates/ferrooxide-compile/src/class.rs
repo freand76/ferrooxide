@@ -336,14 +336,13 @@ impl<'a> Compiler<'a> {
         let mut events = base.map(|b| self.prog.classes[b as usize].events.clone()).unwrap_or_default();
         for d in &c.props {
             self.line = d.line;
-            if self.r4.check {
-                self.r4check_kind(d, scope);
-            }
             let t = self.decl_ty(d, scope)?;
             let (base_ty, layout) = self.prop_type(d, &t, scope)?;
             let enum_id = self.packed_enum(&t.r.packed, scope);
             let four = !matches!(t.kind, NetKind::Bit | NetKind::Int(_) | NetKind::Real | NetKind::String | NetKind::Class | NetKind::Event);
             for n in &d.names {
+                let full = self.full_declarator(&t, n)?;
+                let n = &*full;
                 // a queue, dynamic or associative array: a handle (0: empty)
                 let ty = match (&n.heap, self.dyn_prop_type_of(&t, base_ty, n, scope)?) {
                     (Some(_), Some(t)) => t,
@@ -1379,15 +1378,15 @@ impl<'a> Compiler<'a> {
         if void(f) != void(g) || (!f.is_task && !void(f) && !self.types_match(&f.ret_ty, fs, &g.ret_ty, gs)?) {
             return Ok(false);
         }
-        let ports = |h: &'_ SubroutineDecl| -> Vec<(Dir, std::rc::Rc<ferrooxide_front::lower::SvType>, usize)> {
-            h.decls.iter().filter_map(|d| d.dir.map(|x| (x, d.ty.clone(), d.names.len()))).flat_map(|(x, t, n)| std::iter::repeat_n((x, t, 1), n)).collect()
-        };
+        fn ports(h: &SubroutineDecl) -> Vec<&Decl> {
+            h.decls.iter().filter(|d| d.dir.is_some()).flat_map(|d| std::iter::repeat_n(d, d.names.len())).collect()
+        }
         let (pf, pg) = (ports(f), ports(g));
         if pf.len() != pg.len() {
             return Ok(false);
         }
-        for ((da, ta, _), (db, tb, _)) in pf.iter().zip(&pg) {
-            if da != db || !self.types_match(ta, fs, tb, gs)? {
+        for (a, b) in pf.into_iter().zip(pg) {
+            if a.dir != b.dir || !self.decl_types_match(a, fs, b, gs)? {
                 return Ok(false);
             }
         }

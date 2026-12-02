@@ -126,10 +126,7 @@ impl Lower {
     fn match_var(&mut self, name: &str, ty: Rc<SvType>, loc: t::Loc) -> Result<Decl> {
         self.spec_count += 1;
         let tn = format!("pattern_type${}", self.spec_count);
-        let mut ty_dt = ty.dt.clone();
-        if ty_dt.is_none() {
-            ty_dt.0 = DataType::of_kind(&ty, loc).map(Rc::new);
-        }
+        let ty_dt = DataType::of_sv(&ty, loc);
         self.types.insert(tn.clone(), ty);
         let named = t::Name { scopes: vec![], name: tn, params: None, loc };
         let dt = t::DataType { kind: t::TypeKind::Named(Box::new(named)), signed: None, packed: vec![], loc };
@@ -138,11 +135,10 @@ impl Lower {
         let mut d = decls.pop().unwrap();
         d.automatic = true;
         // (the type as written, not the made-up name)
-        std::rc::Rc::make_mut(&mut d.ty).dt = ty_dt.clone();
         if let Some(v) = self.vars.get_mut(name) {
-            Rc::make_mut(&mut v.0).dt = ty_dt.clone();
+            Rc::make_mut(&mut v.0).dt = Written(Some(Rc::new(ty_dt.clone())));
         }
-        d.dt = ty_dt;
+        d.ty = Rc::new(ty_dt);
         Ok(d)
     }
 

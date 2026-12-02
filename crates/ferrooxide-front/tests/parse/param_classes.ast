@@ -1,7 +1,7 @@
 module m ();
   // imports $unit
-  class ext_cls#2 inst;
-  class ext_cls d;
+  var ext_cls#2 inst;
+  var ext_cls d;
   initial begin
     inst = ext_cls#3::new();
     $display(base_cls#4::b, (base_cls#5::b + 1));
@@ -17,7 +17,7 @@ package $unit ();
   class base_cls;
     // parameter port
     parameter integer signed b = 20;
-    int(32) signed a;
+    var int a;
     // static
     function automatic integer signed twice;
       return (2 * b);
@@ -29,7 +29,7 @@ package $unit ();
     // parameter port
     parameter type T = int(8) signed;
     // specialization base_cls#1 = base_cls #((e + 1))
-    reg type T v;
+    var T v;
     function automatic reg get;
       return this.v;
     endfunction

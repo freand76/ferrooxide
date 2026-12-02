@@ -1,8 +1,8 @@
 module t ();
   // imports $unit
   typedef logic[3:0] nib;
-  reg [15:0] a, x;
-  reg [7:0] p, q;
+  var logic[15:0] a, x;
+  var logic[7:0] p, q;
   initial begin
     x = {<<8{a}};
     x = {<<{a}};

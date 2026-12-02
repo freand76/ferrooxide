@@ -1,7 +1,7 @@
 module m ();
   // imports $unit
-  integer signed i, j;
-  reg [3:0] x;
+  var integer i, j;
+  var reg[3:0] x;
   initial begin
     j = ((i++) + (--i));
     x[(i++)] = 1;

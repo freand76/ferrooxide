@@ -1,10 +1,10 @@
 module m ();
   // imports $unit
-  int(32) signed x;
+  var int x;
   initial begin : rs$1
     begin : rs$2$main
       begin
-        automatic reg [63:0] $randcase19;
+        automatic var logic[63:0] $randcase19;
         if ((((2 + 1) + 1) != 0)) begin
           $randcase19 = $urandom_range((((2 + 1) + 1) - 1), 0);
           begin
@@ -14,7 +14,7 @@ module m ();
                   if ((x > 1)) begin : rs$4$a
                     begin
                       begin : rs$5$add
-                        int(32) signed y = 2;
+                        var int y = 2;
                         begin
                           begin
                             x = (x + y);
@@ -30,7 +30,7 @@ module m ();
                   else begin : rs$6$b
                     begin
                       begin : rs$7$add
-                        int(32) signed y = 1;
+                        var int y = 1;
                         begin
                           begin
                             x = (x + y);
@@ -51,7 +51,7 @@ module m ();
                     0, 1: begin : rs$9$a
                       begin
                         begin : rs$10$add
-                          int(32) signed y = 2;
+                          var int y = 2;
                           begin
                             begin
                               x = (x + y);
@@ -67,7 +67,7 @@ module m ();
                     default: begin : rs$11$b
                       begin
                         begin : rs$12$add
-                          int(32) signed y = 1;
+                          var int y = 1;
                           begin
                             begin
                               x = (x + y);
@@ -87,19 +87,19 @@ module m ();
             else
               if (($randcase19 < (2 + 1))) begin
                 begin
-                  int(32) signed rs$15$left = 2;
-                  int(32) signed rs$15$pick;
-                  real rs$15$weight = 0.5;
-                  int(32) signed rs$15$rem0 = 1;
-                  int(32) signed rs$15$pos0 = 0;
-                  int(32) signed rs$15$rem1 = 1;
-                  int(32) signed rs$15$pos1 = 0;
+                  var int rs$15$left = 2;
+                  var int rs$15$pick;
+                  var real rs$15$weight = 0.5;
+                  var int rs$15$rem0 = 1;
+                  var int rs$15$pos0 = 0;
+                  var int rs$15$rem1 = 1;
+                  var int rs$15$pos1 = 0;
                   while ((rs$15$left > 0)) begin
                     rs$15$pick = $urandom_range((rs$15$left - 1), 0);
                     if ((rs$15$pick < rs$15$rem0)) begin
                       case (rs$15$pos0)
                         0: begin : rs$13$add
-                          int(32) signed y = 2;
+                          var int y = 2;
                           begin
                             begin
                               x = (x + y);
@@ -118,7 +118,7 @@ module m ();
                       if ((rs$15$pick < (rs$15$rem0 + rs$15$rem1))) begin
                         case (rs$15$pos1)
                           0: begin : rs$14$add
-                            int(32) signed y = 1;
+                            var int y = 1;
                             begin
                               begin
                                 x = (x + y);
@@ -144,7 +144,7 @@ module m ();
                       repeat (3) begin : rs$17$a
                         begin
                           begin : rs$18$add
-                            int(32) signed y = 2;
+                            var int y = 2;
                             begin
                               begin
                                 x = (x + y);

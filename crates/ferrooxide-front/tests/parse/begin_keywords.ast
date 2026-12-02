@@ -8,10 +8,10 @@ module old (bit, logic);
 endmodule
 module older ();
   // imports $unit
-  reg config, uwire, int;
+  var reg config, uwire, int;
 endmodule
 module m ();
   // imports $unit
   // keyword names bit, config
-  reg bit, config;
+  var reg bit, config;
 endmodule

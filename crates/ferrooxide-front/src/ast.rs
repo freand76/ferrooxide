@@ -129,6 +129,25 @@ pub struct DataType {
 pub use crate::syntax::tree::{IntKw, RealKw};
 
 impl DataType {
+    /// A built-in integer type (`logic`, `int`, ...) with these packed dimensions.
+    pub fn int(k: IntKw, signed: Option<bool>, packed: Vec<Range>, line: Loc) -> DataType {
+        DataType { kind: TypeKind::Int(k), signed, packed, line }
+    }
+
+    /// `kind` alone.
+    pub fn of(kind: TypeKind, line: Loc) -> DataType {
+        DataType { kind, signed: None, packed: vec![], line }
+    }
+
+    /// The type as written of `t`: its own, that of a plain type (`of_kind`), else `t`
+    /// itself (`TypeKind::Resolved`).
+    pub fn of_sv(t: &std::rc::Rc<crate::lower::SvType>, line: Loc) -> DataType {
+        match &*t.dt {
+            Some(d) => (**d).clone(),
+            None => DataType::of_kind(t, line).unwrap_or_else(|| DataType::of(TypeKind::Resolved(t.clone()), line)),
+        }
+    }
+
     /// The type as written of a plain type the lowering made (`SvType::flat`: a kind, sign
     /// and packed dimensions); None for others.
     pub fn of_kind(t: &crate::lower::SvType, line: Loc) -> Option<DataType> {
@@ -154,7 +173,14 @@ impl DataType {
             NetKind::Int(64) => (k(IntKw::Longint), vec![]),
             _ => return None,
         };
-        Some(DataType { kind, signed: Some(t.signed), packed, line })
+        // (signing where it is not the type's own)
+        let own = match &kind {
+            TypeKind::Int(k) => matches!(k, IntKw::Integer | IntKw::Int | IntKw::Byte | IntKw::Shortint | IntKw::Longint),
+            TypeKind::Implicit => false,
+            _ => t.signed,
+        };
+        let signed = (t.signed != own).then_some(t.signed);
+        Some(DataType { kind, signed, packed, line })
     }
 }
 
@@ -177,6 +203,9 @@ pub enum TypeKind {
     VirtualInterface(String),
     /// `type(e)` of an expression (`type(data_type)` is that type)
     TypeOf(Box<Expr>),
+    /// a type resolved already: of a declaration the compiler makes (a parameter's or
+    /// function result's type, an associative array's key type)
+    Resolved(std::rc::Rc<crate::lower::SvType>),
 }
 
 #[derive(Debug, Clone)]
@@ -260,7 +289,8 @@ pub enum HeapKind {
 #[derive(Debug, Clone)]
 pub struct Decl {
     pub dir: Option<Dir>,
-    /// the net type of a `NetKind::Wire` declaration
+    /// a net (not a variable): its net type
+    pub is_net: bool,
     pub net: NetType,
     /// true if the kind was given explicitly (e.g. `output reg`) vs. implied
     pub explicit_kind: bool,
@@ -272,10 +302,10 @@ pub struct Decl {
     pub delay: Option<Expr>,
     /// the range is written in the declaration (not that of a named type)
     pub range_written: bool,
-    /// the declared data type; kind, sign and ranges (`kind()` & co.) are its flat form
-    pub ty: std::rc::Rc<crate::lower::SvType>,
-    /// the data type as written (None: declared by the lowering)
-    pub dt: Written,
+    /// the data type as written (the compiler resolves it: kind, sign, ranges, layout)
+    pub ty: std::rc::Rc<DataType>,
+    /// `genvar` names (no type)
+    pub genvar: bool,
     pub names: Vec<Declarator>,
     /// declared `automatic` in a block: each activation (each instance of a fork branch) has
     /// its own copy
@@ -294,23 +324,19 @@ pub struct Decl {
 }
 
 impl Decl {
-    /// A variable of type `ty` (declared by the lowering, not in the source).
-    pub fn var(ty: impl Into<std::rc::Rc<crate::lower::SvType>>, names: Vec<Declarator>, automatic: bool, line: Loc) -> Decl {
-        let ty: std::rc::Rc<crate::lower::SvType> = ty.into();
-        let dt = match &*ty.dt {
-            Some(d) => Some(d.clone()),
-            None => DataType::of_kind(&ty, line).map(std::rc::Rc::new),
-        };
+    /// A variable of type `ty` (declared by the lowering or the compiler, not in the source).
+    pub fn var(ty: DataType, names: Vec<Declarator>, automatic: bool, line: Loc) -> Decl {
         Decl {
             dir: None,
+            is_net: false,
             net: NetType::Wire,
             explicit_kind: true,
             real_net: false,
             strength: None,
             delay: None,
             range_written: false,
-            ty,
-            dt: Written(dt),
+            ty: std::rc::Rc::new(ty),
+            genvar: false,
             names,
             automatic,
             static_: false,
@@ -319,39 +345,6 @@ impl Decl {
             interconnect: false,
             line,
         }
-    }
-
-    /// The kind (a struct type: a vector of `bit` or `logic`).
-    pub fn kind(&self) -> NetKind {
-        self.ty.decl_parts().0
-    }
-
-    /// A net (not a variable).
-    pub fn is_net(&self) -> bool {
-        self.ty.kind == NetKind::Wire
-    }
-
-    pub fn set_kind(&mut self, k: NetKind) {
-        std::rc::Rc::make_mut(&mut self.ty).kind = k;
-    }
-
-    pub fn signed(&self) -> bool {
-        self.ty.signed
-    }
-
-    /// The first packed range (none for `int` & co.; a struct: its whole width).
-    pub fn range(&self) -> Option<Range> {
-        self.ty.decl_parts().2
-    }
-
-    /// Further packed dimensions (`reg [3:0][7:0] x`: range [3:0], packed [[7:0]]).
-    pub fn packed(&self) -> &[Range] {
-        self.ty.packed_rest()
-    }
-
-    /// Declared with a type parameter: its type (per instance) replaces kind, sign and ranges.
-    pub fn type_param(&self) -> Option<&str> {
-        self.ty.param.as_deref()
     }
 }
 

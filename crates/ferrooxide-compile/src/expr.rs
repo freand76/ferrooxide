@@ -1890,9 +1890,6 @@ impl<'a> Compiler<'a> {
             }
             return Ok(());
         }
-        if self.r4.check {
-            self.r4check_kind(d, fs);
-        }
         let t = self.decl_ty(d, fs)?;
         let dk = t.kind;
         // packed dimensions: one flat vector [W-1:0], the dimensions kept for selects
@@ -1900,6 +1897,8 @@ impl<'a> Compiler<'a> {
         let w = ((m - l).abs() + 1) as u32;
         let layout = t.layout();
         for dl in &d.names {
+            let full = self.full_declarator(&t, dl)?;
+            let dl = &*full;
             if let Some(h) = &dl.heap {
                 // a queue or dynamic array argument or variable
                 let elem = self.elem_for(dk, w, signed, t.class_name(), fs)?;
@@ -2019,6 +2018,7 @@ impl<'a> Compiler<'a> {
             }
             let names = vec![Declarator { name: f.name.clone(), dims, heap: None, inner: vec![], init: None, line: self.line }];
             // (the declaration lives as long as the elaboration)
+            let ty = DataType::of(TypeKind::Resolved(Rc::new(self.resolve_type(&ty, fs)?)), self.line);
             let items: &'a [Item] = Box::leak(vec![Item::Decl(Decl::var(ty, names, false, self.line))].into_boxed_slice());
             self.declarations(items, fs, false, &HashMap::new(), None)?;
             let Some(Sym::Sig(sg)) = self.scopes[fs].syms.get(&f.name).cloned() else {

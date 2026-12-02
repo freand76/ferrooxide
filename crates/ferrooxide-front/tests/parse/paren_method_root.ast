@@ -1,7 +1,7 @@
 module t ();
   // imports $unit
-  class A a, b;
-  int(32) signed i, x;
+  var A a, b;
+  var int i, x;
   initial begin
     x = (i ? a : b).f();
     x = (i ? a : b).v;
@@ -10,7 +10,7 @@ module t ();
 endmodule
 package $unit ();
   class A;
-    int(32) signed v;
+    var int v;
     function automatic integer signed f;
       return this.v;
     endfunction

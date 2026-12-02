@@ -275,6 +275,7 @@ pub fn data_type(t: &DataType) -> String {
         TypeKind::Named { scope: None, name } => name.clone(),
         TypeKind::VirtualInterface(n) => format!("virtual {n}"),
         TypeKind::TypeOf(e) => format!("type({})", expr(e)),
+        TypeKind::Resolved(t) => sv_type(t),
     };
     match t.signed {
         Some(true) => s.push_str(" signed"),
@@ -508,12 +509,12 @@ impl Printer {
                 Dir::Inout => "inout ",
             });
         }
-        if d.kind() == NetKind::Wire {
+        if d.genvar {
+            s.push_str("genvar");
+        } else if d.is_net {
             s.push_str(&format!("{:?}", d.net).to_lowercase());
-        } else if let Some(c) = d.ty.class.as_ref() {
-            let _ = write!(s, "class {c}");
         } else {
-            s.push_str(&format!("{:?}", d.kind()).to_lowercase());
+            s.push_str("var");
         }
         if !d.explicit_kind {
             s.push_str("(implicit)");
@@ -521,21 +522,14 @@ impl Printer {
         if d.real_net {
             s.push_str(" real");
         }
-        if let Some(t) = &d.type_param() {
-            let _ = write!(s, " type {t}");
-        }
-        if let Some(t) = Some(&d.ty).filter(|t| t.has_struct()) {
-            let _ = write!(s, " type({})", sv_type(t));
-        }
         s.push_str(&strength(&d.strength));
         s.push_str(&delay(&d.delay));
-        if d.signed() {
-            s.push_str(" signed");
+        // (no type keyword: only signing and packed dimensions, or nothing)
+        let t = data_type(&d.ty);
+        let t = t.strip_prefix("implicit").map(str::trim_start).unwrap_or(&t);
+        if !d.genvar && !t.is_empty() {
+            let _ = write!(s, " {t}");
         }
-        if let Some(r) = &d.range() {
-            let _ = write!(s, " {}", range(r));
-        }
-        s.push_str(&ranges(&d.packed()));
         let names: Vec<String> = d
             .names
             .iter()

@@ -1,8 +1,8 @@
 module test ();
   // imports P, $unit
   localparam N = 2;
-  int(32) signed fails = 0;
-  int(32) signed k3 = 3;
+  var int fails = 0;
+  var int k3 = 3;
   initial begin
     if ((((P.s.x !== 4'h5) || (P.s.y[N] !== 1'b0)) || (P.s.y[3] !== 1'b1))) begin
       $display("FAILED struct %h %b", P.s.x, P.s.y);
@@ -34,13 +34,13 @@ package P ();
   localparam signed [31:0] D = (C + 1);
   class K;
     localparam X = 4'b0101;
-    int(32) signed v = 7;
+    var int v = 7;
     function automatic integer signed f;
-      input int(32) signed a;
+      input var int a;
       return (a + this.v);
     endfunction
   endclass
-  reg type(reg struct { reg [3:0] x; reg [3:0] y; }) [7:0] s = 8'h5a;
-  int(32) signed e = B;
-  class K k = new();
+  var struct packed { logic[3:0] x; logic[3:0] y; } s = 8'h5a;
+  var abcd_t e = B;
+  var K k = new();
 endpackage

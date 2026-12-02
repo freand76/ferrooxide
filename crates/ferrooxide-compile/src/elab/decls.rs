@@ -81,7 +81,7 @@ impl<'a> Compiler<'a> {
         for name in order {
             let mut mg = merged.remove(&name).unwrap();
             self.line = mg.line;
-            self.merge_types(&mut mg, sid)?;
+            self.merge_types(&name, &mut mg, sid)?;
             if let (true, Some(l)) = (mg.scalar_port && mg.dir.is_some(), mg.vec_line) {
                 if let Some((a, b)) = mg.range {
                     self.scalar_port(&name, l, a, b)?;
@@ -117,11 +117,11 @@ impl<'a> Compiler<'a> {
         let mut merged: HashMap<String, Merged> = HashMap::new();
         for it in items {
             if let Item::Decl(d) = it {
-                if d.kind() == NetKind::Genvar {
+                if d.genvar {
                     continue;
                 }
                 // (`input a;`: a scalar port, without a type of its own)
-                let plain = d.dt.as_deref().is_some_and(|t| t.packed.is_empty() && matches!(t.kind, TypeKind::Implicit | TypeKind::Int(IntKw::Logic | IntKw::Reg)));
+                let plain = d.ty.packed.is_empty() && matches!(d.ty.kind, TypeKind::Implicit | TypeKind::Int(IntKw::Logic | IntKw::Reg));
                 let scalar_port = d.dir.is_some() && plain;
                 let vec_line = (d.dir.is_none() && d.range_written).then_some(d.line);
                 for dl in &d.names {
@@ -196,13 +196,23 @@ impl<'a> Compiler<'a> {
     /// Kind, sign, packed range and dimensions and type of a signal from the types of its
     /// declarations (`output [3:0] q; reg q;`), resolved in scope `sid` before the declared
     /// name is in it (`input [w-1:0] w` uses an outer `w`).
-    fn merge_types(&mut self, mg: &mut Merged, sid: usize) -> R<()> {
+    fn merge_types(&mut self, name: &str, mg: &mut Merged<'a>, sid: usize) -> R<()> {
         for (i, &d) in mg.decls.clone().iter().enumerate() {
-            if self.r4.check {
-                self.line = d.line;
-                self.r4check_kind(d, sid);
-            }
             let t = self.decl_ty(d, sid)?;
+            // (the dimensions of an array or queue type)
+            if let Some(dl) = d.names.iter().find(|dl| dl.name == name) {
+                if let std::borrow::Cow::Owned(full) = self.full_declarator(&t, dl)? {
+                    // (the declaration lives as long as the elaboration)
+                    let full: &'a Declarator = Box::leak(Box::new(full));
+                    if !full.dims.is_empty() {
+                        mg.dims = &full.dims;
+                    }
+                    if full.heap.is_some() {
+                        mg.heap = full.heap.as_ref();
+                        mg.inner = &full.inner;
+                    }
+                }
+            }
             if i == 0 || (d.explicit_kind && t.kind != NetKind::Wire) {
                 mg.kind = t.kind;
             }

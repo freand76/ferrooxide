@@ -4,17 +4,17 @@ package $unit ();
     parameter type T = int(32) signed;
     // static
     function automatic int(0) f;
-      input int(32) signed a;
+      input var int a;
       begin
       end
     endfunction
   endclass
   virtual class C;
     typedef logic[7:0] byte_t;
-    int(32) signed m[0:(3 - 1)];
+    var int m[0:(3 - 1)];
     function automatic reg [7:0] g;
-      input int(32) signed x = 3;
-      reg [7:0] r = x;
+      input var int x = 3;
+      var byte_t r = x;
       return r;
     endfunction
     task automatic t;

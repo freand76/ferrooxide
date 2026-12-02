@@ -1,15 +1,15 @@
 module test ();
   // imports $unit
   class B;
-    int(32) signed x = 1;
+    var int x = 1;
     function automatic integer signed get;
       return this.x;
     endfunction
   endclass
   class D extends B;
-    int(32) signed y;
+    var int y;
     function automatic reg new;
-      input int(32) signed v = 5;
+      input var int v = 5;
       begin
         this.x = (10 + v);
         this.y = v;
@@ -20,9 +20,9 @@ module test ();
     endfunction
   endclass
   typedef D DT;
-  int(32) signed fails = 0;
-  class B b;
-  class D d;
+  var int fails = 0;
+  var B b;
+  var D d;
   initial begin
     b = B::new();
     if ((b.x != 1)) begin
