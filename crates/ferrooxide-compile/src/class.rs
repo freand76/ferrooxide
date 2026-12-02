@@ -695,6 +695,35 @@ impl<'a> Compiler<'a> {
         false
     }
 
+    /// The class that typedef or type parameter `named` names, if it names one (through
+    /// further typedefs: `depth` of them so far).
+    fn named_type_class(&self, named: crate::resolve::Named, depth: u32) -> Option<u32> {
+        match named {
+            crate::resolve::Named::Param(t) => match t.ty {
+                Type::Class(c) => Some(c),
+                _ => None,
+            },
+            crate::resolve::Named::Typedef(td, ts) => {
+                let TypeKind::Named { scope, name } = &td.ty.kind else { return None };
+                if !td.ty.packed.is_empty() || !td.dims.is_empty() || !td.heap.is_empty() || depth > 32 {
+                    return None;
+                }
+                let full = match scope {
+                    Some(p) => format!("{p}::{name}"),
+                    None => name.clone(),
+                };
+                let quiet = self.classes.quiet.replace(true);
+                let c = self.find_class(&full, ts);
+                self.classes.quiet.set(quiet);
+                if c.is_some() || scope.is_some() {
+                    return c;
+                }
+                let next = self.type_name_in(name, ts)?;
+                self.named_type_class(next, depth + 1)
+            }
+        }
+    }
+
     pub(crate) fn find_class(&self, name: &str, sid: usize) -> Option<u32> {
         let c = self.find_class_here(name, sid)?;
         // (a use of a parameterized class as declared: outside its own body)
@@ -727,9 +756,9 @@ impl<'a> Compiler<'a> {
                 return Some(*c);
             }
             // `C::T`: the class typedef T of class C names (in C's scope)
-            let c = &self.classes.list[self.find_class(a, sid)? as usize];
-            let t = c.decl.types.iter().find(|(k, _)| k == n)?.1.class.clone()?;
-            return self.find_class(&t, c.scope);
+            let cs = self.classes.list[self.find_class(a, sid)? as usize].scope;
+            let named = self.type_name_in(n, cs)?;
+            return self.named_type_class(named, 0);
         }
         loop {
             if let Some(&c) = self.classes.by_name.get(&(sid, name.to_string())) {

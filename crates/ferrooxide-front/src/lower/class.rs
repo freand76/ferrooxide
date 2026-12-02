@@ -668,8 +668,6 @@ impl Lower {
             }
         }
         self.class_statics = statics.into_iter().map(Item::Decl).collect();
-        let mut class_types: Vec<_> = names.types.iter().map(|(k, v)| (k.clone(), v.clone())).collect();
-        class_types.sort_by(|a, b| a.0.cmp(&b.0));
         Ok(ClassDecl {
             name,
             params,
@@ -680,7 +678,6 @@ impl Lower {
             interfaces,
             props,
             static_props,
-            types: class_types,
             typedefs,
             consts,
             methods,

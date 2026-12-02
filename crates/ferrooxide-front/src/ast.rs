@@ -564,8 +564,6 @@ pub struct ClassDecl {
     /// the static properties of a parameterized class (`Item::Decl`): declared in the scope
     /// of each specialization, where its methods find them
     pub static_props: Vec<Item>,
-    /// the typedefs declared in the class and its base classes (`C::T`)
-    pub types: Vec<(String, std::rc::Rc<crate::lower::SvType>)>,
     /// the typedefs declared in the class itself
     pub typedefs: Vec<std::rc::Rc<Typedef>>,
     /// parameters, local parameters and enum constants declared in the class (in its scope)

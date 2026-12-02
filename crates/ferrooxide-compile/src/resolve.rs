@@ -49,7 +49,7 @@ impl Resolved {
 }
 
 /// Where a type name leads.
-enum Named {
+pub(crate) enum Named {
     /// a typedef, declared in this scope
     Typedef(Rc<Typedef>, usize),
     /// a type parameter's type
@@ -73,36 +73,40 @@ impl<'a> Compiler<'a> {
         }
     }
 
+    /// The typedef or type parameter `name` declared in scope `s` (a class: also in its
+    /// base classes).
+    pub(crate) fn type_name_in(&self, name: &str, mut s: usize) -> Option<Named> {
+        loop {
+            if let Some(t) = self.scopes[s].typedefs.get(name) {
+                return Some(Named::Typedef(t.clone(), s));
+            }
+            if let Some(Sym::Type(t)) = self.scopes[s].syms.get(name) {
+                return Some(Named::Param(t.clone()));
+            }
+            // a class scope: then its base classes' (while the class is declared, its base
+            // is known by name only)
+            let id = *self.classes.of_scope.get(&s)?;
+            let ci = &self.classes.list[id as usize];
+            let b = match ci.base {
+                Some(b) => b,
+                None => {
+                    let n = ci.decl.base.as_deref()?;
+                    let quiet = self.classes.quiet.replace(true);
+                    let b = self.find_class(n, s);
+                    self.classes.quiet.set(quiet);
+                    b?
+                }
+            };
+            s = self.classes.list[b as usize].scope;
+            if s == crate::class::UNDECLARED {
+                return None;
+            }
+        }
+    }
+
     /// The typedef or type parameter `name` (in scope `scope`: `p::T`) visible from `sid`.
     fn find_type_name(&self, scope: Option<&str>, name: &str, mut sid: usize) -> Option<Named> {
-        let here = |c: &Self, mut s: usize| -> Option<Named> {
-            loop {
-                if let Some(t) = c.scopes[s].typedefs.get(name) {
-                    return Some(Named::Typedef(t.clone(), s));
-                }
-                if let Some(Sym::Type(t)) = c.scopes[s].syms.get(name) {
-                    return Some(Named::Param(t.clone()));
-                }
-                // a class scope: then its base classes' (while the class is declared, its
-                // base is known by name only)
-                let id = *c.classes.of_scope.get(&s)?;
-                let ci = &c.classes.list[id as usize];
-                let b = match ci.base {
-                    Some(b) => b,
-                    None => {
-                        let n = ci.decl.base.as_deref()?;
-                        let quiet = c.classes.quiet.replace(true);
-                        let b = c.find_class(n, s);
-                        c.classes.quiet.set(quiet);
-                        b?
-                    }
-                };
-                s = c.classes.list[b as usize].scope;
-                if s == crate::class::UNDECLARED {
-                    return None;
-                }
-            }
-        };
+        let here = |c: &Self, s: usize| c.type_name_in(name, s);
         if let Some(p) = scope {
             return here(self, self.qualifier_scope(p, sid)?);
         }
