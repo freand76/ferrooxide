@@ -430,7 +430,7 @@ impl<'a> Compiler<'a> {
             return self.is_const(&n, s);
         }
         match &e.kind {
-            ExprKind::Type(_) | ExprKind::Pattern(..) | ExprKind::NewArray(..) | ExprKind::Last | ExprKind::IncDec { .. } | ExprKind::AssignExpr { .. } => false,
+            ExprKind::Type(_) | ExprKind::Pattern(..) | ExprKind::NewArray(..) | ExprKind::Last | ExprKind::IncDec { .. } | ExprKind::AssignExpr { .. } | ExprKind::CondMatches(..) => false,
             ExprKind::Tagged(..) | ExprKind::TagIs(..) | ExprKind::Unchecked(_) => false,
             ExprKind::Null | ExprKind::New(_) | ExprKind::NewTyped(..) | ExprKind::NewCopy(_) | ExprKind::MethodCall(..) | ExprKind::StaticCall(..) | ExprKind::EmptyArg | ExprKind::NamedArg(..) => false,
             ExprKind::ArrayWith { .. } | ExprKind::Randomize { .. } | ExprKind::ClassMember { .. } => false,
@@ -740,6 +740,10 @@ impl<'a> Compiler<'a> {
             return Ok(self.const_slot(&Const::from_i64(m as i64, 1, false).resize(w, false)));
         }
         match &e.kind {
+            ExprKind::CondMatches(c, a, b) => {
+                let x = self.cond_matches(c, a, b, sid)?;
+                self.expr(&x, sid, w, s)
+            }
             ExprKind::Type(_) => self.err("a data type is not a value"),
             ExprKind::Cast(..) => unreachable!("converted first (type_cast)"),
             ExprKind::ClassMember { class, name } => self.err(format!("'{class}::{name}' is not a value here")),
@@ -2871,6 +2875,13 @@ impl<'a> Compiler<'a> {
         }
         match &e.kind {
             ExprKind::Type(_) | ExprKind::Last | ExprKind::Null | ExprKind::EmptyArg | ExprKind::ClassMember { .. } => {}
+            ExprKind::CondMatches(c, a, b) => {
+                let mut v = Vec::new();
+                c.iter().for_each(|p| p.exprs(&mut v));
+                for x in v.into_iter().chain([&**a, &**b]) {
+                    self.reads_expr(x, sid, out);
+                }
+            }
             ExprKind::IncDec { e, .. } | ExprKind::NamedArg(_, e) => self.reads_expr(e, sid, out),
             ExprKind::AssignExpr { lhs, rhs } => {
                 self.reads_expr(lhs, sid, out);
@@ -3332,6 +3343,7 @@ fn has_open_fork(st: &Stmt) -> bool {
         Stmt::Block { fork: Some(j), .. } if *j != Join::All => true,
         Stmt::Block { stmts, .. } => stmts.iter().any(has_open_fork),
         Stmt::If { then_s, else_s, .. } => has_open_fork(then_s) || else_s.as_deref().is_some_and(has_open_fork),
+        Stmt::IfMatches { .. } | Stmt::CaseMatches { .. } => st.match_bodies().into_iter().any(has_open_fork),
         Stmt::Case { arms, default, .. } => arms.iter().any(|a| has_open_fork(&a.1)) || default.as_deref().is_some_and(has_open_fork),
         Stmt::For { init, step, body, .. } => has_open_fork(init) || has_open_fork(step) || has_open_fork(body),
         Stmt::While { body, .. }
@@ -3354,6 +3366,7 @@ fn may_wait(st: &Stmt) -> bool {
         Stmt::Block { fork: Some(j), .. } if *j != Join::None => true,
         Stmt::Block { stmts, .. } => stmts.iter().any(may_wait),
         Stmt::If { then_s, else_s, .. } => may_wait(then_s) || else_s.as_deref().is_some_and(may_wait),
+        Stmt::IfMatches { .. } | Stmt::CaseMatches { .. } => st.match_bodies().into_iter().any(may_wait),
         Stmt::Case { arms, default, .. } => arms.iter().any(|a| may_wait(&a.1)) || default.as_deref().is_some_and(may_wait),
         Stmt::For { init, step, body, .. } => may_wait(init) || may_wait(step) || may_wait(body),
         Stmt::While { body, .. } | Stmt::DoWhile { body, .. } | Stmt::Repeat { body, .. } | Stmt::Forever { body, .. } | Stmt::Foreach { body, .. } => may_wait(body),

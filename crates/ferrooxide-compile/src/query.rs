@@ -180,6 +180,18 @@ impl<'a> Compiler<'a> {
                 return Ok(mk(self.sigs.types[s as usize], (*p).clone(), unpacked[nidx..].to_vec()));
             }
         }
+        // a property of an object (or an element of an array property)
+        if let ExprKind::Member(h, name) = &base.kind {
+            if let Ok(Type::Class(c)) = self.type_of(h, sid) {
+                if c != NONE {
+                    let p = self.prop(c, name)?;
+                    if let (Some(l), true) = (&p.layout, nidx <= p.dims.len()) {
+                        let unpacked: Vec<(i64, i64)> = p.dims.iter().zip(&p.desc).map(|(&(lo, n), &d)| left_right((lo, n, d))).collect();
+                        return Ok(mk(p.ty, (**l).clone(), unpacked[nidx..].to_vec()));
+                    }
+                }
+            }
+        }
         if let ExprKind::Member(..) = &v.kind {
             if let Some(Ok(w)) = self.struct_walk(v, sid, false) {
                 if let Some(p) = w.ty {

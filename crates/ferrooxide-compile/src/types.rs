@@ -171,6 +171,10 @@ impl<'a> Compiler<'a> {
         }
         let v = Type::vec;
         Ok(match &e.kind {
+            ExprKind::CondMatches(c, a, b) => {
+                let x = self.cond_matches(c, a, b, sid)?;
+                return self.type_of(&x, sid);
+            }
             ExprKind::Type(_) => return self.err("a data type is not a value"),
             ExprKind::Cast(..) => unreachable!("converted first (type_cast)"),
             ExprKind::Binary(_, a, b) if matches!((&a.kind, &b.kind), (ExprKind::Type(_), ExprKind::Type(_))) => v(1, false),

@@ -227,6 +227,7 @@ fn unit_stmt(st: &Stmt, task: bool) -> bool {
         Stmt::Block { stmts, .. } => stmts.iter().all(u),
         Stmt::If { then_s, else_s, .. } => u(then_s) && else_s.as_deref().is_none_or(u),
         Stmt::Case { arms, default, .. } => arms.iter().all(|a| u(&a.1)) && default.as_deref().is_none_or(u),
+        Stmt::IfMatches { .. } | Stmt::CaseMatches { .. } => st.match_bodies().into_iter().all(u),
         Stmt::For { init, step, body, .. } => u(init) && u(step) && u(body),
         Stmt::While { body, .. } | Stmt::DoWhile { body, .. } | Stmt::Repeat { body, .. } | Stmt::Forever { body, .. } | Stmt::Foreach { body, .. } => u(body),
         _ => true,

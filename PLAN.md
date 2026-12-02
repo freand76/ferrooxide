@@ -225,9 +225,12 @@ machinery must not assume static targets only (A3).
       every array (packed dimensions, strings, the loop variable of a struct, enum or
       class key typed from `Sigs::assoc_keys`); the lowering no longer types `with`
       iterators or loop variables: the compiler takes `v.m` / `v.m()` of an enum
-      variable as its method (`enum_call`) and `h.p` of a handle as a property. Left:
-      pattern matching (`matches.rs`: needs its own AST nodes so the compiler takes
-      the tagged union's members from the type), the member/hierarchy/method dispatch
+      variable as its method (`enum_call`) and `h.p` of a handle as a property. Pattern
+      matching is the compiler's (`Stmt::IfMatches`/`CaseMatches`, `ExprKind::
+      CondMatches` with `MatchPattern`s as written; `compile/matches.rs` makes the tests
+      from `typeof_resolved` of the value, pattern variables `type()` of their part):
+      now of any value (elements, members, properties), not only variables. Left: the
+      member/hierarchy/method dispatch
       in `chain` (with slice 7); then `vars` and `expr_type` go. Member defaults of
       structs (7.2.2) are the compiler's: `Fields::defaults`, the start value made in
       `full_declarator` (`init_of` for subroutine locals and class properties).

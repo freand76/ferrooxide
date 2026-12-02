@@ -587,6 +587,18 @@ impl<'a> Compiler<'a> {
         }
         match st {
             Stmt::Null => {}
+            Stmt::IfMatches { cond, then_s, else_s, line } => {
+                self.line = *line;
+                let x = self.if_matches(cond, then_s, else_s.as_deref(), *line, sid)?;
+                let x: &'a Stmt = Box::leak(Box::new(x));
+                return self.stmt_here(x, sid);
+            }
+            Stmt::CaseMatches { kind, unique, expr, items, default, line } => {
+                self.line = *line;
+                let x = self.case_matches(*kind, *unique, expr, items, default.as_deref(), *line, sid)?;
+                let x: &'a Stmt = Box::leak(Box::new(x));
+                return self.stmt_here(x, sid);
+            }
             Stmt::Block { name, decls, imports, params, typedefs, stmts, fork } => {
                 // a fork block's automatic variables belong to each branch (see below)
                 // (in an automatic subroutine, block variables are automatic too)
@@ -2182,6 +2194,14 @@ impl<'a> Compiler<'a> {
                 self.reads_stmt_inner(then_s, sid, out, locals);
                 if let Some(e) = else_s {
                     self.reads_stmt_inner(e, sid, out, locals);
+                }
+            }
+            Stmt::IfMatches { .. } | Stmt::CaseMatches { .. } => {
+                for e in st.match_exprs() {
+                    self.reads_expr(e, sid, out);
+                }
+                for b in st.match_bodies() {
+                    self.reads_stmt_inner(b, sid, out, locals);
                 }
             }
             Stmt::Case { expr, arms, default, .. } => {

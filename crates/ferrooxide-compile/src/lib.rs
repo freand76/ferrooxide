@@ -14,6 +14,7 @@ mod assert;
 mod heap;
 mod konst;
 mod lint;
+mod matches;
 mod query;
 mod random;
 mod resolve;

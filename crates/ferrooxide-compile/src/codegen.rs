@@ -603,6 +603,7 @@ impl<'a> Compiler<'a> {
                 arms.iter().try_for_each(|a| self.check_final(&a.1, sid))?;
                 default.iter().try_for_each(|x| self.check_final(x, sid))
             }
+            Stmt::IfMatches { .. } | Stmt::CaseMatches { .. } => s.match_bodies().into_iter().try_for_each(|x| self.check_final(x, sid)),
             Stmt::For { body, .. }
             | Stmt::While { body, .. }
             | Stmt::DoWhile { body, .. }

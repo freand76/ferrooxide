@@ -229,6 +229,7 @@ impl<'a> Compiler<'a> {
                         stmt(d, out);
                     }
                 }
+                Stmt::IfMatches { .. } | Stmt::CaseMatches { .. } => s.match_bodies().into_iter().for_each(|x| stmt(x, out)),
                 Stmt::For { init, step, body, .. } => {
                     stmt(init, out);
                     stmt(step, out);

@@ -119,6 +119,11 @@ impl<'a> Compiler<'a> {
                     self.blocking_writes(d, sid, out);
                 }
             }
+            Stmt::IfMatches { .. } | Stmt::CaseMatches { .. } => {
+                for b in st.match_bodies() {
+                    self.blocking_writes(b, sid, out);
+                }
+            }
             Stmt::For { init, step, body, .. } => {
                 self.blocking_writes(init, sid, out);
                 self.blocking_writes(step, sid, out);

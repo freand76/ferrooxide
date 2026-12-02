@@ -881,6 +881,12 @@ fn this_expr(e: &mut Expr, c: &ClassNames, locals: &[String]) {
             this_expr(b, c, locals);
             this_expr(d, c, locals);
         }
+        ExprKind::CondMatches(parts, a, b) => {
+            let mut l = locals.to_vec();
+            this_cond_parts(parts, c, &mut l);
+            this_expr(a, c, &l);
+            this_expr(b, c, locals);
+        }
         ExprKind::Unary(_, a)
         | ExprKind::Cast(_, a)
         | ExprKind::Member(a, _)
@@ -1055,6 +1061,21 @@ fn this_citem(it: &mut CItem, c: &ClassNames, locals: &mut Vec<String>) {
     }
 }
 
+/// `this_expr` of the parts of a condition with patterns, each seeing the pattern variables
+/// of those before it; `locals` gets all of them.
+fn this_cond_parts(parts: &mut [CondPart], c: &ClassNames, locals: &mut Vec<String>) {
+    for p in parts {
+        match p {
+            CondPart::Expr(e) => this_expr(e, c, locals),
+            CondPart::Matches(e, q) => {
+                this_expr(e, c, locals);
+                q.for_each_expr_mut(&mut |x| this_expr(x, c, locals));
+                q.vars(locals);
+            }
+        }
+    }
+}
+
 fn this_stmt(s: &mut Stmt, c: &ClassNames, locals: &mut Vec<String>) {
     let ex = |e: &mut Expr, l: &[String]| this_expr(e, c, l);
     match s {
@@ -1083,6 +1104,31 @@ fn this_stmt(s: &mut Stmt, c: &ClassNames, locals: &mut Vec<String>) {
             this_stmt(then_s, c, locals);
             if let Some(e) = else_s {
                 this_stmt(e, c, locals);
+            }
+        }
+        Stmt::IfMatches { cond, then_s, else_s, .. } => {
+            let n = locals.len();
+            this_cond_parts(cond, c, locals);
+            this_stmt(then_s, c, locals);
+            locals.truncate(n);
+            if let Some(e) = else_s {
+                this_stmt(e, c, locals);
+            }
+        }
+        Stmt::CaseMatches { expr, items, default, .. } => {
+            ex(expr, locals);
+            for it in items {
+                it.pattern.for_each_expr_mut(&mut |e| this_expr(e, c, locals));
+                let n = locals.len();
+                it.pattern.vars(locals);
+                if let Some(g) = &mut it.guard {
+                    this_expr(g, c, locals);
+                }
+                this_stmt(&mut it.body, c, locals);
+                locals.truncate(n);
+            }
+            if let Some(d) = default {
+                this_stmt(d, c, locals);
             }
         }
         Stmt::Case { expr, arms, default, .. } => {

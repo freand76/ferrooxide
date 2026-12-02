@@ -127,6 +127,33 @@ fn citem(it: &CItem) -> String {
     }
 }
 
+/// A pattern of pattern matching, as written.
+fn pattern(p: &MatchPattern) -> String {
+    match p {
+        MatchPattern::Var(n) => format!(".{n}"),
+        MatchPattern::Wild => ".*".into(),
+        MatchPattern::Expr(e) => expr(e),
+        MatchPattern::Tagged(m, None) => format!("tagged {m}"),
+        MatchPattern::Tagged(m, Some(q)) => format!("tagged {m} {}", pattern(q)),
+        MatchPattern::List(v) => {
+            let items: Vec<String> = v.iter().map(|(n, q)| match n {
+                Some(n) => format!("{n}: {}", pattern(q)),
+                None => pattern(q),
+            }).collect();
+            format!("'{{{}}}", items.join(", "))
+        }
+    }
+}
+
+/// The parts of a condition with patterns, `&&&` between them.
+fn cond_parts(c: &[CondPart]) -> String {
+    let v: Vec<String> = c.iter().map(|p| match p {
+        CondPart::Expr(e) => expr(e),
+        CondPart::Matches(e, q) => format!("{} matches {}", expr(e), pattern(q)),
+    }).collect();
+    v.join(" &&& ")
+}
+
 pub fn expr(e: &Expr) -> String {
     match &e.kind {
         ExprKind::Num(n) => number(n),
@@ -153,6 +180,7 @@ pub fn expr(e: &Expr) -> String {
         ExprKind::Tagged(m, Some(v)) => format!("tagged {m} ({})", expr(v)),
         ExprKind::TagIs(a, m) => format!("$tag_is({}, {m})", expr(a)),
         ExprKind::Unchecked(a) => format!("$unchecked({})", expr(a)),
+        ExprKind::CondMatches(c, a, b) => format!("({} ? {} : {})", cond_parts(c), expr(a), expr(b)),
         ExprKind::NewArray(n, init) => match init {
             Some(i) => format!("new[{}]({})", expr(n), expr(i)),
             None => format!("new[{}]", expr(n)),
@@ -815,6 +843,30 @@ impl Printer {
                 if let Some(e) = else_s {
                     self.stmt_prefixed("else", e);
                 }
+            }
+            Stmt::IfMatches { cond, then_s, else_s, .. } => {
+                self.stmt_prefixed(&format!("if ({})", cond_parts(cond)), then_s);
+                if let Some(e) = else_s {
+                    self.stmt_prefixed("else", e);
+                }
+            }
+            Stmt::CaseMatches { kind, unique, expr: e, items, default, .. } => {
+                let k = match kind {
+                    CaseKind::Case => "case",
+                    CaseKind::CaseZ => "casez",
+                    CaseKind::CaseX => "casex",
+                };
+                self.line(format!("{}{k} ({}) matches", if *unique { "priority " } else { "" }, expr(e)));
+                self.ind += 1;
+                for it in items {
+                    let g = it.guard.as_ref().map_or(String::new(), |g| format!(" &&& {}", expr(g)));
+                    self.stmt_prefixed(&format!("{}{g}:", pattern(&it.pattern)), &it.body);
+                }
+                if let Some(d) = default {
+                    self.stmt_prefixed("default:", d);
+                }
+                self.ind -= 1;
+                self.line("endcase");
             }
             Stmt::Case { kind, expr: e, arms, default, .. } => {
                 let k = match kind {

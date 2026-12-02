@@ -765,6 +765,13 @@ pub enum Stmt {
     Block { name: Option<String>, decls: Vec<Decl>, imports: Vec<String>, params: Vec<LocalConst>, typedefs: Vec<std::rc::Rc<Typedef>>, stmts: Vec<Stmt>, fork: Option<Join> },
     Assign { lhs: Expr, rhs: Expr, nonblocking: bool, timing: Option<Timing>, line: Loc },
     If { cond: Expr, then_s: Box<Stmt>, else_s: Option<Box<Stmt>>, line: Loc },
+    /// `if (a &&& e matches p ...) then else` (IEEE 1800-2017 12.6.2): the parts of the
+    /// condition, left to right; the pattern variables are visible in `then_s`
+    IfMatches { cond: Vec<CondPart>, then_s: Box<Stmt>, else_s: Option<Box<Stmt>>, line: Loc },
+    /// `case (e) matches` (12.6.1): the first item whose pattern matches and whose guard
+    /// holds runs, else `default`; `unique`: `priority` (no item matching is reported;
+    /// `unique case ... matches` is not supported)
+    CaseMatches { kind: CaseKind, unique: bool, expr: Expr, items: Vec<MatchItem>, default: Option<Box<Stmt>>, line: Loc },
     Case { kind: CaseKind, expr: Expr, arms: Vec<(Vec<Expr>, Stmt)>, default: Option<Box<Stmt>>, line: Loc },
     For { init: Box<Stmt>, cond: Expr, step: Box<Stmt>, body: Box<Stmt>, line: Loc },
     While { cond: Expr, body: Box<Stmt>, line: Loc },
@@ -928,6 +935,11 @@ impl Expr {
                     f(b);
                 }
             }
+            K::CondMatches(parts, a, b) => {
+                parts.iter_mut().for_each(|p| p.for_each_expr_mut(&mut *f));
+                f(a);
+                f(b);
+            }
             K::ArrayWith { arr, with, .. } => {
                 f(arr);
                 f(with);
@@ -1084,6 +1096,129 @@ pub enum ExprKind {
     /// a member chain read without the tag checks of the tagged unions in it: in the tests
     /// and variables of a pattern, after the tests of those tags
     Unchecked(Box<Expr>),
+    /// `a &&& e matches p ... ? x : y` (IEEE 1800-2017 12.6.3): the pattern variables are
+    /// visible in `x`
+    CondMatches(Vec<CondPart>, Box<Expr>, Box<Expr>),
+}
+
+/// A pattern (IEEE 1800-2017 12.6).
+#[derive(Debug, Clone)]
+pub enum MatchPattern {
+    /// `.name`: a pattern variable
+    Var(String),
+    /// `.*`
+    Wild,
+    /// a constant the value equals
+    Expr(Expr),
+    /// `tagged M` / `tagged M p`
+    Tagged(String, Option<Box<MatchPattern>>),
+    /// `'{p, q}` / `'{name: p}`
+    List(Vec<(Option<String>, MatchPattern)>),
+}
+
+impl MatchPattern {
+    /// The names of its pattern variables.
+    pub fn vars(&self, out: &mut Vec<String>) {
+        match self {
+            MatchPattern::Var(n) => out.push(n.clone()),
+            MatchPattern::Tagged(_, Some(p)) => p.vars(out),
+            MatchPattern::List(v) => v.iter().for_each(|x| x.1.vars(out)),
+            _ => {}
+        }
+    }
+
+    /// Calls `f` for each expression in it.
+    pub fn for_each_expr_mut(&mut self, f: &mut dyn FnMut(&mut Expr)) {
+        match self {
+            MatchPattern::Expr(e) => f(e),
+            MatchPattern::Tagged(_, Some(p)) => p.for_each_expr_mut(f),
+            MatchPattern::List(v) => v.iter_mut().for_each(|x| x.1.for_each_expr_mut(f)),
+            _ => {}
+        }
+    }
+}
+
+impl MatchPattern {
+    /// Its expressions (the constants it compares with).
+    pub fn exprs<'e>(&'e self, out: &mut Vec<&'e Expr>) {
+        match self {
+            MatchPattern::Expr(e) => out.push(e),
+            MatchPattern::Tagged(_, Some(p)) => p.exprs(out),
+            MatchPattern::List(v) => v.iter().for_each(|x| x.1.exprs(out)),
+            _ => {}
+        }
+    }
+}
+
+impl CondPart {
+    /// Its expressions.
+    pub fn exprs<'e>(&'e self, out: &mut Vec<&'e Expr>) {
+        match self {
+            CondPart::Expr(e) => out.push(e),
+            CondPart::Matches(e, p) => {
+                out.push(e);
+                p.exprs(out);
+            }
+        }
+    }
+}
+
+impl Stmt {
+    /// The statements of a pattern-matching statement (`IfMatches`, `CaseMatches`).
+    pub fn match_bodies(&self) -> Vec<&Stmt> {
+        match self {
+            Stmt::IfMatches { then_s, else_s, .. } => std::iter::once(&**then_s).chain(else_s.as_deref()).collect(),
+            Stmt::CaseMatches { items, default, .. } => items.iter().map(|i| &i.body).chain(default.as_deref()).collect(),
+            _ => vec![],
+        }
+    }
+
+    /// The expressions of a pattern-matching statement itself (not of its statements): the
+    /// conditions and values matched, the constants of the patterns, the guards.
+    pub fn match_exprs(&self) -> Vec<&Expr> {
+        let mut out = Vec::new();
+        match self {
+            Stmt::IfMatches { cond, .. } => cond.iter().for_each(|c| c.exprs(&mut out)),
+            Stmt::CaseMatches { expr, items, .. } => {
+                out.push(expr);
+                for i in items {
+                    i.pattern.exprs(&mut out);
+                    out.extend(i.guard.iter());
+                }
+            }
+            _ => {}
+        }
+        out
+    }
+}
+
+/// A part of a condition with patterns (`a &&& e matches p`).
+#[derive(Debug, Clone)]
+pub enum CondPart {
+    Expr(Expr),
+    Matches(Expr, MatchPattern),
+}
+
+impl CondPart {
+    /// Calls `f` for each expression in it.
+    pub fn for_each_expr_mut(&mut self, f: &mut dyn FnMut(&mut Expr)) {
+        match self {
+            CondPart::Expr(e) => f(e),
+            CondPart::Matches(e, p) => {
+                f(e);
+                p.for_each_expr_mut(f);
+            }
+        }
+    }
+}
+
+/// An item of `case ... matches`: its pattern, guard (`&&& g`) and statement.
+#[derive(Debug, Clone)]
+pub struct MatchItem {
+    pub pattern: MatchPattern,
+    pub guard: Option<Expr>,
+    pub body: Stmt,
+    pub line: Loc,
 }
 
 /// An item of an assignment pattern.
