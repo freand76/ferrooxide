@@ -63,6 +63,15 @@ impl Lower {
         Ok(())
     }
 
+    /// The constants of enum type `e` declared in class `class`: names of its own.
+    fn own_enum(&self, own: &mut HashSet<String>, e: &EnumType, names: &mut ClassNames, class: &str) -> Result<()> {
+        for it in &e.items {
+            self.own_name(own, &it.name, it.line, class)?;
+            names.origins.insert(it.name.clone(), class.to_string());
+        }
+        Ok(())
+    }
+
     /// `class name [#(params)] [extends base]; items endclass`
     /// `rest`: the items after it in its scope, which hold the bodies of its extern methods.
     pub(crate) fn class_decl(&mut self, c: &t::ClassDecl, rest: &[&t::Item]) -> Result<ClassDecl> {
@@ -267,6 +276,12 @@ impl Lower {
         if let Some(ps) = &c.params {
             self.param_ports(ps, &mut params)?;
             for p in &params {
+                // (the constants of an enum type written in a parameter's type)
+                for (n, l) in p.enum_names() {
+                    self.own_name(&mut own, &n, l, &name)?;
+                    names.consts.insert(n.clone());
+                    names.origins.insert(n, name.clone());
+                }
                 match p {
                     Item::Param(p) => {
                         self.own_name(&mut own, &p.name, p.line, &name)?;
@@ -387,9 +402,10 @@ impl Lower {
             // the properties that may use them
             if let t::ClassItem::Item(i @ (t::Item::Param(_) | t::Item::Typedef(_))) = it {
                 let before = self.types.clone();
+                let ntd = typedefs.len();
                 let mut v = Vec::new();
                 // constants in the class's types refer to the class's parameters (`C::W`)
-                let known: HashMap<String, String> = consts.iter().map(|p: &ParamDecl| p.name.clone()).chain(names.consts.iter().cloned()).map(|n| (n, name.clone())).collect();
+                let known: HashMap<String, String> = consts.iter().flat_map(LocalConst::names).chain(names.consts.iter().cloned()).map(|n| (n, name.clone())).collect();
                 let saved_scope = self.type_scope.replace(known);
                 let r = match i {
                     // a type parameter of the class body: nothing overrides it (a class is
@@ -401,7 +417,6 @@ impl Lower {
                             let td = t::Typedef::Type { ty: d.clone(), name: n.clone(), dims: vec![], loc: *loc };
                             self.typedef(&td, &items)?;
                             typedefs.append(&mut self.new_typedefs);
-                            v.append(&mut self.pending);
                         }
                         Ok(())
                     })(),
@@ -409,16 +424,28 @@ impl Lower {
                 };
                 self.type_scope = saved_scope;
                 r?;
-                for x in v.into_iter().chain(std::mem::take(&mut self.pending)) {
+                // (a type parameter's default: its enum's constants are the class's)
+                let mut enums: Vec<Rc<EnumType>> = typedefs[ntd..].iter().flat_map(|td| td.ty.enums_vec()).collect();
+                for x in v {
+                    let es: Vec<Rc<EnumType>> = x.enums().into_iter().cloned().collect();
+                    enums.extend(es);
                     match x {
                         Item::Typedef(td) => typedefs.push(td),
                         Item::Param(p) => {
+                            for e in enums.drain(..) {
+                                self.own_enum(&mut own, &e, &mut names, &name)?;
+                                consts.push(LocalConst::Enum(e));
+                            }
                             self.own_name(&mut own, &p.name, p.line, &name)?;
                             names.origins.insert(p.name.clone(), name.clone());
-                            consts.push(p)
+                            consts.push(LocalConst::Param(p))
                         }
                         _ => return self.unsupported(super::item_loc(i), &format!("{} in a class", super::item_what(i))),
                     }
+                }
+                for e in enums {
+                    self.own_enum(&mut own, &e, &mut names, &name)?;
+                    consts.push(LocalConst::Enum(e));
                 }
                 if let t::Item::Typedef(t::Typedef::Type { name: n, loc, .. }) = i {
                     self.own_name(&mut own, n, *loc, &name)?;
@@ -451,14 +478,9 @@ impl Lower {
             }
             let mut d = self.decl_head(None, None, v.var, &v.ty, None, None, v.loc)?;
             // an enum type declared here: its constants belong to the class
-            for x in std::mem::take(&mut self.pending) {
-                match x {
-                    Item::Param(p) => {
-                        self.own_name(&mut own, &p.name, p.line, &name)?;
-                        consts.push(p)
-                    }
-                    _ => return self.unsupported(v.loc, "this property type"),
-                }
+            for e in d.ty.enums_vec() {
+                self.own_enum(&mut own, &e, &mut names, &name)?;
+                consts.push(LocalConst::Enum(e));
             }
             d.names = self.declarators(&v.decls)?;
             self.member_defaults(&mut d, v.loc)?;
@@ -530,7 +552,7 @@ impl Lower {
                 }
             }
         }
-        names.consts.extend(consts.iter().map(|p| p.name.clone()));
+        names.consts.extend(consts.iter().flat_map(LocalConst::names));
         // pure constraints: declared in a virtual class, overridden by a constraint of that
         // name in a derived class; a class that is not virtual has none left
         for it in &c.items {

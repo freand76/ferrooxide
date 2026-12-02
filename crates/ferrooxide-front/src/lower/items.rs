@@ -120,7 +120,6 @@ impl Lower {
             t::Item::Typedef(td) => {
                 self.typedef(td, rest)?;
                 items.extend(std::mem::take(&mut self.new_typedefs).into_iter().map(Item::Typedef));
-                items.append(&mut self.pending);
             }
             t::Item::Import(v, _) => self.import(v, false)?,
             t::Item::Export(v, loc) => match &mut self.pkg_ctx {
@@ -280,7 +279,6 @@ impl Lower {
                 if self.decl_type.as_ref().is_some_and(|t| t.class.is_some() || t.heap.is_some()) || d.names.iter().any(|x| x.heap.is_some()) {
                     return self.err(n.loc, "a net cannot be of a class, dynamic array, queue or associative array type");
                 }
-                items.append(&mut self.pending);
                 items.push(Item::Decl(d));
             }
             // a net of a user-defined nettype (`my_net x;` reads as a variable of a type name)
@@ -288,7 +286,6 @@ impl Lower {
                 let t::TypeKind::Named(u) = &v.ty.kind else { unreachable!() };
                 let mut d = self.nettype_net(u, None, None, v.loc)?;
                 d.names = self.declarators(&v.decls)?;
-                items.append(&mut self.pending);
                 items.push(Item::Decl(d));
             }
             t::Item::Var(v) => {
@@ -302,14 +299,12 @@ impl Lower {
                 d.konst = v.const_;
                 d.names = self.declarators(&v.decls)?;
                 self.member_defaults(&mut d, v.loc)?;
-                items.append(&mut self.pending);
                 items.push(Item::Decl(d));
             }
             t::Item::Port(p) => {
                 let dir = self.dir(p.dir, p.loc)?;
                 let mut d = self.module_port_head(Some(dir), p.net, p.var, &p.ty, p.loc)?;
                 d.names = self.declarators(&p.decls)?;
-                items.append(&mut self.pending);
                 items.push(Item::Decl(d));
             }
             t::Item::Genvar(v) => {
@@ -323,7 +318,6 @@ impl Lower {
                     names.push(Declarator { name: n, dims: vec![], heap: None, inner: vec![], init: None, line: *loc });
                 }
                 let d = Decl { genvar: true, ..Decl::var(DataType::of(TypeKind::Implicit, line), names, false, line) };
-                items.append(&mut self.pending);
                 items.push(Item::Decl(d));
             }
             t::Item::Gates(g) => {
@@ -639,18 +633,18 @@ impl Lower {
                 t::Item::Port(p) => (Some(self.dir(p.dir, p.loc)?), p.net, p.var, &p.ty, &p.decls, p.loc),
                 t::Item::Var(v) => (None, None, v.var, &v.ty, &v.decls, v.loc),
                 t::Item::Param(_) => {
-                    params.extend(self.local_params(it)?);
+                    for p in self.local_params(it)? {
+                        params.extend(p.ty.iter().flat_map(|t| t.enums_vec()).map(LocalConst::Enum));
+                        params.push(LocalConst::Param(p));
+                    }
                     continue;
                 }
-                // (an enum's constants: parameters of the subroutine)
+                // (an enum's constants: constants of the subroutine)
                 t::Item::Typedef(td) => {
                     self.typedef(td, &[])?;
-                    typedefs.append(&mut self.new_typedefs);
-                    for x in std::mem::take(&mut self.pending) {
-                        match x {
-                            Item::Param(p) => params.push(p),
-                            _ => return self.unsupported(item_loc(it), "this typedef in a subroutine"),
-                        }
+                    for td in std::mem::take(&mut self.new_typedefs) {
+                        params.extend(td.ty.enums_vec().into_iter().map(LocalConst::Enum));
+                        typedefs.push(td);
                     }
                     continue;
                 }
@@ -670,6 +664,7 @@ impl Lower {
             // method is made automatic later)
             d.static_ = matches!(it, t::Item::Var(v) if v.lifetime == Some(t::Lifetime::Static));
             d.konst = matches!(it, t::Item::Var(v) if v.const_);
+            params.extend(d.ty.enums_vec().into_iter().map(LocalConst::Enum));
             decls.push(d);
         }
         let mut stmts = Vec::new();
@@ -678,7 +673,7 @@ impl Lower {
         let nlocals = self.wild.locals.len();
         self.wild.locals.push(name.clone());
         self.wild.locals.extend(decls.iter().flat_map(|d| d.names.iter().map(|n| n.name.clone())));
-        self.wild.locals.extend(params.iter().map(|p: &ParamDecl| p.name.clone()));
+        self.wild.locals.extend(params.iter().flat_map(LocalConst::names));
         let r = body_stmts.iter().try_for_each(|st| {
             stmts.push(self.stmt(st)?);
             Ok(())

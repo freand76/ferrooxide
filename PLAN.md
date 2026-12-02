@@ -172,7 +172,7 @@ machinery must not assume static targets only (A3).
       `typedef`, `qualify_type`/`qualify_expr`, `respec_type`, `decl_type`,
       `later_typedefs`, `early`. Wins sv-test typedef_test_25 (undefined names in an
       unused typedef are now reported).
-      IN PROGRESS 2026-12-02. Done: `T'(e)` is `ExprKind::Cast` (string, real and other
+      DONE 2026-12-02 (but for the deletions, left for slices 6 and 8). `T'(e)` is `ExprKind::Cast` (string, real and other
       conversions chosen in the compiler, `type_cast`), `$bits(T)`, typed patterns, type
       keys, stream slices and `$typename` take their type from `Compiler::expr_dt` (the
       type as written, resolved in the compiler; `FX_R4CHECK` found no differences in 73k
@@ -201,6 +201,17 @@ machinery must not assume static targets only (A3).
       inherited ones in classes); the lowering's generated `localparam`s and `pending`
       go. Enum methods (`first`, `next(n)`, `name`, `num`) compile from the `Type` of any
       expression: fixes `p.status().name()` (known bug).
+      DONE 2026-12-02. `ast::EnumType::items` (the names expanded, the values as
+      written); the compiler declares the constants (`declare_enum`: base type, previous
+      plus 1, the 2-state and sized-value checks) where it walks the items of a module,
+      package or generate block (`Item::enums`: typedefs, declarations, parameters, type
+      parameter defaults, function results), and in order with the parameters of a class,
+      subroutine or block (`LocalConst::Enum`). Enums declared in blocks and subroutines
+      now work (their constants were lost before). The lowering only lists the constants'
+      names for its own tables (classes, packages, wildcard imports). Enum methods are
+      `ExprKind::MethodCall`, compiled from `enum_of` of any expression (elements of
+      arrays and queues, members, results, `with` iterators, chains, counts known at run
+      time; `.name()` is a string).
    6. **Array queries, member types, struct details.** `$size`/`$left`/... /`$dimensions`,
       `$bits(var)`, `member_chain_type`, `struct_defaults` from the compiler's types; the
       lowering's `vars`/`declare_var`/`var_dims`/`array_query`/`expr_type` go.
@@ -249,10 +260,9 @@ machinery must not assume static targets only (A3).
    - DPI (7) needs a C interface: last.
    `let` works in modules only (not in packages or blocks).
 3. **Known bugs**: 2-state members (`int`) of unpacked structs that also have 4-state
-   members start as x and keep x bits (the struct is one 4-state signal); enum methods of a
-   call's result (`p.status().name()`: the lowering rejects the call); selects of vector
+   members start as x and keep x bits (the struct is one 4-state signal); selects of vector
    class properties whose range is not `[w-1:0]` (`logic [7:4] n; obj.n[5]` reads x;
-   assigning to such a part is rejected). All three go with R4 (item 1, slices 3 and 5).
+   assigning to such a part is rejected). Both go with R4 (item 1, slice 3's rest).
    Array queries of a subarray of a multi-dimensional unpacked array (`int c[2][3];
    $size(c[1])` gives 32, the element's bits): with the array queries (R4 slice 6).
 4. **sv-tests invalid code** (3 accepted that must fail, see item 2): errors in
@@ -415,8 +425,7 @@ SystemVerilog data and testbench:
 - classes: `->>` of an event property, events of a subroutine or module assigned to an
   event property, queues and dynamic arrays of events; assignments through a call's result
   (`C::get().v = 1`), an untyped `mailbox`, members of
-  `P::f().p`, enum
-  methods on an enum property from outside the class, whole array properties (but for an
+  `P::f().p`, whole array properties (but for an
   initializer pattern), class handle
   ports, NBAs to properties, `rand_mode`, `constraint_mode`,
   `disable soft`, constraints on the elements of rand dynamic arrays and

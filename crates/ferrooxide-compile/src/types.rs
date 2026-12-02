@@ -383,7 +383,8 @@ impl<'a> Compiler<'a> {
                     v(w as u32, sg)
                 }
                 "$__pattern" => return self.err("an assignment pattern needs a known target type here"),
-                "$__str" => self.type_of(&args[0], sid)?.as_vec(),
+                // (an enum's .name())
+                "$__str" => Type::Str,
                 "$fopen" => v(32, false),
                 "$test$plusargs" | "$value$plusargs" | "$cast" => v(32, true),
                 "$fgetc" | "$ungetc" | "$fgets" | "$fread" | "$ferror" | "$feof" | "$ftell" | "$fseek" | "$rewind" | "$fscanf" | "$sscanf" => {

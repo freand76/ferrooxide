@@ -138,6 +138,11 @@ impl<'a> Compiler<'a> {
                 self.set_layout(it, &format!("$it{depth}"), Some(l), isid)?;
             }
         }
+        // (the elements of an array of an enum: the iterator has its methods)
+        let el: Expr = ExprKind::Index(Box::new(arr.clone()), Box::new(ExprKind::Num(ferrooxide_front::ast::dec(0)).into())).into();
+        if let Ok(crate::enums::EnumOf::Id(id)) = self.enum_of(&el, sid) {
+            self.enums.sigs.insert(it, id);
+        }
         self.code.iter_scopes.insert(key, r);
         Ok(r)
     }

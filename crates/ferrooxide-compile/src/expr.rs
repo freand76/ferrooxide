@@ -651,7 +651,7 @@ impl<'a> Compiler<'a> {
             return self.expr(&x, sid, w, s);
         }
         // a property of an object, a method's result, null
-        if !self.classes.list.is_empty() || matches!(&e.kind, ExprKind::Null | ExprKind::New(_)) {
+        if !self.classes.list.is_empty() || matches!(&e.kind, ExprKind::Null | ExprKind::New(_) | ExprKind::MethodCall(..)) {
             if let Some((v, t)) = self.obj_value(e, sid)? {
                 return self.dyn_to_vec(v, t, w, s);
             }
@@ -1995,8 +1995,8 @@ impl<'a> Compiler<'a> {
         let path = format!("{}.{}", self.scopes[def_scope].name, f.name);
         let file = self.file.clone();
         let fs = self.new_scope(path.clone(), Some(def_scope), file);
-        self.local_params(&f.params, fs)?;
         self.declare_typedefs(&f.typedefs, fs);
+        self.local_params(&f.params, fs)?;
         // `static` variables of an automatic subroutine: one for all its instances
         // (IEEE 1800-2017 6.21), outside the instance's memory
         let shared = |d: &Decl| d.static_ && d.dir.is_none() && f.automatic && !key.1.ends_with("$const");

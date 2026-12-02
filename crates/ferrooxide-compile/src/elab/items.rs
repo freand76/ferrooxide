@@ -201,6 +201,9 @@ impl<'a> Compiler<'a> {
         }
         if !module_level {
             for it in items {
+                for e in it.enums() {
+                    self.declare_enum(e, sid)?;
+                }
                 if let Item::TypeParam { name, default: Some(d), line, .. } = it {
                     self.line = *line;
                     let t = self.type_value(d, sid)?;

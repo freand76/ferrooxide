@@ -180,7 +180,7 @@ impl Lower {
     }
 
     /// The declarations of a block (no directions).
-    pub(crate) fn block_decls(&mut self, v: &[t::Item]) -> Result<(Vec<Decl>, Vec<ParamDecl>, Vec<std::rc::Rc<Typedef>>)> {
+    pub(crate) fn block_decls(&mut self, v: &[t::Item]) -> Result<(Vec<Decl>, Vec<LocalConst>, Vec<std::rc::Rc<Typedef>>)> {
         let mut decls = Vec::new();
         let mut params = Vec::new();
         let mut typedefs = Vec::new();
@@ -191,19 +191,22 @@ impl Lower {
                 }
                 t::Item::Net(n) if n.user.is_none() => (n.net, false, &n.ty, &n.decls, n.strength.as_ref(), n.delay.as_ref(), n.loc),
                 t::Item::Param(_) => {
-                    params.extend(self.local_params(it)?);
+                    for p in self.local_params(it)? {
+                        params.extend(p.ty.iter().flat_map(|t| t.enums_vec()).map(LocalConst::Enum));
+                        params.push(LocalConst::Param(p));
+                    }
                     continue;
                 }
                 // (handled by the block)
                 t::Item::Import(..) => continue,
-                // a typedef: a type name in the rest of the block (enum constants would be
-                // the block's names)
-                t::Item::Typedef(td @ t::Typedef::Type { ty, loc, .. }) => {
-                    if matches!(ty.kind, t::TypeKind::Enum(_)) {
-                        return self.unsupported(*loc, "an enum typedef in a block");
-                    }
+                // a typedef: a type name in the rest of the block (an enum's constants are
+                // the block's)
+                t::Item::Typedef(td @ t::Typedef::Type { .. }) => {
                     self.typedef(td, &[])?;
-                    typedefs.append(&mut self.new_typedefs);
+                    for td in std::mem::take(&mut self.new_typedefs) {
+                        params.extend(td.ty.enums_vec().into_iter().map(LocalConst::Enum));
+                        typedefs.push(td);
+                    }
                     continue;
                 }
                 other => return self.unsupported(item_loc(other), &format!("{} in a block", item_what(other))),
@@ -217,6 +220,7 @@ impl Lower {
             d.automatic = matches!(it, t::Item::Var(v) if v.lifetime == Some(t::Lifetime::Automatic));
             d.static_ = matches!(it, t::Item::Var(v) if v.lifetime == Some(t::Lifetime::Static));
             d.konst = matches!(it, t::Item::Var(v) if v.const_);
+            params.extend(d.ty.enums_vec().into_iter().map(LocalConst::Enum));
             decls.push(d);
         }
         Ok((decls, params, typedefs))
@@ -252,7 +256,7 @@ impl Lower {
                 let (decls, params, typedefs) = self.block_decls(decls)?;
                 let nlocals = self.wild.locals.len();
                 self.wild.locals.extend(decls.iter().flat_map(|d| d.names.iter().map(|n| n.name.clone())));
-                self.wild.locals.extend(params.iter().map(|p| p.name.clone()));
+                self.wild.locals.extend(params.iter().flat_map(LocalConst::names));
                 let mut v = Vec::new();
                 let r = stmts.iter().try_for_each(|st| {
                     v.push(self.stmt(st)?);

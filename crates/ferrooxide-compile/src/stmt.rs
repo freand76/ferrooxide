@@ -614,8 +614,8 @@ impl<'a> Compiler<'a> {
                         self.scopes[sid].children.insert(n.clone(), b);
                     }
                     self.block_imports(imports, b)?;
-                    self.local_params(params, b)?;
                     self.declare_typedefs(typedefs, b);
+                    self.local_params(params, b)?;
                     self.code.block_scopes.insert((sid, st as *const Stmt), b);
                     for d in decls {
                         let t = self.decl_ty(d, b)?;
@@ -1632,11 +1632,6 @@ impl<'a> Compiler<'a> {
                         .then(|| (self.scopes[sid].tunit - self.scopes[sid].tprec).clamp(0, 18) as u8);
                     FmtArg::Real { s: self.rexpr(e, sid)?, fixed }
                 }
-                // a string value (an enum's .name())
-                Some(Expr { kind: ExprKind::SysCall(n, a), .. }) if n == "$__str" => {
-                    let (s, w, _) = self.self_expr(&a[0], sid)?;
-                    FmtArg::Str { s, w }
-                }
                 Some(e) => {
                     let (s, w, signed) = self.self_expr(e, sid)?;
                     FmtArg::Val { s, w, signed }
@@ -2283,9 +2278,18 @@ impl<'a> Compiler<'a> {
 }
 
 impl<'a> Compiler<'a> {
-    /// The parameters declared in a block or subroutine, in its scope `b`.
-    pub(crate) fn local_params(&mut self, params: &[ParamDecl], b: usize) -> R<()> {
+    /// The parameters and enum constants declared in a class, block or subroutine, in its
+    /// scope `b`.
+    pub(crate) fn local_params(&mut self, params: &[LocalConst], b: usize) -> R<()> {
         for p in params {
+            let p = match p {
+                LocalConst::Param(p) => p,
+                LocalConst::Enum(e) => {
+                    self.declare_enum(e, b)?;
+                    continue;
+                }
+            };
+            self.line = p.line;
             // (a `defparam` of it: registered during elaboration, before any code)
             let ov = match p.local {
                 false => {

@@ -189,7 +189,8 @@ impl<'a> Compiler<'a> {
             return Ok(h);
         }
         // a string property of an object, a method's string result
-        if !self.classes.list.is_empty() {
+        // (also an enum's .name())
+        if !self.classes.list.is_empty() || matches!(&e.kind, ExprKind::MethodCall(..)) {
             if let Some((v, t)) = self.obj_value(e, sid)? {
                 if t != Type::Str {
                     return self.err("not a string");
@@ -283,6 +284,12 @@ impl<'a> Compiler<'a> {
                 self.patch(j, h);
                 self.patch(j2, h);
                 return Ok(d);
+            }
+            // an enum's .name(): a choice of string literals, as a vector (a choice of
+            // strings would check both sides for an unknown condition, at every level)
+            ExprKind::SysCall(n, a) if n == "$__str" => {
+                let (v, w, _) = self.self_expr(&a[0], sid)?;
+                return Ok(self.str_op(StrOp::FromVec, v, NONE, NONE, w));
             }
             ExprKind::MethodCall(o, m, args) if STR_METHODS.contains(&m.as_str()) && self.type_of(o, sid)?.is_str() => {
                 return self.str_method_call(o, m, args, sid);

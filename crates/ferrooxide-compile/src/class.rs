@@ -323,10 +323,7 @@ impl<'a> Compiler<'a> {
                 self.scopes[scope].syms.entry(k).or_insert(s);
             }
         }
-        for p in &c.consts {
-            self.line = p.line;
-            self.declare_param(p, None, scope)?;
-        }
+        self.local_params(&c.consts, scope)?;
         self.hier.pkg_scopes.entry(name.to_string()).or_insert(scope);
         self.declarations(&c.static_props, scope, false, &HashMap::new(), None)?;
         let mut props = base.map(|b| self.classes.list[b as usize].props.clone()).unwrap_or_default();
@@ -1516,7 +1513,7 @@ impl<'a> Compiler<'a> {
 
     /// `v.m(args)` of an enum method of the enum value `v`: the expression it is. None if
     /// `v` is no enum value or `m` no enum method.
-    fn enum_value_method(&mut self, v: &Expr, m: &str, args: &[Expr], sid: usize) -> R<Option<Expr>> {
+    pub(crate) fn enum_value_method(&mut self, v: &Expr, m: &str, args: &[Expr], sid: usize) -> R<Option<Expr>> {
         if !matches!(m, "first" | "last" | "num" | "next" | "prev" | "name") {
             return Ok(None);
         }

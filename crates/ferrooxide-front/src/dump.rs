@@ -270,7 +270,15 @@ pub fn data_type(t: &DataType) -> String {
         }
         TypeKind::Enum(et) => {
             let base = et.base.as_ref().map(|b| format!(" {}", data_type(b))).unwrap_or_default();
-            format!("enum{base} {{{}}}", et.names.join(", "))
+            let items: Vec<String> = et
+                .items
+                .iter()
+                .map(|i| match &i.value {
+                    Some(v) => format!("{} = {}", i.name, expr(v)),
+                    None => i.name.clone(),
+                })
+                .collect();
+            format!("enum{base} {{{}}}", items.join(", "))
         }
         TypeKind::Named { scope: Some(p), name } => format!("{p}::{name}"),
         TypeKind::Named { scope: None, name } => name.clone(),
@@ -633,7 +641,7 @@ impl Printer {
                 for s in &c.specs {
                     self.item(s);
                 }
-                for p in &c.consts {
+                for p in c.consts.iter().filter_map(LocalConst::param) {
                     self.line(Self::param_text(p));
                 }
                 for t in &c.typedefs {
@@ -733,7 +741,7 @@ impl Printer {
             self.line(format!("function{auto} {ret} {};", f.name));
         }
         self.ind += 1;
-        for p in &f.params {
+        for p in f.params.iter().filter_map(LocalConst::param) {
             self.line(Self::param_text(p));
         }
         for t in &f.typedefs {
@@ -782,7 +790,7 @@ impl Printer {
                 for i in imports {
                     self.line(if i.contains("::") { format!("import {i};") } else { format!("import {i}::*;") });
                 }
-                for p in params {
+                for p in params.iter().filter_map(LocalConst::param) {
                     self.line(Self::param_text(p));
                 }
                 for t in typedefs {

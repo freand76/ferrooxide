@@ -1,9 +1,9 @@
 //! Lowering: the syntax tree (`crate::syntax::tree`) to the AST the compiler reads
 //! (`crate::ast`). It does what the old parser does besides parsing, walking the tree in
-//! source order: type and variable tables, struct member chains, assignment patterns, enum
-//! constants and methods, array queries, packages and `$unit`, time literals, the expansions
-//! of foreach, case-inside, unique/priority, `iff`, `++`, hierarchical-name segments and
-//! unnamed instances. What has nothing behind it fails with "... is not supported" at its
+//! source order: type and variable tables, struct member chains, assignment patterns,
+//! enum names (the compiler declares the constants), array queries, packages and `$unit`,
+//! time literals, the expansions of foreach, case-inside, unique/priority, `iff`, `++`,
+//! hierarchical-name segments and unnamed instances. What has nothing behind it fails with "... is not supported" at its
 //! line.
 
 mod assert;
@@ -43,8 +43,6 @@ pub(crate) struct Lower {
     vars: HashMap<String, (Rc<SvType>, Vec<Range>)>,
     /// the data type of the declaration being lowered
     decl_type: Option<Rc<SvType>>,
-    /// items produced while lowering a declaration (enum constants)
-    pending: Vec<Item>,
     /// the specializations of parameterized classes used in the module, package or class
     /// being lowered (`Item::ClassSpec`), and how many were made
     pub(crate) specs: Vec<Item>,
@@ -218,7 +216,6 @@ impl Lower {
             types: HashMap::new(),
             vars: HashMap::new(),
             decl_type: None,
-            pending: Vec::new(),
             specs: Vec::new(),
             spec_count: 0,
             in_class: None,
@@ -404,7 +401,18 @@ impl Lower {
     /// Typedefs, parameters, functions and tasks at file scope: types refer to the
     /// file scope's parameters; subroutines run in the `$unit` scope.
     fn unit_scoped(&mut self, it: &t::Item, rest: &[&t::Item]) -> Result<()> {
-        let names = self.unit_items.iter().filter_map(|i| if let Item::Param(p) = i { Some((p.name.clone(), self.unit_name.clone())) } else { None }).collect();
+        let names = self
+            .unit_items
+            .iter()
+            .flat_map(|i| {
+                let mut v: Vec<String> = i.enum_names().into_iter().map(|x| x.0).collect();
+                if let Item::Param(p) = i {
+                    v.push(p.name.clone());
+                }
+                v
+            })
+            .map(|n| (n, self.unit_name.clone()))
+            .collect();
         self.type_scope = Some(names);
         let mut v = Vec::new();
         let r = self.module_item(it, rest, &mut v);
@@ -768,7 +776,6 @@ impl Lower {
                     let pt = self.param_type(ty)?;
                     for d in assigns {
                         let it = self.param_assign(local, true, &pt, d)?;
-                        items.append(&mut self.pending);
                         items.push(Item::Param(it));
                     }
                 }
@@ -851,7 +858,6 @@ impl Lower {
             };
             self.declare_var_heap(&pname, &dims, heap.as_ref());
             let (dims, heap) = own;
-            items.append(&mut self.pending);
             let mut d = cur.clone().unwrap();
             d.line = pline;
             d.names = vec![Declarator { name: pname.clone(), dims, heap, inner: vec![], init, line: pline }];
@@ -958,7 +964,13 @@ impl Lower {
         for (k, it) in refs.iter().enumerate() {
             let n = own.len();
             self.module_item(it, &refs[k + 1..], &mut own)?;
-            let new_params: Vec<String> = own[n..].iter().filter_map(|i| if let Item::Param(p) = i { Some(p.name.clone()) } else { None }).collect();
+            let mut new_params: Vec<String> = Vec::new();
+            for i in &own[n..] {
+                new_params.extend(i.enum_names().into_iter().map(|x| x.0));
+                if let Item::Param(p) = i {
+                    new_params.push(p.name.clone());
+                }
+            }
             if let Some(names) = &mut self.type_scope {
                 names.extend(new_params.into_iter().map(|p| (p, name.clone())));
             }
@@ -979,6 +991,7 @@ impl Lower {
             }
         }
         for it in &own {
+            names.extend(it.enum_names().into_iter().map(|x| x.0));
             match it {
                 Item::Param(p) => {
                     names.insert(p.name.clone());
@@ -1221,6 +1234,7 @@ impl Lower {
         }
         let mut names: Vec<(String, Loc)> = Vec::new();
         for i in items {
+            names.extend(i.enum_names());
             match i {
                 Item::Decl(d) => names.extend(d.names.iter().map(|n| (n.name.clone(), n.line))),
                 Item::Param(p) => names.push((p.name.clone(), p.line)),

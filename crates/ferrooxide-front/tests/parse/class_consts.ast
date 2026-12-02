@@ -9,9 +9,6 @@ endmodule
 package $unit ();
   class C;
     localparam W = 8;
-    localparam bit signed[31:0] A = 0;
-    localparam bit signed[31:0] B0 = (A + 1);
-    localparam bit signed[31:0] B1 = (B0 + 1);
     typedef logic[(W - 1):0] T;
     typedef enum {A, B0, B1} e_t;
     typedef byte P;

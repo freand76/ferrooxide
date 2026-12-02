@@ -233,9 +233,101 @@ pub struct StructMember {
 pub struct EnumType {
     /// None: `int`
     pub base: Option<DataType>,
-    /// the constants in order (`name[N]` expanded), declared as local parameters next to
-    /// the type (shared with them: `ParamDecl::enum_type`, the enum's identity)
+    /// the names of the constants in order (`name[N]` expanded); the enum's identity
     pub names: std::rc::Rc<Vec<String>>,
+    /// the constants, one per name: the compiler declares them in the scope that declares
+    /// the type (`DataType::enums`, `LocalConst::Enum`)
+    pub items: Vec<EnumItem>,
+}
+
+/// A constant of an enum type: its value as written (None: the previous one plus 1, the
+/// first 0; the names `name[N]` makes after the first have none).
+#[derive(Debug, Clone)]
+pub struct EnumItem {
+    pub name: String,
+    pub value: Option<Expr>,
+    pub line: Loc,
+}
+
+/// A constant declared in a class, subroutine or block, in declaration order: a parameter,
+/// or the constants of an enum type a declaration there writes.
+#[derive(Debug, Clone)]
+pub enum LocalConst {
+    Param(ParamDecl),
+    Enum(std::rc::Rc<EnumType>),
+}
+
+impl DataType {
+    /// The enum types written in this type (also in its struct members, not through type
+    /// names): their constants belong to the scope that declares it.
+    pub fn enums<'t>(&'t self, out: &mut Vec<&'t std::rc::Rc<EnumType>>) {
+        match &self.kind {
+            TypeKind::Enum(e) => {
+                if let Some(b) = &e.base {
+                    b.enums(out);
+                }
+                out.push(e);
+            }
+            TypeKind::Struct(s) => s.members.iter().for_each(|m| m.ty.enums(out)),
+            _ => {}
+        }
+    }
+}
+
+impl DataType {
+    /// `enums` as a list of their own.
+    pub fn enums_vec(&self) -> Vec<std::rc::Rc<EnumType>> {
+        let mut v = Vec::new();
+        self.enums(&mut v);
+        v.into_iter().cloned().collect()
+    }
+}
+
+impl LocalConst {
+    /// The parameter it is (an enum type's constants are shown with the type).
+    pub fn param(&self) -> Option<&ParamDecl> {
+        match self {
+            LocalConst::Param(p) => Some(p),
+            LocalConst::Enum(_) => None,
+        }
+    }
+
+    /// The names it declares.
+    pub fn names(&self) -> Vec<String> {
+        match self {
+            LocalConst::Param(p) => vec![p.name.clone()],
+            LocalConst::Enum(e) => e.names.to_vec(),
+        }
+    }
+}
+
+impl Item {
+    /// The names of the enum constants the declaration `self` writes, with their lines.
+    pub fn enum_names(&self) -> Vec<(String, Loc)> {
+        self.enums().iter().flat_map(|e| e.items.iter().map(|i| (i.name.clone(), i.line))).collect()
+    }
+
+    /// The enum types the declaration `self` writes (`DataType::enums`), in order.
+    pub fn enums(&self) -> Vec<&std::rc::Rc<EnumType>> {
+        let mut v = Vec::new();
+        match self {
+            Item::Typedef(t) => t.ty.enums(&mut v),
+            Item::Decl(d) => d.ty.enums(&mut v),
+            Item::Param(p) => {
+                if let Some(t) = &p.ty {
+                    t.enums(&mut v);
+                }
+            }
+            Item::TypeParam { default: Some(t), .. } => t.enums(&mut v),
+            Item::Subroutine(f) => {
+                if let Some(t) = &f.ret {
+                    t.enums(&mut v);
+                }
+            }
+            _ => {}
+        }
+        v
+    }
 }
 
 /// A type as written carried along with the lowering's resolved one (`SvType::dt`,
@@ -363,9 +455,6 @@ pub struct ParamDecl {
     pub name: String,
     /// None: a parameter port without a default, which every instance must override
     pub value: Option<Expr>,
-    /// an enum constant: the constants of its enum (shared by the enum's type, `SvType::
-    /// enum_names`, which makes them the enum's identity)
-    pub enum_type: Option<std::rc::Rc<Vec<String>>>,
     pub line: Loc,
 }
 
@@ -403,8 +492,8 @@ pub struct SubroutineDecl {
     /// the port and type declarations as written, when `decls` merged some (for the checks
     /// of names declared twice); empty: `decls` are as written
     pub decls_written: Vec<Decl>,
-    /// parameters declared in the subroutine (local to it)
-    pub params: Vec<ParamDecl>,
+    /// parameters and enum types declared in the subroutine (local to it), in order
+    pub params: Vec<LocalConst>,
     /// typedefs declared in the subroutine
     pub typedefs: Vec<std::rc::Rc<Typedef>>,
     pub body: Stmt,
@@ -567,8 +656,9 @@ pub struct ClassDecl {
     pub static_props: Vec<Item>,
     /// the typedefs declared in the class itself
     pub typedefs: Vec<std::rc::Rc<Typedef>>,
-    /// parameters, local parameters and enum constants declared in the class (in its scope)
-    pub consts: Vec<ParamDecl>,
+    /// parameters, local parameters and enum types declared in the class (in its scope), in
+    /// order
+    pub consts: Vec<LocalConst>,
     /// methods; a constructor is named `new`. Methods are automatic.
     pub methods: Vec<SubroutineDecl>,
     /// the methods declared `virtual`
@@ -672,7 +762,7 @@ pub enum Stmt {
     /// `fork`: Some(join kind) for fork ... join / join_any / join_none
     /// `imports`: packages imported in the block (`P`: all its names, `P::x`: one name)
     /// `params`: parameters declared in the block (local to it)
-    Block { name: Option<String>, decls: Vec<Decl>, imports: Vec<String>, params: Vec<ParamDecl>, typedefs: Vec<std::rc::Rc<Typedef>>, stmts: Vec<Stmt>, fork: Option<Join> },
+    Block { name: Option<String>, decls: Vec<Decl>, imports: Vec<String>, params: Vec<LocalConst>, typedefs: Vec<std::rc::Rc<Typedef>>, stmts: Vec<Stmt>, fork: Option<Join> },
     Assign { lhs: Expr, rhs: Expr, nonblocking: bool, timing: Option<Timing>, line: Loc },
     If { cond: Expr, then_s: Box<Stmt>, else_s: Option<Box<Stmt>>, line: Loc },
     Case { kind: CaseKind, expr: Expr, arms: Vec<(Vec<Expr>, Stmt)>, default: Option<Box<Stmt>>, line: Loc },

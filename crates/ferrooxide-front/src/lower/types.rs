@@ -626,23 +626,8 @@ impl Lower {
                         return self.err(b.loc, format!("the base type of an enum {why}"));
                     }
                 }
-                let mut prev: Option<String> = None;
                 let mut names = Vec::new();
-                let (_, signed, range, _) = base.decl_parts();
-                let range = range.or_else(|| base.int_kind.then(|| base.dims[0].clone()));
-                // the base type's width when its range is literal (a sized value must match
-                // it), and whether it is 2-state (no x or z values; IEEE 1800-2017 6.19)
-                let base_w = match &range {
-                    None => Some(1),
-                    Some((a, b)) => match (super::expr::lit_index(a), super::expr::lit_index(b)) {
-                        (Some(a), Some(b)) => Some((a - b).unsigned_abs() + 1),
-                        _ => None,
-                    },
-                };
-                let two_state = matches!(base.kind, NetKind::Bit | NetKind::Int(_));
-                // the type of the constants: a vector of the base type's range (a 1-bit base:
-                // the value's type)
-                let const_ty = range.clone().map(|r| Rc::new(SvType::vector(base.kind, signed, vec![r])));
+                let mut items = Vec::new();
                 for it in &et.items {
                     // `name[N]`: name0 .. name(N-1); `name[N:M]`: nameN .. nameM (6.19)
                     let base_name = self.name(&it.name, it.loc);
@@ -672,40 +657,16 @@ impl Lower {
                     };
                     for (k, name) in item_names.into_iter().enumerate() {
                         let value = match (&it.value, k) {
-                            (Some(e), 0) => {
-                                let v = self.expr(e)?;
-                                if let ExprKind::Num(n) = &v.kind {
-                                    if two_state && n.digits.contains(['x', 'z']) {
-                                        return self.err(it.loc, format!("enum constant '{name}': a 2-state enum cannot have an x or z value"));
-                                    }
-                                    if let (Some(s), Some(w)) = (n.size, base_w) {
-                                        if s as u64 != w {
-                                            return self.err(it.loc, format!("enum constant '{name}': a sized value of {s} bits for an enum of {w} bits"));
-                                        }
-                                    }
-                                }
-                                v
-                            }
-                            _ => match &prev {
-                                Some(p) => add(ExprKind::Ident(p.clone()).into(), num(1)),
-                                None => num(0),
-                            },
+                            (Some(e), 0) => Some(self.expr(e)?),
+                            _ => None,
                         };
-                        self.pending.push(Item::Param(ParamDecl { local: true, spec: false, signed, ty: const_ty.as_ref().map(|t| DataType::of_sv(t, it.loc)), unpacked: vec![], name: name.clone(), value: Some(value), enum_type: None, line: it.loc }));
-                        names.push(name.clone());
-                        prev = Some(name);
+                        items.push(EnumItem { name: name.clone(), value, line: it.loc });
+                        names.push(name);
                     }
                 }
                 let mut t = base;
                 let names = Rc::new(names);
-                for it in self.pending.iter_mut() {
-                    if let Item::Param(p) = it {
-                        if p.enum_type.is_none() && p.local && names.contains(&p.name) {
-                            p.enum_type = Some(names.clone());
-                        }
-                    }
-                }
-                let dt = DataType { kind: TypeKind::Enum(Rc::new(EnumType { base: base_dt, names: names.clone() })), signed: ty.signed, packed: vec![], line: ty.loc };
+                let dt = DataType { kind: TypeKind::Enum(Rc::new(EnumType { base: base_dt, names: names.clone(), items })), signed: ty.signed, packed: vec![], line: ty.loc };
                 t.enum_names = Some(names);
                 // dimensions after the enum are outer to its base type's
                 let mut outer = self.packed_dims(&ty.packed, ty.loc)?;
@@ -1124,7 +1085,7 @@ impl Lower {
         // (an array parameter is known with its element type, as an array variable)
         self.decl_type = if unpacked.is_empty() { pt.sv.clone() } else { pt.ty.clone() }.map(Rc::new);
         self.declare_var(&name, &unpacked);
-        Ok(ParamDecl { local, spec: false, signed: pt.signed, ty: dt, unpacked: own, name, value, enum_type: None, line: d.loc })
+        Ok(ParamDecl { local, spec: false, signed: pt.signed, ty: dt, unpacked: own, name, value, line: d.loc })
     }
 
     /// A module port declaration `dir [net] [var] ty`: an inout port is a net (IEEE 1800-2017
@@ -1381,65 +1342,6 @@ impl Lower {
                 self.vars.remove(name);
             }
         }
-    }
-
-    /// `v.first()`, `.last()`, `.num()`, `.next(N)`, `.prev(N)`, `.name()` of an enum variable.
-    pub(crate) fn enum_method(&mut self, name: String, m: &str, arg: Option<&t::Expr>, loc: t::Loc) -> Result<Expr> {
-        let names = self.vars[&name].0.enum_names.clone().unwrap();
-        let arg = match arg {
-            Some(a) => Some(self.expr(a)?),
-            None => None,
-        };
-        let n = names.len();
-        let v = ExprKind::Ident(name.clone());
-        let chain = |val: &dyn Fn(usize) -> Expr, dflt: Expr| {
-            (0..n).rev().fold(dflt, |acc, i| {
-                let c = ExprKind::Binary(BinOp::CaseEq, Box::new(v.clone().into()), Box::new(ExprKind::Ident(names[i].clone()).into()));
-                ExprKind::Cond(Box::new(c.into()), Box::new(val(i)), Box::new(acc)).into()
-            })
-        };
-        let x = ExprKind::Num(Number { size: None, signed: false, base: 2, based: true, digits: "x".into(), fill: true });
-        Ok(match m {
-            "first" => ExprKind::Ident(names[0].clone()).into(),
-            "last" => ExprKind::Ident(names[n - 1].clone()).into(),
-            "num" => num(n as i64),
-            "next" | "prev" => {
-                let k = match &arg {
-                    None => 1,
-                    Some(e) => match lit(e) {
-                        Some(k) if k >= 0 => k as usize,
-                        Some(_) => return self.err(loc, format!(".{m}() needs a count of at least 0")),
-                        // a count known only in elaboration or at run time: the constant `n`
-                        // steps from each value
-                        None => {
-                            if super::stmt::side_effects(e) || n > 64 {
-                                return self.unsupported(loc, &format!("this count of .{m}()"));
-                            }
-                            let bx = |e: Expr| Box::new(e);
-                            let r = ExprKind::Binary(BinOp::Mod, bx(e.clone()), bx(num(n as i64)));
-                            let t = self.vars[&name].0.clone();
-                            let val = |i: usize| {
-                                let pos = if m == "next" {
-                                    ExprKind::Binary(BinOp::Add, bx(num(i as i64)), bx(r.clone().into()))
-                                } else {
-                                    ExprKind::Binary(BinOp::Sub, bx(num((i + n) as i64)), bx(r.clone().into()))
-                                };
-                                let pos = ExprKind::Binary(BinOp::Mod, bx(pos.into()), bx(num(n as i64)));
-                                (0..n).rev().fold(x.clone().into(), |acc: Expr, j| {
-                                    let c = ExprKind::Binary(BinOp::Eq, bx(pos.clone().into()), bx(num(j as i64)));
-                                    ExprKind::Cond(bx(c.into()), bx(ExprKind::Ident(names[j].clone()).into()), bx(acc)).into()
-                                })
-                            };
-                            return Ok(cast(t.width(), chain(&val, x.clone().into()), u64::from(t.signed)));
-                        }
-                    },
-                };
-                let step = if m == "next" { k % n } else { n - k % n };
-                let t = self.vars[&name].0.clone();
-                cast(t.width(), chain(&|i| ExprKind::Ident(names[(i + step) % n].clone()).into(), x.into()), u64::from(t.signed))
-            }
-            _ => ExprKind::SysCall("$__str".into(), vec![chain(&|i| ExprKind::Str(names[i].rsplit("::").next().unwrap().to_string()).into(), ExprKind::Str(String::new()).into())]).into(),
-        })
     }
 
     /// The (left, right) bounds of every dimension of a declared name: unpacked first.

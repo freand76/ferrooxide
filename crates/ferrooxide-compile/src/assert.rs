@@ -371,7 +371,7 @@ impl<'a> Compiler<'a> {
         Ok(b.def.props.len() as u32 - 1)
     }
 
-    fn unsupported<T>(&self, what: &str) -> R<T> {
+    pub(crate) fn unsupported<T>(&self, what: &str) -> R<T> {
         self.err(format!("{what} is not supported"))
     }
 

@@ -3,9 +3,10 @@
 //! 1800-2017 6.19.3): a variable of an enum type takes only a value of that type, else an
 //! explicit cast.
 //!
-//! An enum type is its list of constants as the lowering made it (one shared list per
-//! declared enum) together with the scope that declares the constants, so an enum declared in
-//! a module is a different type in each instance. Every explicit cast (`T'(x)`, `N'(x)`) is
+//! The compiler declares an enum's constants in the scope that declares its type
+//! (`declare_enum`). An enum type is its list of constant names (`EnumType::names`, one
+//! shared list per declared enum) together with that scope, so an enum declared in a module
+//! is a different type in each instance. Every explicit cast (`T'(x)`, `N'(x)`) is
 //! taken as one to the target's enum, whatever its type (this lets `E2'(x)` into a variable
 //! of type E1 pass, never rejects valid code).
 
@@ -40,10 +41,75 @@ pub(crate) enum EnumOf {
 }
 
 impl<'a> Compiler<'a> {
-    /// Enum constant `p` declared in scope `sid`.
-    pub(crate) fn enum_const(&mut self, p: &ParamDecl, pt: &crate::resolve::ParamTy, sid: usize) {
+    /// The constants of enum type `e` (declared in scope `sid`), in order, as local
+    /// parameters of the base type: each the value written, else the previous one plus 1
+    /// (the first 0). Once per scope.
+    pub(crate) fn declare_enum(&mut self, e: &Rc<EnumType>, sid: usize) -> R<()> {
+        if self.enums.ids.contains_key(&(Rc::as_ptr(&e.names) as usize, sid)) {
+            return Ok(());
+        }
+        let line = self.line;
+        // the base type: its range and signing (none: `int`)
+        let int: DataType = DataType::int(ferrooxide_front::ast::IntKw::Int, None, vec![], e.items.first().map_or(line, |i| i.line));
+        let base = e.base.as_ref().unwrap_or(&int);
+        let r = self.resolve_dt(base, sid)?;
+        let p = &r.packed;
+        let signed = p.signed;
+        let range = p.dims.first().copied().filter(|_| p.dims.len() == 1);
+        let width = p.width() as u32;
+        // the type of the constants: a vector of the base type's range (a 1-bit base: the
+        // value's type)
+        let ty = range.map(|(a, b)| {
+            let n = |v: i64| -> Expr { if v < 0 { ExprKind::Unary(UnOp::Neg, Box::new(ExprKind::Num(dec(v.unsigned_abs())).into())).into() } else { ExprKind::Num(dec(v as u64)).into() } };
+            let k = if p.two_state { ferrooxide_front::ast::IntKw::Bit } else { ferrooxide_front::ast::IntKw::Logic };
+            DataType::int(k, Some(signed), vec![(n(a), n(b))], base.line)
+        });
+        let mut prev: Option<&str> = None;
+        for it in &e.items {
+            self.line = it.line;
+            let value = match &it.value {
+                Some(v) => {
+                    // (IEEE 1800-2017 6.19: a 2-state enum has no x or z values; a sized
+                    // value has the base type's width)
+                    if let ExprKind::Num(n) = &v.kind {
+                        if p.two_state && n.digits.contains(['x', 'z']) {
+                            return self.err(format!("enum constant '{}': a 2-state enum cannot have an x or z value", it.name));
+                        }
+                        if let Some(s) = n.size.filter(|&s| s != width) {
+                            return self.err(format!("enum constant '{}': a sized value of {s} bits for an enum of {width} bits", it.name));
+                        }
+                    }
+                    v.clone()
+                }
+                None => match prev {
+                    Some(p) => ExprKind::Binary(BinOp::Add, Box::new(ExprKind::Ident(p.to_string()).into()), Box::new(ExprKind::Num(dec(1)).into())).into(),
+                    None => ExprKind::Num(dec(0)).into(),
+                },
+            };
+            let pd = ParamDecl { local: true, spec: false, signed, ty: ty.clone(), unpacked: vec![], name: it.name.clone(), value: Some(value), line: it.line };
+            self.declare_const(&pd, None, Some(&e.names), sid)?;
+            prev = Some(&it.name);
+        }
+        self.line = line;
+        Ok(())
+    }
+
+    /// The id of the enum with constants `names` declared in scope `sid` (made on first use).
+    fn enum_key(&mut self, names: &Rc<Vec<String>>, sid: usize) -> u32 {
+        let key = (Rc::as_ptr(names) as usize, sid);
+        let next = self.enums.ids.len() as u32;
+        let id = *self.enums.ids.entry(key).or_insert(next);
+        let owners = self.enums.owners.entry(key.0).or_default();
+        if !owners.contains(&sid) {
+            owners.push(sid);
+        }
+        id
+    }
+
+    /// Enum constant `p` declared in scope `sid` (`en`: the names of its enum).
+    pub(crate) fn enum_const(&mut self, p: &ParamDecl, pt: &crate::resolve::ParamTy, en: Option<&Rc<Vec<String>>>, sid: usize) {
         // a parameter of an enum type: a value of that enum
-        if let (None, Some(r)) = (&p.enum_type, &pt.r) {
+        if let (None, Some(r)) = (en, &pt.r) {
             let t = &r.packed;
             if let Some(names) = t.enum_names.as_ref().filter(|_| t.dims.len() <= 1 && t.fields.is_none() && p.unpacked.is_empty()) {
                 let id = self.enum_id(&names.clone(), sid);
@@ -53,14 +119,8 @@ impl<'a> Compiler<'a> {
             }
             return;
         }
-        let Some(names) = &p.enum_type else { return };
-        let key = (Rc::as_ptr(names) as usize, sid);
-        let next = self.enums.ids.len() as u32;
-        let id = *self.enums.ids.entry(key).or_insert(next);
-        let owners = self.enums.owners.entry(key.0).or_default();
-        if !owners.contains(&sid) {
-            owners.push(sid);
-        }
+        let Some(names) = en else { return };
+        let id = self.enum_key(names, sid);
         self.enums.consts.insert((sid, p.name.clone()), id);
     }
 
@@ -68,9 +128,6 @@ impl<'a> Compiler<'a> {
     /// have the same value (IEEE 1800-2017 6.19).
     pub(crate) fn enum_value(&mut self, p: &ParamDecl, v: &Sym, sid: usize) -> R<()> {
         let (Some(&id), Sym::Const(c)) = (self.enums.consts.get(&(sid, p.name.clone())), v) else { return Ok(()) };
-        if p.enum_type.is_none() {
-            return Ok(());
-        }
         let vals = self.enums.values.entry(id).or_default();
         // (declared again: a subroutine compiled once more)
         if vals.iter().any(|(_, n)| *n == p.name) {
@@ -146,6 +203,12 @@ impl<'a> Compiler<'a> {
             if matches!(m.as_str(), "first" | "last" | "next" | "prev") {
                 if let Some(id) = self.var_enum(o, sid) {
                     return Ok(EnumOf::Id(id));
+                }
+                // (of any enum value; not of a queue or an array, whose methods they are)
+                if self.handle_class(o, sid)?.is_none() && self.dyn_arr_type(o, sid)?.is_none() && matches!(self.type_of(o, sid), Ok(crate::types::Type::Vec { .. })) {
+                    if let EnumOf::Id(id) = self.enum_of(o, sid)? {
+                        return Ok(EnumOf::Id(id));
+                    }
                 }
             }
         }
@@ -425,20 +488,43 @@ impl<'a> Compiler<'a> {
             })
         };
         let x: Expr = ExprKind::Num(Number { size: Some(w), signed: false, base: 2, based: true, digits: "x".into(), fill: true }).into();
-        let x = ExprKind::SysCall("$__cast".into(), vec![ExprKind::Num(dec(w as u64)).into(), ExprKind::Num(dec(2)).into(), x]).into();
+        let x: Expr = ExprKind::SysCall("$__cast".into(), vec![ExprKind::Num(dec(w as u64)).into(), ExprKind::Num(dec(2)).into(), x]).into();
         Ok(Some(match m.as_str() {
             "first" => const_lit(&vals[0].0),
             "last" => const_lit(&vals[n - 1].0),
             "num" => ExprKind::Num(dec(n as u64)).into(),
-            "name" => chain(&|i| ExprKind::Str(vals[i].1.clone()).into(), ExprKind::Str(String::new()).into()),
+            // (a string, not the vector of its characters)
+            "name" => ExprKind::SysCall("$__str".into(), vec![chain(&|i| ExprKind::Str(vals[i].1.clone()).into(), ExprKind::Str(String::new()).into())]).into(),
             _ => {
-                let k = match args.iter().map(|a| &a.kind).collect::<Vec<_>>().as_slice() {
+                let k = match args.as_slice() {
                     [] => 1,
-                    [ExprKind::Num(a)] => match Const::from_number(a).ok().and_then(|c| c.to_i64()) {
+                    [Expr { kind: ExprKind::Num(a), .. }] => match Const::from_number(a).ok().and_then(|c| c.to_i64()) {
                         Some(k) if k >= 0 => k as usize,
                         _ => return self.err(format!(".{m}() needs a count of at least 0")),
                     },
-                    _ => return self.err(format!("a count of .{m}() that is not a literal is not supported here")),
+                    [a] => {
+                        // a count known only in elaboration or at run time: the constant
+                        // `k` steps from each value
+                        if crate::expr::has_call(a) || n > 64 {
+                            return self.unsupported(&format!("this count of .{m}()"));
+                        }
+                        let num = |k: usize| -> Expr { ExprKind::Num(dec(k as u64)).into() };
+                        let r: Expr = ExprKind::Binary(BinOp::Mod, bx(a.clone()), bx(num(n))).into();
+                        let val = |i: usize| -> Expr {
+                            let pos: Expr = if m == "next" {
+                                ExprKind::Binary(BinOp::Add, bx(num(i)), bx(r.clone())).into()
+                            } else {
+                                ExprKind::Binary(BinOp::Sub, bx(num(i + n)), bx(r.clone())).into()
+                            };
+                            let pos: Expr = ExprKind::Binary(BinOp::Mod, bx(pos), bx(num(n))).into();
+                            (0..n).rev().fold(x.clone(), |acc, j| {
+                                let c = ExprKind::Binary(BinOp::Eq, bx(pos.clone()), bx(num(j)));
+                                ExprKind::Cond(bx(c.into()), bx(const_lit(&vals[j].0)), bx(acc)).into()
+                            })
+                        };
+                        return Ok(Some(chain(&val, x.clone())));
+                    }
+                    _ => return self.err(format!(".{m}() takes at most one argument")),
                 };
                 let step = if m == "next" { k % n } else { n - k % n };
                 chain(&|i| const_lit(&vals[(i + step) % n].0), x)

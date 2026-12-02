@@ -39,6 +39,10 @@ impl<'a> Compiler<'a> {
         self.line = inst_line;
         let mut pos = 0usize;
         for it in items {
+            // the constants of the enum types it writes
+            for e in it.enums() {
+                self.declare_enum(e, sid)?;
+            }
             if let Item::TypeParam { local, name, default, line } = it {
                 self.line = *line;
                 let mut ov = None;
@@ -174,9 +178,14 @@ impl<'a> Compiler<'a> {
 
     /// Declares parameter `p` in scope `sid` with its value (from override `ov` if any).
     pub(crate) fn declare_param(&mut self, p: &ParamDecl, ov: Option<PVal>, sid: usize) -> R<()> {
+        self.declare_const(p, ov, None, sid)
+    }
+
+    /// `declare_param`; `en`: a constant of the enum with these names.
+    pub(crate) fn declare_const(&mut self, p: &ParamDecl, ov: Option<PVal>, en: Option<&Rc<Vec<String>>>, sid: usize) -> R<()> {
         let pt = self.param_ty(p, sid)?;
-        let v = self.param_value(p, &pt, ov, sid)?;
-        self.insert_param(p, &pt, v, sid)?;
+        let v = self.param_value(p, &pt, ov, en.is_some(), sid)?;
+        self.insert_param(p, &pt, v, en, sid)?;
         if let Some(r) = pt.range {
             self.scopes[sid].param_ranges.insert(p.name.clone(), r);
         }
@@ -184,7 +193,7 @@ impl<'a> Compiler<'a> {
     }
 
     /// The value of a parameter of type `pt` (from its override if any): integer or real.
-    fn param_value(&mut self, p: &ParamDecl, pt: &crate::resolve::ParamTy, ov: Option<PVal>, sid: usize) -> R<Sym> {
+    fn param_value(&mut self, p: &ParamDecl, pt: &crate::resolve::ParamTy, ov: Option<PVal>, is_enum: bool, sid: usize) -> R<Sym> {
         if !p.unpacked.is_empty() || pt.r.as_ref().is_some_and(|r| !r.unpacked.is_empty()) {
             return self.array_param(p, ov, sid);
         }
@@ -230,7 +239,7 @@ impl<'a> Compiler<'a> {
             self.scopes[sid].str_params.insert(p.name.clone());
             return Ok(Sym::Const(c.with_sign(false)));
         }
-        if let (Some(_), None, Some(r)) = (&p.enum_type, &ov, pt.range) {
+        if let (true, None, Some(r)) = (is_enum, &ov, pt.range) {
             self.enum_in_range(p, pt.signed, r, value, sid)?;
         }
         let untyped = !pt.integer && pt.range.is_none() && !pt.signed;
@@ -347,13 +356,15 @@ impl<'a> Compiler<'a> {
         Ok(Sym::Sig(s))
     }
 
-    fn insert_param(&mut self, p: &ParamDecl, pt: &crate::resolve::ParamTy, v: Sym, sid: usize) -> R<()> {
+    fn insert_param(&mut self, p: &ParamDecl, pt: &crate::resolve::ParamTy, v: Sym, en: Option<&Rc<Vec<String>>>, sid: usize) -> R<()> {
         if !p.unpacked.is_empty() || pt.r.as_ref().is_some_and(|r| !r.unpacked.is_empty()) {
             self.scopes[sid].syms.insert(p.name.clone(), v);
             return Ok(());
         }
-        self.enum_const(p, pt, sid);
-        self.enum_value(p, &v, sid)?;
+        self.enum_const(p, pt, en, sid);
+        if en.is_some() {
+            self.enum_value(p, &v, sid)?;
+        }
         if p.spec {
             self.scopes[sid].specparams.insert(p.name.clone());
         }

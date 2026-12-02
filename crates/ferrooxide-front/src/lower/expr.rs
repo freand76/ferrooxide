@@ -1103,22 +1103,20 @@ impl Lower {
             let base = if parts.len() == 1 { ExprKind::Ident(name) } else { ExprKind::Hier(parts) };
             return self.selects(base.into(), &ops[k..]);
         }
-        if let (Some(t), Some(Op::Member(m, mloc))) = (&var, ops.first()) {
-            // (not of an array of an enum: `num`, `first`, ... are its methods)
-            let array = t.heap.is_some() || self.vars.get(&name).is_some_and(|v| !v.1.is_empty());
-            if t.enum_names.is_some() && ENUM_METHODS.contains(m) && !array {
-                let (arg, used) = match ops.get(1) {
-                    Some(Op::Call(a, l)) => match a {
-                        [] => (None, 2),
-                        [t::Arg::Pos(Some(x))] => (Some(x), 2),
-                        _ => return self.unsupported(*l, "these enum method arguments"),
-                    },
-                    _ => (None, 1),
-                };
-                if ops.len() > used {
-                    return self.unsupported(*mloc, "a select of an enum method");
+        if let Some(t) = &var {
+            // an enum method of the variable or of an element of an array of an enum (not of
+            // the array: `num`, `first`, ... are its methods); compiled from the value's type
+            let nidx = usize::from(t.heap.is_some()) + self.vars.get(&name).map_or(0, |v| v.1.len());
+            if let (true, Some(Op::Member(m, _))) = (t.enum_names.is_some() && ops[..nidx.min(ops.len())].iter().all(|o| matches!(o, Op::Index(_))), ops.get(nidx)) {
+                if ENUM_METHODS.contains(m) {
+                    let base = self.selects(ExprKind::Ident(name).into(), &ops[..nidx])?;
+                    let (args, used) = match ops.get(nidx + 1) {
+                        Some(Op::Call(a, _)) => (self.call_args(a)?, nidx + 2),
+                        _ => (vec![], nidx + 1),
+                    };
+                    let call: Expr = ExprKind::MethodCall(Box::new(base), m.to_string(), args).into();
+                    return self.call_rest(call, &ops[used..], lvalue, loc);
                 }
-                return self.enum_method(name, m, arg, *mloc);
             }
         }
         if let Some((Op::Call(a, l), rest)) = ops.split_first() {

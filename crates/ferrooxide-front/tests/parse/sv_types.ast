@@ -17,7 +17,7 @@ module top (clk);
     arr[1].lo = e;
     i = (int'(s) + p.dbl(3));
     bv = $__cast(8, 2, i);
-    e = $__cast(2, 0, ((e === A) ? B : ((e === B) ? C : ((e === C) ? A : 'x))));
+    e = e.next();
     str = "abc";
   end
   always_ff
@@ -52,10 +52,7 @@ module top (clk);
   end
 endmodule
 package p ();
-  typedef enum logic[1:0] {A, B, C} e_t;
-  localparam logic[1:0] A = 0;
-  localparam logic[1:0] B = 2;
-  localparam logic[1:0] C = (B + 1);
+  typedef enum logic[1:0] {A, B = 2, C} e_t;
   typedef struct packed { logic[3:0] hi; e_t lo; } s_t;
   parameter int W = 8;
   function automatic int dbl;
