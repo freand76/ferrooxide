@@ -373,15 +373,7 @@ pub(crate) struct DeclTy {
 impl<'a> Compiler<'a> {
     /// The type of declaration `d` in scope `sid`, from the type as written.
     pub(crate) fn decl_ty(&mut self, d: &Decl, sid: usize) -> R<DeclTy> {
-        let dt = &*d.ty;
-        // a static property (`C$x`, a variable of the scope that declares class C): its
-        // type is written in the class
-        let name = d.names.first().map_or("", |n| n.name.as_str());
-        let sid = match name.split_once('$').and_then(|(c, _)| self.hier.pkg_scopes.get(c)) {
-            Some(&cs) if self.classes.of_scope.contains_key(&cs) => cs,
-            _ => sid,
-        };
-        self.dt_decl_ty(dt, d.is_net, sid)
+        self.dt_decl_ty(&d.ty, d.is_net, sid)
     }
 
     /// The declaration type of data type `dt` (of a net: `net`) in scope `sid`.

@@ -663,8 +663,8 @@ impl Lower {
                     return Ok(path.join("."));
                 }
                 // `C::v.m(..)`: a method of class C's static property v (its variable)
-                if let Some(v) = self.classes.get(&p.name).filter(|_| p.params.is_none()).and_then(|c| c.statics.get(&n.name)).cloned() {
-                    let mut path = vec![v];
+                if self.classes.get(&p.name).filter(|_| p.params.is_none()).is_some_and(|c| c.statics.contains(&n.name)) {
+                    let mut path = vec![p.name.clone(), n.name.clone()];
                     path.extend(members.into_iter().rev());
                     return Ok(path.join("."));
                 }

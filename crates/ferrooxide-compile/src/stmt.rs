@@ -971,7 +971,8 @@ impl<'a> Compiler<'a> {
                 // a select of a member through a handle the lowering did not know (`h.q[i]`
                 // of a foreach variable of a class key type)
                 if !self.classes.list.is_empty() {
-                    if let Some(n) = self.hier_select_member(lhs, sid) {
+                    // (or of a static property through a handle: `h.q[i]`)
+                    if let Some(n) = self.hier_select_member(lhs, sid).or_else(|| self.static_root(lhs, sid)) {
                         let st = Stmt::Assign { lhs: n, rhs: rhs.clone(), nonblocking: *nonblocking, timing: timing.clone(), line: *line };
                         return self.stmt(&st, sid);
                     }
@@ -980,7 +981,7 @@ impl<'a> Compiler<'a> {
                 if self.sigs.has_dyn && !*nonblocking && timing.is_none() && matches!(&lhs.kind, ExprKind::Index(..)) && self.dyn_elem_assign(lhs, rhs, sid)? {
                     return Ok(());
                 }
-                // a static property through a handle (`h.x = v`, of a parameterized class)
+                // a static property through a handle (`h.x = v`)
                 if let Some((n, _)) = self.static_via_handle(lhs, sid, true) {
                     let st = Stmt::Assign { lhs: n, rhs: rhs.clone(), nonblocking: *nonblocking, timing: timing.clone(), line: *line };
                     return self.stmt(&st, sid);

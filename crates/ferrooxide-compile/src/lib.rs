@@ -905,7 +905,7 @@ impl<'a> Compiler<'a> {
                 return Some(cs);
             }
         }
-        self.hier.pkg_scopes.get(p).copied()
+        self.visible_class_scope(p, sid).or_else(|| self.hier.pkg_scopes.get(p).copied())
     }
 
     /// Declared range of a parameter named `name` visible from `sid`.
@@ -1048,6 +1048,9 @@ impl<'a> Compiler<'a> {
                 return Some(r);
             }
             s = self.scopes[x].parent.or(self.scopes[x].inst_parent);
+        }
+        if let Some(cs) = self.visible_class_scope(&parts[0], sid) {
+            return down(cs);
         }
         down(*self.hier.tops.get(&parts[0]).or_else(|| self.hier.pkg_scopes.get(&parts[0]))?)
     }

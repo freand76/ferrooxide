@@ -678,6 +678,10 @@ impl Printer {
                 for d in &c.props {
                     self.line(Self::decl_text(d));
                 }
+                for d in &c.static_props {
+                    self.line("// static");
+                    self.item(d);
+                }
                 for (r, cyclic) in &c.rand {
                     self.line(format!("// {} {r}", if *cyclic { "randc" } else { "rand" }));
                 }

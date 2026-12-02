@@ -102,8 +102,6 @@ pub(crate) struct Lower {
     body_params_local: bool,
     /// classes declared so far: the names their methods reach through `this`
     classes: HashMap<String, Rc<class::ClassNames>>,
-    /// the variables of the static properties of the class just lowered
-    class_statics: Vec<Item>,
     /// out-of-class bodies (`function C::f ... endfunction`) of the class being lowered, by
     /// method name, and the bodies merged into their prototypes (name, line)
     extern_bodies: HashMap<String, t::Subroutine>,
@@ -246,7 +244,6 @@ impl Lower {
             in_program: false,
             body_params_local: false,
             classes: HashMap::new(),
-            class_statics: Vec::new(),
             extern_bodies: HashMap::new(),
             extern_cbodies: HashMap::new(),
             extern_done: HashSet::new(),
@@ -360,16 +357,6 @@ impl Lower {
                 // in the `$unit` scope, as file-scope functions
                 let c = self.class_decl(c, rest)?;
                 self.unit_vars.push(Item::Class(Rc::new(c)));
-                for it in std::mem::take(&mut self.class_statics) {
-                    if let Item::Decl(d) = &it {
-                        for n in &d.names {
-                            if let Some(t) = self.vars.get(&n.name) {
-                                self.unit_var_types.insert(n.name.clone(), t.clone());
-                            }
-                        }
-                    }
-                    self.unit_vars.push(it);
-                }
                 Ok(())
             }
             t::Item::Param(p) if matches!(p.kw, Some(crate::syntax::kw::Kw::Parameter | crate::syntax::kw::Kw::Localparam)) => {

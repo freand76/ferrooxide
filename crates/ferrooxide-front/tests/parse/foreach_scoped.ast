@@ -2,7 +2,7 @@ module t ();
   // imports $unit
   var N a[0:(2 - 1)];
   initial begin
-    foreach (N$st[i])
+    foreach (N.st[i])
       ;
     foreach (a[i].m[j])
       ;
@@ -13,6 +13,7 @@ endmodule
 package $unit ();
   class N;
     var int m[0:(3 - 1)];
+    // static
+    var int st[0:(3 - 1)];
   endclass
-  var int N$st[0:(3 - 1)];
 endpackage

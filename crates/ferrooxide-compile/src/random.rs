@@ -344,6 +344,7 @@ impl<'a> Compiler<'a> {
             }
         }
         let props = self.classes.list[d as usize].props.clone();
+        let statics: HashSet<&str> = self.base_static_props(d);
         let this_k = |p: &str| key(&Expr::from(ExprKind::Member(Box::new(ExprKind::Ident("this".into()).into()), p.into())));
         let obj_k = |p: &str| obj.map(|o| key(&Expr::from(ExprKind::Member(Box::new(o.clone()), p.into()))));
         let mut rv = Vec::new();
@@ -351,9 +352,10 @@ impl<'a> Compiler<'a> {
         let mut subs: Vec<(String, usize)> = Vec::new();
         let mut dyns: Vec<RDyn> = Vec::new();
         for (k, (n, cyclic)) in names.iter().enumerate() {
-            // a static rand property (IEEE 1800-2017 18.4): its variable `C$p`, shared by the
-            // objects of the class; constraints name it so
-            if let (Some(&psid), Some((_, p))) = (owner_scope.get(k), n.split_once('$')) {
+            // a static rand property (IEEE 1800-2017 18.4): a variable of the class's scope,
+            // shared by the objects of the class
+            if let Some(&psid) = owner_scope.get(k).filter(|_| statics.contains(n.as_str())) {
+                let p = n.as_str();
                 let e = Expr::from(ExprKind::Ident(n.clone()));
                 let (w, signed) = match self.type_of(&e, psid)? {
                     Type::Vec { w, signed } => (w, signed),

@@ -426,7 +426,7 @@ impl<'a> Compiler<'a> {
     }
 
     pub(crate) fn is_const(&self, e: &Expr, sid: usize) -> bool {
-        if let Ok(Some((n, s))) = self.class_member(e, sid) {
+        if let Ok(Some((n, s))) = self.class_member_ro(e, sid) {
             return self.is_const(&n, s);
         }
         match &e.kind {
@@ -2870,7 +2870,7 @@ impl<'a> Compiler<'a> {
         if let Some(n) = self.md_norm(e, sid) {
             return self.reads_expr(&n, sid, out);
         }
-        if let Ok(Some((n, s))) = self.class_member(e, sid) {
+        if let Ok(Some((n, s))) = self.class_member_ro(e, sid) {
             return self.reads_expr(&n, s, out);
         }
         match &e.kind {

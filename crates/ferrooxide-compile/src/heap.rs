@@ -235,7 +235,8 @@ impl<'a> Compiler<'a> {
         let Some(c) = self.handle_class(b, sid)? else { return Ok(None) };
         // (a constant, or a method called without parentheses)
         let is_prop = self.classes.list[c as usize].props.iter().any(|p| p.name == *m);
-        if self.class_const(c, m).is_some() || (!is_prop && self.find_method(c, m).is_some()) {
+        // (or a static property)
+        if self.class_const(c, m).is_some() || (!is_prop && (self.find_method(c, m).is_some() || self.static_of_class(c, m, sid, false).is_some())) {
             return Ok(None);
         }
         let p = self.prop(c, m)?;

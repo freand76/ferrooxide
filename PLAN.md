@@ -247,6 +247,11 @@ machinery must not assume static targets only (A3).
       `with_obj` binding of `randomize() with` (and the `bound` flag) go. A class in a
       class (a class scope inside a class scope) comes with it: sv-test
       class_member_test_10.
+      Static properties DONE 2026-12-02: every class's are variables of its scope
+      (`ClassDecl::static_props`, no `C$x` next to the class): `x` in a method finds it by
+      scope lookup, `C::x` / `C.x` through the class's scope (`visible_class_scope`: the
+      class the name means there, not the first of that name), `h.x` through any handle
+      expression (`static_via_handle`, selects of it `static_root`).
    8. **Specializations.** `C #(args)` is resolved where it is used, in the compiler
       (one class instance per distinct parameter values); `despec`, `new_spec`,
       `Item::ClassSpec`, `ClassDecl::specs` go.

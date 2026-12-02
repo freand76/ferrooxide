@@ -409,9 +409,10 @@ impl Lower {
             }
             // `C::p = ...`: a static property
             Base::Other(t::Expr { kind: t::ExprKind::Scoped(n), loc }) if n.scopes.len() == 1 && n.params.is_none() && n.scopes[0].params.is_none() => {
-                match self.static_prop(&ExprKind::Ident(n.scopes[0].name.clone()).into(), &n.name) {
-                    Some(v) if ops.iter().any(|o| matches!(o, Op::Member(..))) => self.class_chain(ExprKind::Ident(v).into(), &ops, true),
-                    Some(v) => self.selects(ExprKind::Ident(v).into(), &ops),
+                let c = &n.scopes[0].name;
+                match self.classes.get(c).filter(|k| k.statics.contains(&n.name)).map(|_| Expr::from(ExprKind::Hier(vec![c.clone(), n.name.clone()]))) {
+                    Some(v) if ops.iter().any(|o| matches!(o, Op::Member(..))) => self.class_chain(v, &ops, true),
+                    Some(v) => self.selects(v, &ops),
                     // `P::v = ...`: a variable of a package
                     None if self.packages.contains_key(&n.scopes[0].name) => self.chain(b, &ops, true),
                     // `P::v = ...` inside package P
@@ -642,10 +643,7 @@ impl Lower {
                 }
                 // `this.super` is `super`
                 (Op::Member(m, _), _) if *m == "super" && matches!(&e.kind, ExprKind::Ident(n) if n == "this") => ExprKind::Ident("super".into()).into(),
-                (Op::Member(m, _), _) => match self.static_prop(&e, m) {
-                    Some(v) => ExprKind::Ident(v).into(),
-                    None => ExprKind::Member(Box::new(e), m.to_string()).into(),
-                },
+                (Op::Member(m, _), _) => ExprKind::Member(Box::new(e), m.to_string()).into(),
                 (Op::Call(_, l), _) => return self.unsupported(*l, "a call here"),
                 _ => self.selects(e, &ops[k..k + 1])?,
             };
@@ -723,16 +721,11 @@ impl Lower {
         // the iterator of an array method's `with` expression: `item`, `item.index`
         // in `obj.randomize() with {...}`: a property of obj (unless a local name hides it)
         if let (Base::Name(n, nloc), Some((o, names))) = (b, &self.with_obj) {
-            if (names.props.contains(n) || names.methods.contains(n)) && !self.wild.locals.iter().any(|l| l == n) {
+            if (names.props.contains(n) || names.methods.contains(n) || names.statics.contains(n)) && !self.wild.locals.iter().any(|l| l == n) {
                 let o = o.clone();
                 let mut v = vec![Op::Member(n, nloc)];
                 v.extend(ops.iter().cloned());
                 return self.class_chain(o, &v, lvalue);
-            }
-            // a static property: its variable
-            if let Some(var) = names.statics.get(n).filter(|_| !self.wild.locals.iter().any(|l| l == n)) {
-                let var: Expr = ExprKind::Ident(var.clone()).into();
-                return if ops.iter().any(|o| matches!(o, Op::Member(..))) { self.members(var, ops) } else { self.selects(var, ops) };
             }
         }
         // a formal argument of a named sequence or property: the actual one, lowered where
@@ -847,7 +840,7 @@ impl Lower {
                             let args = self.call_args(a)?;
                             return self.call_rest(ExprKind::StaticCall(c, n.name.clone(), args).into(), rest, lvalue, e.loc);
                         }
-                        let v: Expr = ExprKind::Ident(format!("{c}${}", n.name)).into();
+                        let v: Expr = ExprKind::Hier(vec![c, n.name.clone()]).into();
                         return if ops.iter().any(|o| matches!(o, Op::Member(..))) { self.class_chain(v, ops, lvalue) } else { self.selects(v, ops) };
                     }
                 }
@@ -862,9 +855,9 @@ impl Lower {
                     let m: Expr = ExprKind::Hier(vec![p, n.name.clone()]).into();
                     return if ops.iter().any(|o| matches!(o, Op::Member(..))) { self.class_chain(m, ops, lvalue) } else { self.selects(m, ops) };
                 }
-                // `C #(..)::x`: a static property of a specialization, in its scope (reached
-                // like a package's variable)
-                if self.classes.get(&p).is_some_and(|c| c.spec_statics.contains(&n.name)) && !matches!(ops.first(), Some(Op::Call(..))) {
+                // `C::x`, `C #(..)::x`: a static property, in the class's scope (reached like
+                // a package's variable)
+                if self.classes.get(&p).is_some_and(|c| c.statics.contains(&n.name)) && !matches!(ops.first(), Some(Op::Call(..))) {
                     let m: Expr = ExprKind::Hier(vec![p, n.name.clone()]).into();
                     return if ops.iter().any(|o| matches!(o, Op::Member(..))) { self.class_chain(m, ops, lvalue) } else { self.selects(m, ops) };
                 }
@@ -889,11 +882,6 @@ impl Lower {
                     return if has_struct { self.members(base.into(), ops) } else { self.selects(base.into(), ops) };
                 }
                 self.check_unspecialized(&p, e.loc)?;
-                // `C::p`: a static property of class C
-                if let Some(v) = self.static_prop(&ExprKind::Ident(p.clone()).into(), &n.name) {
-                    let v: Expr = ExprKind::Ident(v).into();
-                    return if ops.iter().any(|o| matches!(o, Op::Member(..))) { self.class_chain(v, ops, lvalue) } else { self.selects(v, ops) };
-                }
                 // `C::f(args)`: a static method of class C
                 if self.classes.get(&p).is_some_and(|c| c.methods.contains(&n.name)) && n.name != "new" {
                     let (args, rest) = match ops.split_first() {

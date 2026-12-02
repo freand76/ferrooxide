@@ -1,11 +1,12 @@
 package $unit ();
   class B;
     // static
+    var int k;
+    // static
     function automatic int f;
       return 1;
     endfunction
   endclass
-  var int B$k;
   class U;
     // parameter port
     parameter type T = B;

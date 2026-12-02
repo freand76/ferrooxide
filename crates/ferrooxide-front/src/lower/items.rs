@@ -175,7 +175,6 @@ impl Lower {
                 self.wild.skip -= 1;
                 let c = c?;
                 items.push(Item::Class(std::rc::Rc::new(c)));
-                items.append(&mut self.class_statics);
             }
             // the body of a constraint prototype, merged into its class
             t::Item::Constraint(k) if k.name.scopes.len() == 1 => self.constraint_body_done(k)?,

@@ -65,13 +65,13 @@ impl Lower {
                 }
                 Some(t::With::Constraint(Some(list), items)) => {
                     if let Some((o, names)) = self.with_obj.clone() {
-                        if let Some(n) = list.iter().find(|n| !names.props.contains(*n) && !names.methods.contains(*n) && !names.statics.contains_key(*n)) {
+                        if let Some(n) = list.iter().find(|n| !names.props.contains(*n) && !names.methods.contains(*n) && !names.statics.contains(*n)) {
                             return self.err(loc, format!("'{n}' in the identifier list of randomize() is not a member of class '{}'", names.name));
                         }
                         let mut only = (*names).clone();
                         only.props.retain(|n| list.contains(n));
                         only.methods.retain(|n| list.contains(n));
-                        only.statics.retain(|n, _| list.contains(n));
+                        only.statics.retain(|n| list.contains(n));
                         self.with_obj = Some((o, std::rc::Rc::new(only)));
                     }
                     Some(self.constraint_items(items)?)

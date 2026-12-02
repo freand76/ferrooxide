@@ -25,10 +25,9 @@ pub(crate) struct ClassNames {
     pub methods: HashSet<String>,
     /// static methods (also of the base classes): called without `this`
     pub static_methods: HashSet<String>,
-    /// static properties: name -> the variable holding it
-    pub statics: HashMap<String, String>,
-    /// static properties of a parameterized class (one per specialization, `C #(..)::x`)
-    pub spec_statics: HashSet<String>,
+    /// static properties (variables of the class's scope: `C::x`, one per specialization
+    /// of a parameterized class)
+    pub statics: HashSet<String>,
     /// typedefs declared in the class (`C::T`)
     pub types: HashMap<String, Rc<SvType>>,
     /// parameters and enum constants declared in the class (`C::P`, `obj.P`)
@@ -356,8 +355,7 @@ impl Lower {
                 names.props.extend(b.props.iter().cloned());
                 names.methods.extend(b.methods.iter().cloned());
                 names.static_methods.extend(b.static_methods.iter().cloned());
-                names.statics.extend(b.statics.iter().map(|(k, v)| (k.clone(), v.clone())));
-                names.spec_statics.extend(b.spec_statics.iter().cloned());
+                names.statics.extend(b.statics.iter().cloned());
                 names.types.extend(b.types.iter().map(|(k, v)| (k.clone(), v.clone())));
                 names.consts.extend(b.consts.iter().cloned());
                 // (the base's type parameters, unless the class has its own of that name)
@@ -380,7 +378,6 @@ impl Lower {
         // properties are names in the methods (their types for member chains)
         let saved_vars = self.vars.clone();
         let mut props = Vec::new();
-        let mut statics = Vec::new();
         let mut consts = Vec::new();
         let mut typedefs = Vec::new();
         let mut rands: Vec<(String, bool)> = Vec::new();
@@ -490,22 +487,11 @@ impl Lower {
                 if is_static && c.params.is_some() {
                     return self.unsupported(v.loc, "a static rand property of a parameterized class");
                 }
-                // (a static one by the name of its variable, `C$p`)
-                let var = |n: &str| if is_static { format!("{name}${n}") } else { n.to_string() };
-                rands.extend(d.names.iter().map(|n| (var(&n.name), cyclic)));
+                rands.extend(d.names.iter().map(|n| (n.name.clone(), cyclic)));
             }
             if is_static {
-                if c.params.is_some() {
-                    names.spec_statics.extend(d.names.iter().map(|n| n.name.clone()));
-                    static_props.push(Item::Decl(d));
-                    continue;
-                }
-                for n in &mut d.names {
-                    let var = format!("{name}${}", n.name);
-                    names.statics.insert(n.name.clone(), var.clone());
-                    n.name = var;
-                }
-                statics.push(d);
+                names.statics.extend(d.names.iter().map(|n| n.name.clone()));
+                static_props.push(Item::Decl(d));
                 continue;
             }
             for n in &d.names {
@@ -583,7 +569,7 @@ impl Lower {
         for (s, _) in self.spec_of.iter().filter(|(_, g)| *g == name) {
             self.classes.insert(s.clone(), sn.clone());
         }
-        for d in props.iter_mut().chain(statics.iter_mut()) {
+        for d in props.iter_mut().chain(static_props.iter_mut().filter_map(|i| if let Item::Decl(d) = i { Some(d) } else { None })) {
             for n in &mut d.names {
                 if let Some(e) = &mut n.init {
                     this_expr(e, &names, &[]);
@@ -696,17 +682,8 @@ impl Lower {
                 t::ClassItem::Item(i) => return self.unsupported(super::item_loc(i), &format!("{} in a class", super::item_what(i))),
             }
         }
-        // the static properties' variables, with their types, for the declaring scope
-        let types: Vec<(String, Option<(Rc<SvType>, Vec<Range>)>)> =
-            names.statics.iter().filter(|(_, v)| v.starts_with(&format!("{name}$"))).map(|(p, v)| (v.clone(), self.vars.get(p).cloned())).collect();
         self.vars = saved_vars;
         self.types = saved_types;
-        for (v, t) in types {
-            if let Some(t) = t {
-                self.vars.insert(v, t);
-            }
-        }
-        self.class_statics = statics.into_iter().map(Item::Decl).collect();
         Ok(ClassDecl {
             name,
             params,
@@ -821,21 +798,6 @@ impl Lower {
     }
 }
 
-impl Lower {
-    /// The variable of static property `m` of the class of `e` (a class variable or `C`).
-    pub(crate) fn static_prop(&self, e: &Expr, m: &str) -> Option<String> {
-        let class = match &e.kind {
-            ExprKind::Ident(v) => self.vars.get(v).and_then(|t| t.0.class.clone()).or_else(|| self.classes.contains_key(v).then(|| v.clone()))?,
-            _ => return None,
-        };
-        self.classes.get(&class)?.statics.get(m).cloned()
-    }
-}
-
-/// A static property of the class, unless a local hides it: its variable.
-fn static_name<'c>(n: &str, c: &'c ClassNames, locals: &[String]) -> Option<&'c String> {
-    c.statics.get(n).filter(|_| !locals.iter().any(|l| l == n))
-}
 
 /// A name of the class reached through `this`, unless a local hides it.
 fn this_name(n: &str, c: &ClassNames, locals: &[String]) -> bool {
@@ -849,11 +811,6 @@ fn this() -> Box<Expr> {
 /// `this.` before the class's names in an expression.
 fn this_expr(e: &mut Expr, c: &ClassNames, locals: &[String]) {
     match &mut e.kind {
-        ExprKind::Ident(n) if static_name(n, c, locals).is_some() => *e = ExprKind::Ident(static_name(n, c, locals).unwrap().clone()).into(),
-        ExprKind::Hier(p) if static_name(&p[0], c, locals).is_some() => p[0] = static_name(&p[0], c, locals).unwrap().clone(),
-        ExprKind::Member(o, n) if matches!(&o.kind, ExprKind::Ident(t) if t == "this") && c.statics.contains_key(n.as_str()) => {
-            *e = ExprKind::Ident(c.statics[n.as_str()].clone()).into()
-        }
         ExprKind::Ident(n) if this_name(n, c, locals) => *e = ExprKind::Member(this(), n.clone()).into(),
         ExprKind::Hier(p) if this_name(&p[0], c, locals) => {
             let mut x = ExprKind::Member(this(), p[0].clone());
@@ -864,9 +821,7 @@ fn this_expr(e: &mut Expr, c: &ClassNames, locals: &[String]) {
         }
         ExprKind::Call(n, args) => {
             args.iter_mut().for_each(|a| this_expr(a, c, locals));
-            if let Some(m) = static_member_call(n, c, locals) {
-                *n = m;
-            } else if static_call(n, c, locals) {
+            if static_call(n, c, locals) {
                 *e = ExprKind::StaticCall(c.name.clone(), n.clone(), std::mem::take(args)).into();
             } else if let Some(x) = this_call(n, c, locals) {
                 *e = ExprKind::MethodCall(Box::new(x.0), x.1, std::mem::take(args)).into();
@@ -958,13 +913,6 @@ fn this_expr(e: &mut Expr, c: &ClassNames, locals: &[String]) {
         }
         _ => {}
     }
-}
-
-/// A call `p.m(...)` of a method of static property p (`q.push_back(x)`): the name through
-/// the property's variable.
-fn static_member_call(n: &str, c: &ClassNames, locals: &[String]) -> Option<String> {
-    let (p, rest) = n.split_once('.')?;
-    Some(format!("{}.{rest}", static_name(p, c, locals)?))
 }
 
 /// A call `m(...)` of a static method of the class.
@@ -1170,9 +1118,7 @@ fn this_stmt(s: &mut Stmt, c: &ClassNames, locals: &mut Vec<String>) {
         Stmt::SysTask { args, .. } => args.iter_mut().flatten().for_each(|a| ex(a, locals)),
         Stmt::TaskCall { name, args, line } => {
             args.iter_mut().for_each(|a| ex(a, locals));
-            if let Some(m) = static_member_call(name, c, locals) {
-                *name = m;
-            } else if static_call(name, c, locals) {
+            if static_call(name, c, locals) {
                 *s = Stmt::StaticCall { class: c.name.clone(), name: name.clone(), args: std::mem::take(args), line: *line };
             } else if let Some((obj, m)) = this_call(name, c, locals) {
                 *s = Stmt::MethodCall { obj, name: m, args: std::mem::take(args), line: *line };

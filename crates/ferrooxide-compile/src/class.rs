@@ -165,6 +165,18 @@ impl<'a> Compiler<'a> {
         Ok(())
     }
 
+    /// `class_scope` of class `c`, declaring it first if its declaration waits (code that
+    /// uses it is compiled while classes are declared: a static property's initializer).
+    pub(crate) fn declared_scope(&mut self, c: u32) -> R<usize> {
+        if self.class_scope(c) == UNDECLARED {
+            self.ensure_declared(c)?;
+        }
+        match self.class_scope(c) {
+            UNDECLARED => self.err(format!("class '{}' is used before its declaration", self.classes.list[c as usize].name)),
+            s => Ok(s),
+        }
+    }
+
     /// The scope class `c`'s methods are compiled in, also while it is being declared.
     pub(crate) fn class_scope(&self, c: u32) -> usize {
         match self.classes.list[c as usize].scope {
@@ -429,9 +441,9 @@ impl<'a> Compiler<'a> {
         Ok(())
     }
 
-    /// The names of the static properties of parameterized classes that class `c` (and its
-    /// base classes) declare in their scopes.
-    fn base_static_props(&self, mut c: u32) -> HashSet<&'a str> {
+    /// The names of the static properties that class `c` (and its base classes) declare in
+    /// their scopes.
+    pub(crate) fn base_static_props(&self, mut c: u32) -> HashSet<&'a str> {
         let mut out = HashSet::new();
         loop {
             let ci = &self.classes.list[c as usize];
@@ -733,6 +745,16 @@ impl<'a> Compiler<'a> {
         Some(c)
     }
 
+    /// The scope of the class `name` names from scope `sid` (declared there or in an
+    /// enclosing scope), once the class is declared.
+    pub(crate) fn visible_class_scope(&self, name: &str, sid: usize) -> Option<usize> {
+        if self.classes.list.is_empty() {
+            return None;
+        }
+        let c = self.find_class_here(name, sid)?;
+        Some(self.class_scope(c)).filter(|&s| s != UNDECLARED)
+    }
+
     fn find_class_here(&self, name: &str, mut sid: usize) -> Option<u32> {
         if let Some(i) = name.strip_prefix("virtual ") {
             return self.classes.vifs.get(i).copied();
@@ -886,14 +908,27 @@ impl<'a> Compiler<'a> {
 
     /// `T::x` through type parameter `T` (`ExprKind::ClassMember`): the name to evaluate
     /// instead and the scope to evaluate it in, a constant of the class (in the class's
-    /// scope) or a static property (its variable `C$x`, beside the class); also of a base
+    /// scope) or a static property (a variable of the class's scope); also of a base
     /// class. None for any other expression.
     /// Also an enum method of a variable of a type parameter's enum (`enum_method`).
-    pub(crate) fn class_member(&self, e: &Expr, sid: usize) -> R<Option<(Expr, usize)>> {
+    /// Also a static property through any handle expression, and selects of one
+    /// (`static_root`).
+    pub(crate) fn class_member(&mut self, e: &Expr, sid: usize) -> R<Option<(Expr, usize)>> {
+        if let Some(x) = self.class_member_ro(e, sid)? {
+            return Ok(Some(x));
+        }
+        if let Some(x) = self.static_via_handle(e, sid, false) {
+            return Ok(Some(x));
+        }
+        Ok(self.static_root(e, sid).map(|x| (x, sid)))
+    }
+
+    /// `class_member` where only a handle that is a variable is known.
+    pub(crate) fn class_member_ro(&self, e: &Expr, sid: usize) -> R<Option<(Expr, usize)>> {
         if let Some(x) = self.enum_method(e, sid)? {
             return Ok(Some((x, sid)));
         }
-        if let Some(x) = self.static_via_handle(e, sid, false) {
+        if let Some(x) = self.static_via_name(e, sid, false) {
             return Ok(Some(x));
         }
         let ExprKind::ClassMember { class, name } = &e.kind else { return Ok(None) };
@@ -918,15 +953,9 @@ impl<'a> Compiler<'a> {
         }
         loop {
             let ci = &self.classes.list[c as usize];
-            // (a static property of a parameterized class: in the class's scope)
+            // (a static property: in the class's scope)
             if self.class_const(c, name).is_some() || ci.decl.static_props.iter().any(|d| matches!(d, Item::Decl(d) if d.names.iter().any(|x| x.name == *name))) {
                 return Ok(Some((ExprKind::Ident(name.clone()).into(), ci.scope)));
-            }
-            let var = format!("{}${name}", ci.decl.name);
-            if let Some(parent) = self.scopes[ci.scope].parent {
-                if self.scopes[parent].syms.contains_key(&var) {
-                    return Ok(Some((ExprKind::Ident(var).into(), parent)));
-                }
             }
             match ci.base {
                 Some(b) => c = b,
@@ -938,18 +967,47 @@ impl<'a> Compiler<'a> {
     /// `h.x`, x a static property of the class of handle h (IEEE 1800-2017 8.9; the
     /// lowering maps it where it knows the class): its variable and the scope naming it, or
     /// (`anywhere`) a name of it that any scope resolves.
-    pub(crate) fn static_via_handle(&self, e: &Expr, sid: usize, anywhere: bool) -> Option<(Expr, usize)> {
+    pub(crate) fn static_via_handle(&mut self, e: &Expr, sid: usize, anywhere: bool) -> Option<(Expr, usize)> {
+        if let Some(x) = self.static_via_name(e, sid, anywhere) {
+            return Some(x);
+        }
+        let ExprKind::Member(b, m) = &e.kind else { return None };
+        if self.classes.list.is_empty() || matches!(&b.kind, ExprKind::Ident(_) | ExprKind::Hier(_)) {
+            return None;
+        }
+        // (a handle given by an expression: `this.h.x`, `f().x`)
+        let c = self.handle_class(b, sid).ok()??;
+        self.static_of_class(c, m, sid, anywhere)
+    }
+
+    /// `static_via_handle` of a handle that is a variable (`h.x`, `inst.h.x`).
+    pub(crate) fn static_via_name(&self, e: &Expr, sid: usize, anywhere: bool) -> Option<(Expr, usize)> {
         if self.classes.list.is_empty() {
             return None;
         }
         let ExprKind::Member(b, m) = &e.kind else { return None };
-        let sym = match &b.kind {
-            ExprKind::Ident(n) => self.lookup(n, sid)?,
-            ExprKind::Hier(p) => self.lookup_hier(p, sid)?,
+        let c = match &b.kind {
+            ExprKind::Ident(n) if n != "super" => match self.lookup(n, sid)? {
+                Sym::Sig(s) => match self.sig_type(s) {
+                    Type::Class(c) => c,
+                    _ => return None,
+                },
+                _ => return None,
+            },
+            ExprKind::Hier(p) => match self.lookup_hier(p, sid)? {
+                Sym::Sig(s) => match self.sig_type(s) {
+                    Type::Class(c) => c,
+                    _ => return None,
+                },
+                _ => return None,
+            },
             _ => return None,
         };
-        let Sym::Sig(s) = sym else { return None };
-        let Type::Class(mut c) = self.sig_type(s) else { return None };
+        self.static_of_class(c, m, sid, anywhere)
+    }
+
+    /// Static property `m` of class `c` (or of a base class): `static_via_handle`.
+    pub(crate) fn static_of_class(&self, mut c: u32, m: &str, sid: usize, anywhere: bool) -> Option<(Expr, usize)> {
         if c == NONE {
             return None;
         }
@@ -957,21 +1015,33 @@ impl<'a> Compiler<'a> {
             let ci = &self.classes.list[c as usize];
             if ci.decl.static_props.iter().any(|d| matches!(d, Item::Decl(d) if d.names.iter().any(|x| x.name == *m))) {
                 let scope = self.class_scope(c);
-                // (of a parameterized class: in its scope; else `C$x` beside the class)
+                // (in the class's scope)
                 if matches!(self.scopes.get(scope).and_then(|sc| sc.syms.get(m)), Some(Sym::Sig(_))) {
-                    let n = if anywhere { format!("{}::{m}", ci.name) } else { m.clone() };
+                    let n = if anywhere { format!("{}::{m}", ci.name) } else { m.to_string() };
                     return Some((ExprKind::Ident(n).into(), if anywhere { sid } else { scope }));
-                }
-                let var = format!("{}${m}", ci.decl.name);
-                let parent = self.scopes.get(scope)?.parent?;
-                if self.scopes[parent].syms.contains_key(&var) {
-                    let n = if anywhere { format!("{}::{var}", self.scopes[parent].name) } else { var };
-                    return Some((ExprKind::Ident(n).into(), if anywhere { sid } else { parent }));
                 }
                 return None;
             }
             c = ci.base?;
         }
+    }
+
+    /// A select (`h.x[i]`, `h.x.m`) of a static property through a handle: the select of
+    /// the property's variable, by a name any scope resolves. None for any other expression.
+    pub(crate) fn static_root(&mut self, e: &Expr, sid: usize) -> Option<Expr> {
+        let b = |x: Expr| Box::new(x);
+        Some(match &e.kind {
+            ExprKind::Index(a, i) => ExprKind::Index(b(self.static_root(a, sid).or_else(|| self.static_via_handle(a, sid, true).map(|x| x.0))?), i.clone()),
+            ExprKind::Range(a, l, r) => ExprKind::Range(b(self.static_root(a, sid).or_else(|| self.static_via_handle(a, sid, true).map(|x| x.0))?), l.clone(), r.clone()),
+            ExprKind::IndexedRange(a, l, r, up) => {
+                ExprKind::IndexedRange(b(self.static_root(a, sid).or_else(|| self.static_via_handle(a, sid, true).map(|x| x.0))?), l.clone(), r.clone(), *up)
+            }
+            ExprKind::Member(a, m) if self.static_via_handle(e, sid, true).is_none() => {
+                ExprKind::Member(b(self.static_root(a, sid).or_else(|| self.static_via_handle(a, sid, true).map(|x| x.0))?), m.clone())
+            }
+            _ => return None,
+        }
+        .into())
     }
 
     /// `obj.f` naming a method of the object's class that is no property: a call without
@@ -1119,7 +1189,7 @@ impl<'a> Compiler<'a> {
                 if f.ret.is_none() {
                     return self.err(format!("'{m}' gives no value"));
                 }
-                let scope = self.class_scope(owner);
+                let scope = self.declared_scope(owner)?;
                 self.func_ret_type(f, scope).map(Some)
             }
             ExprKind::Member(b, m) => match self.handle_class(b, sid)? {
@@ -1167,7 +1237,7 @@ impl<'a> Compiler<'a> {
                 if f.ret.is_none() {
                     return self.err(format!("'{m}' gives no value"));
                 }
-                let scope = self.class_scope(owner);
+                let scope = self.declared_scope(owner)?;
                 self.func_ret_type(f, scope).map(Some)
             }
             _ => Ok(None),
@@ -1640,7 +1710,7 @@ impl<'a> Compiler<'a> {
             return None;
         }
         let c = self.class_of_scope(sid)?;
-        let found = if prop { self.prop(c, name).is_ok() } else { self.find_method(c, name).is_some() };
+        let found = if prop { self.classes.list[c as usize].props.iter().any(|p| p.name == name) } else { self.find_method(c, name).is_some() };
         found.then_some(c)
     }
 

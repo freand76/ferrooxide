@@ -2,20 +2,21 @@ module m ();
   // imports $unit
   var C c;
   initial begin
-    C$n = 5;
+    C.n = 5;
     c = new();
-    $display(C$n, C$n);
+    $display(c.n, C.n);
   end
 endmodule
 package $unit ();
   class C;
     var int id;
+    // static
+    var int n = 1;
     function automatic logic new;
       begin
-        C$n = (C$n + 1);
-        this.id = C$n;
+        n = (n + 1);
+        this.id = n;
       end
     endfunction
   endclass
-  var int C$n = 1;
 endpackage
