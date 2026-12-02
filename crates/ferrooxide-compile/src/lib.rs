@@ -31,7 +31,6 @@ pub use konst::Const;
 use ferrooxide_front::ast::*;
 use ferrooxide_front::Error;
 use ferrooxide_rt::{self as rt, Instr, Program, ProcClass, ProcDef, SigKind, SignalInfo, NONE};
-use ferrooxide_front::lower::SvType;
 use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 

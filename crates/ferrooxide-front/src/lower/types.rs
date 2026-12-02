@@ -1,12 +1,7 @@
-//! Data types: typedefs, declaration heads, parameter types, enum methods, array queries
-//! and casts.
-//!
-//! A type without a struct becomes the declaration's kind, sign and packed ranges; a type
-//! containing a struct is declared as one flat vector `[W-1:0]`. Declarations keep their type
-//! (`Decl::ty`): struct members (`ExprKind::Member`) and assignment patterns (`ExprKind::Pattern`)
-//! are resolved against it in elaboration. Enum constants become `localparam`s of the base
-//! type; `N'(e)` is `$__cast(N, 2, e)` (sign 0, 1 or 2: keep), `T'(e)` an `ExprKind::Cast`
-//! the compiler resolves.
+//! Data types as written for the compiler (`ast::DataType`, resolved by it), typedefs,
+//! declaration heads and parameter types. Of a type name the lowering keeps only what its
+//! own tables need (`TypeName`: classes, type parameters, the kind of type a forward
+//! typedef names).
 
 use super::Lower;
 use crate::ast::*;
@@ -14,33 +9,34 @@ use crate::syntax::tree as t;
 use crate::Result;
 use std::rc::Rc;
 
-#[derive(Clone, Debug)]
-pub struct SvType {
-    pub kind: NetKind,
-    pub signed: bool,
-    /// packed dimensions, outermost first; integer types have their implicit [n-1:0]
-    pub dims: Vec<Range>,
-    /// the element is a packed struct / union
-    pub fields: Option<Rc<Struct>>,
-    /// `int`, `integer`, `byte`, ...: declared without a range
-    pub int_kind: bool,
-    /// an enum: its constants in order
-    pub enum_names: Option<Rc<Vec<String>>>,
-    /// unpacked dimensions of a typedef (`typedef logic [7:0] T [4];`): a declaration of the
-    /// type is an array with these dimensions after its own
-    pub unpacked: Vec<Range>,
-    /// a typedef of a queue or dynamic array (`typedef int Q[$];`)
-    pub heap: Option<HeapKind>,
-    /// a variable whose elements are queues, dynamic or associative arrays of this kind
-    /// (`Declarator::inner`)
-    pub inner_heap: Option<HeapKind>,
-    /// a type parameter of this name (resolved per instance; `dims` are outer to it)
-    pub param: Option<String>,
-    /// a class: its name (the value is a 64-bit handle)
+/// What the lowering keeps of a type name (`Lower::types`): the kind of type, for forward
+/// typedefs and the names of classes and type parameters (the compiler resolves the type).
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct TypeName {
+    pub shape: Shape,
+    /// a class: its name
     pub class: Option<String>,
-    /// the type as written, for the compiler's own resolution (`FX_R4CHECK`; None: made by
-    /// the lowering)
-    pub dt: Written,
+    /// a type parameter (or `type(e)`)
+    pub param: bool,
+    /// a packed range is written in the type (`Decl::range_written` of an enum of it)
+    pub ranged: bool,
+}
+
+impl TypeName {
+    /// Class `name`.
+    pub fn class(name: &str) -> TypeName {
+        TypeName { class: Some(name.to_string()), ..Default::default() }
+    }
+}
+
+/// The kind of a named type the forward typedefs check (IEEE 1800-2017 6.18).
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub enum Shape {
+    Enum,
+    Struct,
+    Union,
+    #[default]
+    Other,
 }
 
 /// A package: its items (with those of the packages it imports) and its typedefs.
@@ -50,28 +46,13 @@ pub struct Package {
     pub vars: std::collections::HashSet<String>,
     /// its functions and tasks (in the package's own module)
     pub funcs: std::collections::HashSet<String>,
-    pub types: std::collections::HashMap<String, Rc<SvType>>,
+    pub types: std::collections::HashMap<String, Rc<TypeName>>,
     /// the names it declares (parameters, enum constants, variables, subroutines, types)
     pub names: std::collections::HashSet<String>,
     /// `export`ed names: name -> the package that declares it
     pub exports: std::collections::HashMap<String, String>,
     /// the classes it declares (for `extends P::C`)
     pub(crate) classes: std::collections::HashMap<String, Rc<super::class::ClassNames>>,
-}
-
-#[derive(Debug, Clone)]
-pub struct Struct {
-    pub union: bool,
-    /// `union tagged` (IEEE 1800-2017 7.3.2): the tag (the member's position, in the fewest
-    /// bits that hold it) above the widest member; each member is right-justified below it
-    pub tagged: bool,
-    /// `struct packed`: integral members only, the whole is a vector; an unpacked struct is
-    /// stored flat as well, but its members may be real or string
-    pub packed: bool,
-    pub fields: Vec<(String, SvType)>,
-    /// the default values of the members of an unpacked struct (IEEE 1800-2017 7.2.2), one
-    /// per member
-    pub defaults: Vec<Option<Expr>>,
 }
 
 /// The width of the tag of a tagged union with `n` members: the fewest bits that hold
@@ -118,140 +99,13 @@ fn bin(op: BinOp, a: Expr, b: Expr) -> Expr {
     ExprKind::Binary(op, Box::new(a), Box::new(b)).into()
 }
 
-pub(crate) fn add(a: Expr, b: Expr) -> Expr {
-    bin(BinOp::Add, a, b)
-}
 pub(crate) fn sub(a: Expr, b: Expr) -> Expr {
     bin(BinOp::Sub, a, b)
-}
-pub(crate) fn mul(a: Expr, b: Expr) -> Expr {
-    bin(BinOp::Mul, a, b)
-}
-
-/// `real` (as a data type: 64 bits wide).
-pub(crate) fn real_type() -> SvType {
-    let (kind, signed, iw) = builtin("real").unwrap();
-    SvType { int_kind: true, ..SvType::vector(kind, signed, vec![(num(iw.unwrap() as i64 - 1), num(0))]) }
-}
-
-/// Number of elements of a dimension [a:b].
-pub(crate) fn dim_size(r: &Range) -> Expr {
-    if let (Some(a), Some(b)) = (lit(&r.0), lit(&r.1)) {
-        return num((a - b).abs() + 1);
-    }
-    let ge = ExprKind::Binary(BinOp::Ge, Box::new(r.0.clone()), Box::new(r.1.clone()));
-    let d = ExprKind::Cond(Box::new(ge.into()), Box::new(sub(r.0.clone(), r.1.clone())), Box::new(sub(r.1.clone(), r.0.clone())));
-    add(d.into(), num(1))
-}
-
-impl SvType {
-    pub fn vector(kind: NetKind, signed: bool, dims: Vec<Range>) -> SvType {
-        SvType { kind, signed, dims, fields: None, int_kind: false, enum_names: None, unpacked: vec![], heap: None, inner_heap: None, param: None, class: None, dt: Written(None) }
-    }
-
-    /// A type of `kind` with packed dimensions `dims`; an integer kind without dimensions
-    /// has its implicit range.
-    pub fn flat(kind: NetKind, signed: bool, dims: Vec<Range>) -> SvType {
-        let iw = match kind {
-            NetKind::Integer => Some(32),
-            NetKind::Int(n) => Some(n),
-            NetKind::Time => Some(64),
-            _ => None,
-        };
-        match iw.filter(|_| dims.is_empty()) {
-            Some(w) => SvType { int_kind: true, ..SvType::vector(kind, signed, vec![(num(w as i64 - 1), num(0))]) },
-            None => SvType::vector(kind, signed, dims),
-        }
-    }
-
-    /// Width of one element after the packed dimensions.
-    pub fn leaf_width(&self) -> Expr {
-        if let Some(p) = &self.param {
-            // (of `type(e)`: the bits of that type)
-            if let Some(dt) = self.dt.as_ref().filter(|d| matches!(d.kind, TypeKind::TypeOf(_))) {
-                return ExprKind::SysCall("$bits".into(), vec![ExprKind::Type(dt.clone()).into()]).into();
-            }
-            return ExprKind::SysCall("$bits".into(), vec![ExprKind::Ident(p.clone()).into()]).into();
-        }
-        match &self.fields {
-            None => num(1),
-            Some(s) if s.tagged => {
-                let widest = s.fields.iter().map(|f| f.1.width()).reduce(|a, b| match (lit(&a), lit(&b)) {
-                    (Some(x), Some(y)) => num(x.max(y)),
-                    _ => ExprKind::Cond(Box::new(ExprKind::Binary(BinOp::Ge, Box::new(a.clone()), Box::new(b.clone())).into()), Box::new(a), Box::new(b)).into(),
-                });
-                add(num(tag_bits(s.fields.len()) as i64), widest.unwrap_or(num(0)))
-            }
-            Some(s) if s.union => s.fields.first().map_or(num(0), |f| f.1.width()),
-            Some(s) => s.fields.iter().fold(num(0), |acc, f| add(acc, f.1.width())),
-        }
-    }
-
-    /// Width of the dimensions from `from` on, times the element width.
-    pub fn width_from(&self, from: usize) -> Expr {
-        self.dims[from..].iter().fold(self.leaf_width(), |acc, d| mul(dim_size(d), acc))
-    }
-
-    pub fn width(&self) -> Expr {
-        self.width_from(0)
-    }
-
-    /// `$bits` of the type: the packed width times the unpacked dimensions.
-    pub fn bits(&self) -> Expr {
-        self.unpacked.iter().fold(self.width(), |acc, d| mul(dim_size(d), acc))
-    }
-
-    pub fn has_struct(&self) -> bool {
-        self.fields.is_some()
-    }
-
-    /// Declaration parts: kind, sign, range, further packed ranges.
-    pub fn decl_parts(&self) -> (NetKind, bool, Option<Range>, Vec<Range>) {
-        if self.has_struct() {
-            let kind = if self.kind == NetKind::Bit { NetKind::Bit } else { NetKind::Reg };
-            return (kind, self.signed, Some((sub(self.width(), num(1)), num(0))), vec![]);
-        }
-        (self.kind, self.signed, self.decl_range().cloned(), self.packed_rest().to_vec())
-    }
-
-    /// Without a struct: the first packed range (none for `int` & co., whose range is
-    /// implicit; a `wire integer` net has its [31:0]).
-    fn decl_range(&self) -> Option<&Range> {
-        if self.int_kind && self.kind != NetKind::Wire {
-            return None;
-        }
-        self.dims.first()
-    }
-
-    /// The packed dimensions after the first (none for a struct or an integer type).
-    pub fn packed_rest(&self) -> &[Range] {
-        if self.has_struct() || (self.int_kind && self.kind != NetKind::Wire) || self.dims.is_empty() {
-            return &[];
-        }
-        &self.dims[1..]
-    }
 }
 
 /// A declarator's unpacked dimensions, its queue, dynamic or associative dimension and
 /// those of its elements (`Declarator::dims`, `heap`, `inner`).
 pub(crate) type DeclDims = (Vec<Range>, Option<HeapKind>, Vec<HeapKind>);
-
-/// Builtin type keywords: (kind, signed, width of an integer type).
-pub(crate) fn builtin(s: &str) -> Option<(NetKind, bool, Option<u32>)> {
-    Some(match s {
-        "logic" | "reg" => (NetKind::Reg, false, None),
-        "bit" => (NetKind::Bit, false, None),
-        "int" => (NetKind::Int(32), true, Some(32)),
-        "integer" => (NetKind::Integer, true, Some(32)),
-        "byte" => (NetKind::Int(8), true, Some(8)),
-        "shortint" => (NetKind::Int(16), true, Some(16)),
-        "longint" => (NetKind::Int(64), true, Some(64)),
-        "time" => (NetKind::Time, false, Some(64)),
-        "real" | "realtime" => (NetKind::Real, true, Some(64)),
-        _ => return None,
-    })
-}
-
 
 /// `w - 1`, folded for literals.
 pub fn minus_one(w: Expr) -> Expr {
@@ -263,81 +117,14 @@ pub fn cast(width: Expr, e: Expr, sign: u64) -> Expr {
     ExprKind::SysCall("$__cast".into(), vec![width, ExprKind::Num(dec(sign)).into(), e]).into()
 }
 
-/// `n` -> `scope.n` for the names in `names`.
-/// `t` with names of class `from`'s scope (`from.P`, as `qualify_expr` writes them) naming
-/// specialization `to`'s instead.
-pub(crate) fn respec_type(t: &mut SvType, from: &str, to: &str) {
-    fn ex(e: &mut Expr, from: &str, to: &str) {
-        match &mut e.kind {
-            ExprKind::Hier(p) if p.len() == 2 && p[0] == from => p[0] = to.to_string(),
-            ExprKind::Index(a, b) | ExprKind::Binary(_, a, b) => {
-                ex(a, from, to);
-                ex(b, from, to);
-            }
-            ExprKind::Range(a, b, c) | ExprKind::IndexedRange(a, b, c, _) | ExprKind::Cond(a, b, c) => {
-                ex(a, from, to);
-                ex(b, from, to);
-                ex(c, from, to);
-            }
-            ExprKind::Unary(_, a) | ExprKind::Cast(_, a) => ex(a, from, to),
-            ExprKind::Concat(v) | ExprKind::Call(_, v) | ExprKind::SysCall(_, v) => v.iter_mut().for_each(|x| ex(x, from, to)),
-            ExprKind::Repl(a, v) => {
-                ex(a, from, to);
-                v.iter_mut().for_each(|x| ex(x, from, to));
-            }
-            _ => {}
-        }
-    }
-    for d in t.dims.iter_mut().chain(t.unpacked.iter_mut()) {
-        ex(&mut d.0, from, to);
-        ex(&mut d.1, from, to);
-    }
-    if let Some(f) = &mut t.fields {
-        let f = Rc::make_mut(f);
-        for (_, ft) in &mut f.fields {
-            respec_type(ft, from, to);
-        }
-    }
-}
-
-pub(crate) fn qualify_expr(e: &mut Expr, names: &std::collections::HashMap<String, String>) {
-    match &mut e.kind {
-        ExprKind::Ident(n) if names.contains_key(n.as_str()) => *e = ExprKind::Hier(vec![names[n.as_str()].clone(), n.clone()]).into(),
-        ExprKind::Index(a, b) => {
-            qualify_expr(a, names);
-            qualify_expr(b, names);
-        }
-        ExprKind::Range(a, b, c) | ExprKind::IndexedRange(a, b, c, _) | ExprKind::Cond(a, b, c) => {
-            qualify_expr(a, names);
-            qualify_expr(b, names);
-            qualify_expr(c, names);
-        }
-        ExprKind::Unary(_, a) | ExprKind::Cast(_, a) | ExprKind::IncDec { e: a, .. } => qualify_expr(a, names),
-        ExprKind::AssignExpr { lhs, rhs } => {
-            qualify_expr(lhs, names);
-            qualify_expr(rhs, names);
-        }
-        ExprKind::Binary(_, a, b) => {
-            qualify_expr(a, names);
-            qualify_expr(b, names);
-        }
-        ExprKind::Concat(v) | ExprKind::Call(_, v) | ExprKind::SysCall(_, v) => v.iter_mut().for_each(|x| qualify_expr(x, names)),
-        ExprKind::Repl(a, v) => {
-            qualify_expr(a, names);
-            v.iter_mut().for_each(|x| qualify_expr(x, names));
-        }
-        _ => {}
-    }
-}
-
 /// The type of a value parameter.
 #[derive(Clone)]
 pub(crate) struct PType {
     pub signed: bool,
     /// the declared type (None: the value's)
-    pub ty: Option<SvType>,
-    /// the type the lowering keeps for the name (members, methods, selects)
-    pub sv: Option<SvType>,
+    pub ty: Option<DataType>,
+    /// the lowering keeps the name as a variable's (`declare_var`)
+    pub sv: bool,
 }
 
 /// One step after a name: `.m`, `[i]`, `[a:b]`, `(args)`.
@@ -416,18 +203,11 @@ impl Lower {
             }
             [t::Dim::Assoc(None)] => Ok((vec![], Some(HeapKind::Assoc(None)))),
             [t::Dim::Assoc(Some(k))] => {
-                let kt = if matches!(k.kind, t::TypeKind::String) && k.packed.is_empty() {
-                    SvType { int_kind: true, ..SvType::vector(NetKind::String, false, vec![(num(63), num(0))]) }
-                } else {
-                    self.data_type_req(k)?
-                };
-                let kt = Rc::new(kt);
-                let dt = Rc::new(match matches!(k.kind, t::TypeKind::String) && k.packed.is_empty() {
+                let dt = match matches!(k.kind, t::TypeKind::String) && k.packed.is_empty() {
                     true => DataType::of(TypeKind::String, k.loc),
-                    false => DataType::of_sv(&kt, k.loc),
-                });
-                self.assoc_keys.insert(Rc::as_ptr(&dt) as usize, (dt.clone(), kt));
-                Ok((vec![], Some(HeapKind::Assoc(Some(dt)))))
+                    false => self.data_type_req(k)?,
+                };
+                Ok((vec![], Some(HeapKind::Assoc(Some(Rc::new(dt))))))
             }
             v if v.iter().any(heap) => self.unsupported(loc, "an array of queues or dynamic arrays"),
             v => Ok((self.dims(v, loc)?, None)),
@@ -459,93 +239,66 @@ impl Lower {
         }
     }
 
-    /// A data type, or None if it is none the old type tables know (implicit, string, ...).
-    pub(crate) fn data_type(&mut self, ty: &t::DataType) -> Result<Option<SvType>> {
+    /// A data type as written for the compiler, or None if it is none this handles
+    /// (implicit, string, ...).
+    pub(crate) fn data_type(&mut self, ty: &t::DataType) -> Result<Option<DataType>> {
+        Ok(self.data_type_name(ty)?.map(|x| x.0))
+    }
+
+    /// `data_type`, and what the lowering keeps of the type for a typedef of it.
+    pub(crate) fn data_type_name(&mut self, ty: &t::DataType) -> Result<Option<(DataType, TypeName)>> {
         match &ty.kind {
             t::TypeKind::Struct(st) => {
-                let signed = ty.signed.unwrap_or(false);
-                let mut fields = Vec::new();
-                let mut defaults = Vec::new();
-                let mut default_at = None;
                 let mut members = Vec::new();
                 for m in &st.members {
                     if m.rand.is_some() {
                         return self.unsupported(m.loc, "a rand struct member");
                     }
-                    let ft = match self.data_type(&m.ty)? {
-                        Some(ft) => ft,
+                    let mdt = match self.data_type(&m.ty)? {
+                        Some(d) => d,
                         // a void member of a tagged union: no value (0 bits)
-                        None if st.tagged && matches!(m.ty.kind, t::TypeKind::Void) && m.ty.packed.is_empty() => SvType {
-                            fields: Some(Rc::new(Struct { union: false, tagged: false, packed: true, fields: vec![], defaults: vec![] })),
-                            ..SvType::vector(NetKind::Bit, false, vec![])
-                        },
+                        None if st.tagged && matches!(m.ty.kind, t::TypeKind::Void) && m.ty.packed.is_empty() => DataType::of(TypeKind::Void, m.ty.loc),
                         // a string member: a 64-bit handle
-                        None if matches!(m.ty.kind, t::TypeKind::String) && m.ty.packed.is_empty() => {
-                            SvType { int_kind: true, ..SvType::vector(NetKind::String, false, vec![(num(63), num(0))]) }
-                        }
+                        None if matches!(m.ty.kind, t::TypeKind::String) && m.ty.packed.is_empty() => DataType::of(TypeKind::String, m.ty.loc),
                         None => return self.err(m.loc, "expected a member type"),
-                    };
-                    let mdt = match &*ft.dt {
-                        Some(d) => (**d).clone(),
-                        None => DataType { kind: if matches!(m.ty.kind, t::TypeKind::Void) { TypeKind::Void } else { TypeKind::String }, signed: None, packed: vec![], line: m.ty.loc },
                     };
                     for d in &m.decls {
                         // (IEEE 1800-2017 7.2.2: members of an unpacked struct only)
                         let default = match &d.init {
                             None => None,
                             Some(_) if st.packed || st.union => return self.err(d.loc, "a member of a packed struct or of a union cannot have a default value"),
-                            Some(e) => {
-                                default_at.get_or_insert(d.loc);
-                                Some(self.expr(e)?)
-                            }
+                            Some(e) => Some(self.expr(e)?),
                         };
-                        defaults.push(default.clone());
-                        let n = self.name(&d.name, d.loc);
-                        let mut member = StructMember { name: n.clone(), ty: mdt.clone(), dims: vec![], default, line: d.loc };
-                        if d.dims.is_empty() {
-                            members.push(member);
-                            fields.push((n, ft.clone()));
-                            continue;
+                        let name = self.name(&d.name, d.loc);
+                        let mut member = StructMember { name, ty: mdt.clone(), dims: vec![], default, line: d.loc };
+                        if !d.dims.is_empty() {
+                            // an array member of an unpacked struct
+                            if st.packed {
+                                return self.err(d.loc, "a member of a packed struct or union cannot be an unpacked array");
+                            }
+                            let (dims, heap) = self.unpacked_dims(&d.dims, d.loc)?;
+                            if heap.is_some() {
+                                return self.unsupported(d.loc, "a queue or dynamic array as a struct member");
+                            }
+                            member.dims = dims;
                         }
-                        // an array member of an unpacked struct: laid out as a packed array of
-                        // its elements (the same element order, left index first)
-                        if st.packed {
-                            return self.err(d.loc, "a member of a packed struct or union cannot be an unpacked array");
-                        }
-                        let (dims, heap) = self.unpacked_dims(&d.dims, d.loc)?;
-                        if heap.is_some() {
-                            return self.unsupported(d.loc, "a queue or dynamic array as a struct member");
-                        }
-                        member.dims = dims.clone();
                         members.push(member);
-                        let mut at = ft.clone();
-                        let mut outer = dims;
-                        at.int_kind = false;
-                        if at.fields.is_none() && at.dims.is_empty() {
-                            // (a scalar element: one bit)
-                            at.dims.push((num(0), num(0)));
-                        }
-                        outer.extend(at.dims);
-                        at.dims = outer;
-                        fields.push((n, at));
                     }
                 }
                 let dims = self.packed_dims(&ty.packed, ty.loc)?;
-                let kind = if fields.iter().all(|f| f.1.kind == NetKind::Bit) { NetKind::Bit } else { NetKind::Reg };
-                let dt = DataType { kind: TypeKind::Struct(Rc::new(StructType { union: st.union, tagged: st.tagged, packed: st.packed, members })), signed: ty.signed, packed: dims.clone(), line: ty.loc };
-                Ok(Some(SvType { kind, signed, dims, fields: Some(Rc::new(Struct { union: st.union, tagged: st.tagged, packed: st.packed, fields, defaults })), int_kind: false, enum_names: None, unpacked: vec![], heap: None, inner_heap: None, param: None, class: None, dt: Written(Some(Rc::new(dt))) }))
+                let dt = DataType { kind: TypeKind::Struct(Rc::new(StructType { union: st.union, tagged: st.tagged, packed: st.packed, members })), signed: ty.signed, packed: dims, line: ty.loc };
+                let shape = if st.union { Shape::Union } else { Shape::Struct };
+                Ok(Some((dt, TypeName { shape, ranged: true, ..Default::default() })))
             }
             t::TypeKind::Enum(et) => {
-                let int32 = |signed: bool| SvType { kind: NetKind::Int(32), signed, dims: vec![(num(31), num(0))], fields: None, int_kind: true, enum_names: None, unpacked: vec![], heap: None, inner_heap: None, param: None, class: None, dt: Written(None) };
-                let base = match &et.base {
-                    None => int32(true),
-                    Some(b) => match self.data_type(b)? {
-                        Some(t) => t,
-                        None if matches!(b.kind, t::TypeKind::Implicit) && b.packed.is_empty() => int32(b.signed.unwrap_or(true)),
+                let (base, base_ranged) = match &et.base {
+                    None => (None, false),
+                    Some(b) => match self.data_type_name(b)? {
+                        Some((d, n)) => (Some(d), n.ranged),
+                        None if matches!(b.kind, t::TypeKind::Implicit) && b.packed.is_empty() => (Some(DataType { kind: TypeKind::Implicit, signed: b.signed, packed: vec![], line: b.loc }), false),
                         None => return self.unsupported(b.loc, "this enum base type"),
                     },
                 };
-                let base_dt = et.base.as_ref().map(|b| base.dt.as_deref().cloned().unwrap_or(DataType { kind: TypeKind::Implicit, signed: b.signed, packed: vec![], line: b.loc }));
                 let mut names = Vec::new();
                 let mut items = Vec::new();
                 for it in &et.items {
@@ -584,38 +337,24 @@ impl Lower {
                         names.push(name);
                     }
                 }
-                let mut t = base;
-                let names = Rc::new(names);
-                let dt = DataType { kind: TypeKind::Enum(Rc::new(EnumType { base: base_dt, names: names.clone(), items })), signed: ty.signed, packed: vec![], line: ty.loc };
-                t.enum_names = Some(names);
                 // dimensions after the enum are outer to its base type's
-                let mut outer = self.packed_dims(&ty.packed, ty.loc)?;
-                *t.dt = Some(Rc::new(DataType { packed: outer.clone(), ..dt }));
-                if !outer.is_empty() {
-                    t.int_kind = false;
-                    outer.extend(t.dims);
-                    t.dims = outer;
-                }
-                Ok(Some(t))
+                let outer = self.packed_dims(&ty.packed, ty.loc)?;
+                let ranged = base_ranged || !outer.is_empty();
+                let dt = DataType { kind: TypeKind::Enum(Rc::new(EnumType { base, names: Rc::new(names), items })), signed: ty.signed, packed: outer, line: ty.loc };
+                Ok(Some((dt, TypeName { shape: Shape::Enum, ranged, ..Default::default() })))
             }
             t::TypeKind::Int(k) => {
-                let (kind, signed, iw) = builtin(int_name(*k)).unwrap();
-                let signed = ty.signed.unwrap_or(signed);
-                let mut dims = Vec::new();
-                if let Some(w) = iw {
-                    dims.push((num(w as i64 - 1), num(0)));
-                }
                 let packed = self.packed_dims(&ty.packed, ty.loc)?;
-                dims.extend(packed.iter().cloned());
+                // (an integer atom type has a range of its own, not written)
+                let ranged = !packed.is_empty() && matches!(k, t::IntKw::Logic | t::IntKw::Reg | t::IntKw::Bit);
                 let dt = DataType { kind: TypeKind::Int(*k), signed: ty.signed, packed, line: ty.loc };
-                Ok(Some(SvType { kind, signed, dims, fields: None, int_kind: iw.is_some(), enum_names: None, unpacked: vec![], heap: None, inner_heap: None, param: None, class: None, dt: Written(Some(Rc::new(dt))) }))
+                Ok(Some((dt, TypeName { ranged, ..Default::default() })))
             }
-            t::TypeKind::Real(_) => {
+            t::TypeKind::Real(k) => {
                 if !ty.packed.is_empty() {
                     return self.err(ty.loc, "a real type cannot have packed dimensions");
                 }
-                let t::TypeKind::Real(k) = &ty.kind else { unreachable!() };
-                Ok(Some(SvType { dt: Written(Some(Rc::new(DataType { kind: TypeKind::Real(*k), signed: None, packed: vec![], line: ty.loc }))), ..real_type() }))
+                Ok(Some((DataType::of(TypeKind::Real(*k), ty.loc), TypeName::default())))
             }
             // a handle of an interface instance (IEEE 1800-2017 25.9), typed like a class
             // handle of the pseudo class `virtual X` (the compiler's `Compiler::vif_class`);
@@ -624,8 +363,8 @@ impl Lower {
                 if params.is_some() {
                     return self.unsupported(ty.loc, "a virtual interface with parameter values");
                 }
-                let dt = DataType { kind: TypeKind::VirtualInterface(name.clone()), signed: None, packed: vec![], line: ty.loc };
-                Ok(Some(SvType { dt: Written(Some(Rc::new(dt))), ..(*super::Lower::class_type(&format!("virtual {name}"))).clone() }))
+                let dt = DataType::of(TypeKind::VirtualInterface(name.clone()), ty.loc);
+                Ok(Some((dt, TypeName::class(&format!("virtual {name}")))))
             }
             t::TypeKind::Named(n) => {
                 // `C #(..)`: a specialization of a parameterized class
@@ -652,31 +391,23 @@ impl Lower {
                 }
                 let named = |packed: Vec<Range>| {
                     let kind = spec.clone().unwrap_or_else(|| TypeKind::Named { scope: n.scopes.first().map(|s| s.name.clone()), name: n.name.clone() });
-                    Some(Rc::new(DataType { kind, signed: ty.signed, packed, line: ty.loc }))
+                    DataType { kind, signed: ty.signed, packed, line: ty.loc }
                 };
                 if let Some(s) = n.scopes.first() {
                     // `C::T`: a typedef of class C
-                    if let Some(t) = self.classes.get(&s.name).and_then(|c| c.types.get(&n.name)) {
-                        let mut t = (**t).clone();
-                        // of a specialization: the class's parameters are the specialization's
-                        if let Some((_, g)) = self.spec_of.iter().find(|(sp, _)| *sp == s.name) {
-                            let g = g.rsplit("::").next().unwrap_or(g).to_string();
-                            respec_type(&mut t, &g, &s.name);
-                        }
-                        t.signed = ty.signed.unwrap_or(t.signed);
+                    if let Some(t) = self.classes.get(&s.name).and_then(|c| c.types.get(&n.name)).cloned() {
                         if !ty.packed.is_empty() {
                             return self.unsupported(ty.loc, "packed dimensions after a class type");
                         }
-                        *t.dt = named(vec![]);
-                        return Ok(Some(t));
+                        return Ok(Some((named(vec![]), (*t).clone())));
                     }
                     // `C::T` in class C (an out-of-body method): a type parameter of C
                     if self.in_class.as_deref() == Some(s.name.as_str()) {
-                        if let Some(t) = self.classes.get(&s.name).and_then(|c| c.type_params.get(&n.name)) {
+                        if let Some(t) = self.classes.get(&s.name).and_then(|c| c.type_params.get(&n.name)).cloned() {
                             if !ty.packed.is_empty() {
                                 return self.unsupported(ty.loc, "packed dimensions after a type parameter of a class");
                             }
-                            return Ok(Some(SvType { dt: Written(named(vec![])), ..(**t).clone() }));
+                            return Ok(Some((named(vec![]), (*t).clone())));
                         }
                     }
                     // `pkg::T`: the package's type becomes visible here (inside `pkg` itself, its
@@ -688,11 +419,7 @@ impl Lower {
                         // a class of the package: named `P::C` for the compiler (visible
                         // where `P` is, e.g. as a type parameter's value in another package)
                         if let Some(c) = t.class.as_deref().filter(|c| !c.contains("::")) {
-                            let mut q = (**t).clone();
-                            q.class = Some(format!("{}::{c}", s.name));
-                            q.signed = ty.signed.unwrap_or(q.signed);
-                            *q.dt = named(vec![]);
-                            return Ok(Some(q));
+                            return Ok(Some((named(vec![]), TypeName::class(&format!("{}::{c}", s.name)))));
                         }
                         self.types.insert(n.name.clone(), t.clone());
                     }
@@ -711,33 +438,22 @@ impl Lower {
                         self.new_typedefs.truncate(k);
                     }
                 }
-                let Some(t) = self.types.get(&n.name).cloned() else { return Ok(None) };
-                let mut t = (*t).clone();
-                t.signed = ty.signed.unwrap_or(t.signed);
+                let Some(mut t) = self.types.get(&n.name).map(|t| (**t).clone()) else { return Ok(None) };
                 // dimensions after a type name are outer to the type's own
-                let mut outer = self.packed_dims(&ty.packed, ty.loc)?;
-                *t.dt = named(outer.clone());
-                if !outer.is_empty() {
-                    t.int_kind = false;
-                    outer.extend(t.dims);
-                    t.dims = outer;
-                }
-                Ok(Some(t))
+                let outer = self.packed_dims(&ty.packed, ty.loc)?;
+                t.ranged |= !outer.is_empty();
+                Ok(Some((named(outer), t)))
             }
             t::TypeKind::TypeOf(e) => {
                 if !ty.packed.is_empty() || ty.signed.is_some() {
                     return self.unsupported(ty.loc, "packed dimensions or a signing after type()");
                 }
                 match &e.kind {
-                    t::ExprKind::Type(dt) => self.data_type(dt),
-                    // (the type of an expression: the compiler's; here as a type parameter's,
-                    // known only in elaboration)
+                    t::ExprKind::Type(dt) => self.data_type_name(dt),
+                    // (the type of an expression: the compiler's)
                     _ => {
                         let x = self.expr(e)?;
-                        let mut t = SvType::vector(NetKind::Reg, false, vec![]);
-                        t.param = Some("type()".into());
-                        *t.dt = Some(Rc::new(DataType { kind: TypeKind::TypeOf(Box::new(x)), signed: None, packed: vec![], line: ty.loc }));
-                        Ok(Some(t))
+                        Ok(Some((DataType::of(TypeKind::TypeOf(Box::new(x)), ty.loc), TypeName { param: true, ..Default::default() })))
                     }
                 }
             }
@@ -745,15 +461,15 @@ impl Lower {
         }
     }
 
-
-    /// A data type that must resolve.
-    pub(crate) fn data_type_req(&mut self, ty: &t::DataType) -> Result<SvType> {
+    /// A data type that must be one `data_type` handles (or a string or chandle).
+    pub(crate) fn data_type_req(&mut self, ty: &t::DataType) -> Result<DataType> {
         match self.data_type(ty)? {
             Some(t) => Ok(t),
             None => match &ty.kind {
                 t::TypeKind::Named(n) => self.err(ty.loc, format!("unknown type '{}'", n.name)),
-                t::TypeKind::String if ty.packed.is_empty() => Ok(SvType { int_kind: true, ..SvType::vector(NetKind::String, false, vec![(num(63), num(0))]) }),
-                t::TypeKind::Chandle if ty.packed.is_empty() => Ok(SvType { int_kind: true, ..SvType::vector(NetKind::Int(64), false, vec![(num(63), num(0))]) }),
+                t::TypeKind::String if ty.packed.is_empty() => Ok(DataType::of(TypeKind::String, ty.loc)),
+                // (a 64-bit 2-state value)
+                t::TypeKind::Chandle if ty.packed.is_empty() => Ok(DataType::int(IntKw::Longint, Some(false), vec![], ty.loc)),
                 _ => self.unsupported(ty.loc, "this data type"),
             },
         }
@@ -780,9 +496,9 @@ impl Lower {
                 }
                 if let Some(t) = self.types.get(name) {
                     let (ok, what) = match kind {
-                        Some(Kw::Enum) => (t.enum_names.is_some(), "enum"),
-                        Some(Kw::Struct) => (t.fields.as_ref().is_some_and(|f| !f.union), "struct"),
-                        Some(Kw::Union) => (t.fields.as_ref().is_some_and(|f| f.union), "union"),
+                        Some(Kw::Enum) => (t.shape == Shape::Enum, "enum"),
+                        Some(Kw::Struct) => (t.shape == Shape::Struct, "struct"),
+                        Some(Kw::Union) => (t.shape == Shape::Union, "union"),
                         Some(Kw::Class) => (t.class.is_some(), "class"),
                         Some(_) => (false, "class"),
                         None => (true, ""),
@@ -798,69 +514,34 @@ impl Lower {
                 if self.early.contains(&(td as *const t::Typedef as usize)) {
                     return Ok(());
                 }
-                let mut t = if matches!(ty.kind, t::TypeKind::String) && ty.packed.is_empty() {
-                    let dt = DataType { kind: TypeKind::String, signed: None, packed: vec![], line: ty.loc };
-                    SvType { kind: NetKind::String, signed: false, dims: vec![], fields: None, int_kind: false, enum_names: None, unpacked: vec![], heap: None, inner_heap: None, param: None, class: None, dt: Written(Some(Rc::new(dt))) }
+                let (dt, t) = if matches!(ty.kind, t::TypeKind::String) && ty.packed.is_empty() {
+                    (DataType::of(TypeKind::String, ty.loc), TypeName::default())
                 } else {
-                    match self.data_type(ty)? {
+                    match self.data_type_name(ty)? {
                         Some(t) => t,
                         None => return self.err(*loc, "expected a type after typedef"),
                     }
                 };
-                if let Some(n) = &t.enum_names {
-                    super::set_enum_type_name(n, name);
+                if let TypeKind::Enum(e) = &dt.kind {
+                    super::set_enum_type_name(&e.names, name);
                 }
                 let name = self.name(name, *loc);
-                let mut item = Typedef { name: name.clone(), ty: t.dt.as_deref().cloned().unwrap_or(DataType { kind: TypeKind::Implicit, signed: None, packed: vec![], line: ty.loc }), dims: vec![], heap: vec![], line: *loc };
-                self.qualify_type(&mut t);
-                let (_, mut heaps) = self.unpacked_dims_all(dims, *loc)?;
+                let mut item = Typedef { name: name.clone(), ty: dt, dims: vec![], heap: vec![], line: *loc };
+                let (_, heaps) = self.unpacked_dims_all(dims, *loc)?;
                 if !heaps.is_empty() {
-                    item.heap = heaps.clone();
-                    self.new_typedefs.push(Rc::new(item));
-                    t.heap = Some(heaps.remove(0));
-                    t.inner_heap = heaps.pop();
-                    self.types.insert(name, Rc::new(t));
-                    return Ok(());
-                }
-                // (an array of elements of the named type: its own dimensions are outer to
-                // those of the type, IEEE 1800-2017 7.4.5)
-                for (k, d) in dims.iter().enumerate() {
-                    let mut r = self.dim(d, *loc)?;
-                    item.dims.push(r.clone());
-                    if let Some(names) = &self.type_scope {
-                        qualify_expr(&mut r.0, names);
-                        qualify_expr(&mut r.1, names);
+                    item.heap = heaps;
+                } else {
+                    // (an array of elements of the named type: its own dimensions are outer
+                    // to those of the type, IEEE 1800-2017 7.4.5)
+                    for d in dims {
+                        item.dims.push(self.dim(d, *loc)?);
                     }
-                    t.unpacked.insert(k, r);
                 }
                 self.new_typedefs.push(Rc::new(item));
                 self.types.insert(name, Rc::new(t));
                 Ok(())
             }
         }
-    }
-
-    /// Identifiers in the dimensions of a type declared in a package or at file scope that
-    /// name parameters of that scope, or names it imported, refer to them where they are
-    /// declared.
-    fn qualify_type(&self, t: &mut SvType) {
-        let Some(names) = &self.type_scope else { return };
-        if names.is_empty() {
-            return;
-        }
-        fn ty(t: &mut SvType, names: &std::collections::HashMap<String, String>) {
-            for d in t.dims.iter_mut().chain(t.unpacked.iter_mut()) {
-                qualify_expr(&mut d.0, names);
-                qualify_expr(&mut d.1, names);
-            }
-            if let Some(f) = &mut t.fields {
-                let f = Rc::make_mut(f);
-                for (_, ft) in &mut f.fields {
-                    ty(ft, names);
-                }
-            }
-        }
-        ty(t, names);
     }
 
     /// `name [= data_type]` of a type parameter; the name is a type from here on.
@@ -870,9 +551,7 @@ impl Lower {
             Some(d) => Some(self.written(d)?),
             None => None,
         };
-        let mut t = SvType::vector(NetKind::Reg, false, vec![]);
-        t.param = Some(name.clone());
-        self.types.insert(name.clone(), Rc::new(t));
+        self.types.insert(name.clone(), Rc::new(TypeName { param: true, ..Default::default() }));
         Ok(Item::TypeParam { local, name, default, line: loc })
     }
 
@@ -881,52 +560,39 @@ impl Lower {
         let svlike = self.is_sv_type(ty) || matches!(ty.kind, t::TypeKind::Int(t::IntKw::Byte | t::IntKw::Shortint | t::IntKw::Longint | t::IntKw::Time));
         if svlike {
             let t = self.data_type_req(ty)?;
-            return Ok(PType { signed: t.signed, ty: Some(t.clone()), sv: Some(t) });
+            return Ok(PType { signed: false, ty: Some(t), sv: true });
         }
-        let signed = ty.signed;
-        let int = |kind: NetKind, signed: bool| SvType { int_kind: true, ..SvType::vector(kind, signed, vec![(num(31), num(0))]) };
         let t = match &ty.kind {
             t::TypeKind::Implicit | t::TypeKind::Int(t::IntKw::Logic | t::IntKw::Bit | t::IntKw::Reg) => {
-                let kind = if matches!(ty.kind, t::TypeKind::Int(t::IntKw::Bit)) { NetKind::Bit } else { NetKind::Reg };
+                let k = if matches!(ty.kind, t::TypeKind::Int(t::IntKw::Bit)) { IntKw::Bit } else { IntKw::Logic };
                 let dims = self.packed_dims(&ty.packed, ty.loc)?;
-                let signed = signed == Some(true);
+                let signed = ty.signed == Some(true);
                 // `parameter P` / `parameter signed P`: the value's type
                 if dims.is_empty() && matches!(ty.kind, t::TypeKind::Implicit) {
-                    return Ok(PType { signed, ty: None, sv: None });
+                    return Ok(PType { signed, ty: None, sv: false });
                 }
-                // (several packed dimensions: the lowering keeps the type of the name)
-                let t = SvType::vector(kind, signed, dims);
-                let sv = (t.dims.len() > 1).then(|| t.clone());
-                return Ok(PType { signed, ty: Some(t), sv });
+                // (several packed dimensions: the lowering keeps the name)
+                let sv = dims.len() > 1;
+                return Ok(PType { signed, ty: Some(DataType::int(k, signed.then_some(true), dims, ty.loc)), sv });
             }
-            t::TypeKind::Int(t::IntKw::Integer) => int(NetKind::Integer, signed != Some(false)),
-            t::TypeKind::Int(t::IntKw::Int) => int(NetKind::Int(32), signed != Some(false)),
-            t::TypeKind::Real(_) => SvType::vector(NetKind::Real, true, vec![]),
-            t::TypeKind::String if ty.packed.is_empty() => {
-                // a string parameter (its value is the text, as a vector; typed `string`)
-                let st = SvType::vector(NetKind::String, false, vec![]);
-                return Ok(PType { signed: false, ty: Some(st.clone()), sv: Some(st) });
-            }
+            t::TypeKind::Int(k @ (t::IntKw::Integer | t::IntKw::Int)) => DataType::int(*k, ty.signed.filter(|s| !s), vec![], ty.loc),
+            t::TypeKind::Real(k) => DataType::of(TypeKind::Real(*k), ty.loc),
+            // a string parameter (its value is the text, as a vector; typed `string`)
+            t::TypeKind::String if ty.packed.is_empty() => return Ok(PType { signed: false, ty: Some(DataType::of(TypeKind::String, ty.loc)), sv: true }),
             _ => return self.unsupported(ty.loc, "a parameter of this type"),
         };
         if !ty.packed.is_empty() {
             return self.err(ty.loc, "packed dimensions after a type that has a width");
         }
-        Ok(PType { signed: t.signed && t.kind != NetKind::Real, ty: Some(t), sv: None })
+        let signed = matches!(t.kind, TypeKind::Int(_)) && ty.signed != Some(false);
+        Ok(PType { signed, ty: Some(t), sv: false })
     }
 
     /// One `name = value` of a value parameter; `port`: in a parameter port list.
     pub(crate) fn param_assign(&mut self, local: bool, port: bool, pt: &PType, d: &t::Declarator) -> Result<ParamDecl> {
         let name = self.name(&d.name, d.loc);
-        let dt = pt.ty.as_ref().map(|t| DataType::of_sv(&Rc::new(t.clone()), d.loc));
-        // a typedef's unpacked dimensions come after the declarator's
-        let mut pt = pt.clone();
-        let tdims = match pt.ty.as_mut() {
-            Some(t) if !t.unpacked.is_empty() && t.heap.is_none() => std::mem::take(&mut t.unpacked),
-            _ => Vec::new(),
-        };
-        let pt = &pt;
-        let mut unpacked = if d.dims.is_empty() {
+        let dt = pt.ty.clone();
+        let unpacked = if d.dims.is_empty() {
             Vec::new()
         } else {
             if pt.ty.is_none() {
@@ -937,8 +603,6 @@ impl Lower {
                 (_, Some(_)) => return self.unsupported(d.loc, "a queue or dynamic array parameter"),
             }
         };
-        let own = unpacked.clone();
-        unpacked.extend(tdims);
         // a parameter port may leave out its default (IEEE 1800 6.20.1); its instances must
         // override it
         let value = match &d.init {
@@ -947,9 +611,9 @@ impl Lower {
             None => return self.err(d.loc, format!("parameter '{name}' needs a value (only a parameter port may leave it out)")),
         };
         // (an array parameter is known with its element type, as an array variable)
-        self.decl_var = if unpacked.is_empty() { pt.sv.is_some() } else { pt.ty.is_some() };
+        self.decl_var = if unpacked.is_empty() { pt.sv } else { pt.ty.is_some() };
         self.declare_var(&name);
-        Ok(ParamDecl { local, spec: false, signed: pt.signed, ty: dt, unpacked: own, name, value, line: d.loc })
+        Ok(ParamDecl { local, spec: false, signed: pt.signed, ty: dt, unpacked, name, value, line: d.loc })
     }
 
     /// A module port declaration `dir [net] [var] ty`: an inout port is a net (IEEE 1800-2017
@@ -983,12 +647,14 @@ impl Lower {
         };
         if self.is_sv_type(ty) {
             let named = matches!(ty.kind, t::TypeKind::Named(_));
-            let t = self.data_type_req(ty)?;
-            let range_written = t.decl_parts().2.is_some() && !named;
+            let (dt, t) = match self.data_type_name(ty)? {
+                Some(x) => x,
+                None => (self.data_type_req(ty)?, TypeName::default()),
+            };
+            let range_written = t.ranged && !named;
             // (`wire T w`: a net of the type)
-            let is_net = t.kind == NetKind::Wire || net.is_some_and(|n| n != t::NetTypeKw::Interconnect);
-            let t = Rc::new(t);
-            let dt = Rc::new(DataType::of_sv(&t, ty.loc));
+            let is_net = net.is_some_and(|n| n != t::NetTypeKw::Interconnect);
+            let dt = Rc::new(dt);
             self.decl_var = true;
             let netk = net.map(net_type).unwrap_or_default();
             return Ok(Decl { dir, is_net, net: netk, explicit_kind: true, real_net: false, strength, delay, range_written, ty: dt, genvar: false, names: vec![], automatic: false, static_: false, konst: false, single: false, interconnect: false, line });
@@ -996,7 +662,6 @@ impl Lower {
         let mut kind = NetKind::Wire;
         let mut explicit_kind = false;
         let mut real_net = false;
-        let mut signed = false;
         let netk = match net {
             Some(t::NetTypeKw::Interconnect) => {
                 // (IEEE 1800-2017 6.6.8: a typeless net, only signing and packed dimensions)
@@ -1021,13 +686,10 @@ impl Lower {
                     // 4-state integer types (6.7.1): a vector net of their width
                     t::TypeKind::Int(k @ (t::IntKw::Integer | t::IntKw::Time)) if ty.packed.is_empty() => {
                         let integer = *k == t::IntKw::Integer;
-                        let w = if integer { 31 } else { 63 };
                         let signed = ty.signed.unwrap_or(integer);
                         let mut d = self.decl_head(dir, net, var, &t::DataType { kind: t::TypeKind::Implicit, signed: Some(signed), packed: vec![], loc: ty.loc }, None, None, loc)?;
                         d.strength = strength;
                         d.delay = delay;
-                        let mut t = SvType::vector(NetKind::Wire, signed, vec![(ExprKind::Num(dec(w)).into(), ExprKind::Num(dec(0)).into())]);
-                        t.int_kind = true;
                         self.decl_var = true;
                         d.ty = Rc::new(DataType { kind: TypeKind::Int(*k), signed: ty.signed, packed: vec![], line: ty.loc });
                         return Ok(d);
@@ -1063,16 +725,10 @@ impl Lower {
                 if let Some(k) = k {
                     kind = k;
                     explicit_kind = true;
-                    if matches!(k, NetKind::Integer | NetKind::Int(_)) {
-                        signed = !matches!(ty.kind, t::TypeKind::Chandle);
-                    }
                 }
                 NetType::Wire
             }
         };
-        if let Some(s) = ty.signed {
-            signed = s;
-        }
         if kind == NetKind::Real && !ty.packed.is_empty() {
             return self.err(ty.loc, "a real type cannot have packed dimensions");
         }
@@ -1086,19 +742,15 @@ impl Lower {
             t::TypeKind::Event => TypeKind::Event,
             _ => TypeKind::Implicit,
         };
-        let dt = Rc::new(DataType { kind: dt_kind, signed: ty.signed, packed: dims.clone(), line: ty.loc });
-        // the type (assignment patterns, $left & co., type(); none for an event)
-        let mut t = Rc::new(SvType::flat(kind, signed, dims));
-        match kind {
-            NetKind::Event => {}
-            _ => self.decl_var = true,
-        }
+        let dt = Rc::new(DataType { kind: dt_kind, signed: ty.signed, packed: dims, line: ty.loc });
+        // (an event is no variable of the lowering's tables)
+        self.decl_var = kind != NetKind::Event;
         // `var` without a type: a logic variable (not a net, also as a port)
         if var && kind == NetKind::Wire {
-            Rc::make_mut(&mut t).kind = NetKind::Reg;
+            kind = NetKind::Reg;
             explicit_kind = true;
         }
-        let is_net = t.kind == NetKind::Wire;
+        let is_net = kind == NetKind::Wire;
         Ok(Decl { dir, is_net, net: netk, explicit_kind, real_net, strength, delay, range_written, ty: dt, genvar: false, names: Vec::new(), automatic: false, static_: false, konst: false, single: false, interconnect: false, line })
     }
 

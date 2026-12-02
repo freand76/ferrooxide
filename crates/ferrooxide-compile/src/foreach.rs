@@ -35,9 +35,9 @@ fn index(a: &Expr, i: Expr) -> Expr {
 }
 
 /// An automatic variable for a loop.
-fn var_decl(kind: NetKind, signed: bool, range: Option<Range>, n: &str, line: Loc) -> Decl {
+fn var_decl(ty: DataType, n: &str, line: Loc) -> Decl {
     let names = vec![Declarator { name: n.to_string(), dims: vec![], heap: None, inner: vec![], init: None, line }];
-    Decl::var(DataType::of_sv(&Rc::new(SvType::flat(kind, signed, range.into_iter().collect())), line), names, true, line)
+    Decl::var(ty, names, true, line)
 }
 
 fn assign(n: &str, rhs: Expr, line: Loc) -> Stmt {
@@ -76,7 +76,7 @@ impl<'a> Compiler<'a> {
         };
         let inner = self.foreach_dims(&index(sub, ExprKind::Ident(v.clone()).into()), &index(probe, first), rest, body, line, sid)?;
         let var = || ident(v);
-        let int_decl = |n: &str| var_decl(NetKind::Int(32), true, None, n, line);
+        let int_decl = |n: &str| var_decl(DataType::int(IntKw::Int, None, vec![], line), n, line);
         let (decls, lp) = match dim {
             Dim::Fixed { left, right } => {
                 let (cmp, step) = if left >= right { (BinOp::Ge, BinOp::Sub) } else { (BinOp::Le, BinOp::Add) };
@@ -114,8 +114,8 @@ impl<'a> Compiler<'a> {
                         let names = vec![Declarator { name: v.to_string(), dims: vec![], heap: None, inner: vec![], init: None, line }];
                         Decl::var((*typed.unwrap()).clone(), names, true, line)
                     }
-                    rt::KeyKind::Str => var_decl(NetKind::String, false, None, v, line),
-                    rt::KeyKind::Int { w, signed } => var_decl(NetKind::Reg, signed, Some((num(w as i64 - 1), num(0))), v, line),
+                    rt::KeyKind::Str => var_decl(DataType::of(TypeKind::String, line), v, line),
+                    rt::KeyKind::Int { w, signed } => var_decl(DataType::int(IntKw::Logic, signed.then_some(true), vec![(num(w as i64 - 1), num(0))], line), v, line),
                 };
                 let lp = Stmt::For {
                     init: Box::new(assign(&ok, call("first"), line)),

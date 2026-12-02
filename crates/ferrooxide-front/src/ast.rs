@@ -138,50 +138,6 @@ impl DataType {
     pub fn of(kind: TypeKind, line: Loc) -> DataType {
         DataType { kind, signed: None, packed: vec![], line }
     }
-
-    /// The type as written of `t`: its own, that of a plain type (`of_kind`), else `t`
-    /// itself (`TypeKind::Resolved`).
-    pub fn of_sv(t: &std::rc::Rc<crate::lower::SvType>, line: Loc) -> DataType {
-        match &*t.dt {
-            Some(d) => (**d).clone(),
-            None => DataType::of_kind(t, line).unwrap_or_else(|| DataType::of(TypeKind::Resolved(t.clone()), line)),
-        }
-    }
-
-    /// The type as written of a plain type the lowering made (`SvType::flat`: a kind, sign
-    /// and packed dimensions); None for others.
-    pub fn of_kind(t: &crate::lower::SvType, line: Loc) -> Option<DataType> {
-        if t.fields.is_some() || t.param.is_some() || t.class.is_some() || t.enum_names.is_some() || !t.unpacked.is_empty() || t.heap.is_some() {
-            return None;
-        }
-        let k = |k| TypeKind::Int(k);
-        let (kind, packed) = match t.kind {
-            NetKind::Wire => (TypeKind::Implicit, t.dims.clone()),
-            NetKind::Reg => (k(IntKw::Logic), t.dims.clone()),
-            NetKind::Bit => (k(IntKw::Bit), t.dims.clone()),
-            NetKind::Real => (TypeKind::Real(RealKw::Real), vec![]),
-            NetKind::String => (TypeKind::String, vec![]),
-            NetKind::Event => (TypeKind::Event, vec![]),
-            // (an integer kind with a range of its own: a vector)
-            NetKind::Int(_) if !t.int_kind => (k(IntKw::Bit), t.dims.clone()),
-            NetKind::Integer | NetKind::Time if !t.int_kind => (k(IntKw::Logic), t.dims.clone()),
-            NetKind::Integer => (k(IntKw::Integer), vec![]),
-            NetKind::Time => (k(IntKw::Time), vec![]),
-            NetKind::Int(8) => (k(IntKw::Byte), vec![]),
-            NetKind::Int(16) => (k(IntKw::Shortint), vec![]),
-            NetKind::Int(32) => (k(IntKw::Int), vec![]),
-            NetKind::Int(64) => (k(IntKw::Longint), vec![]),
-            _ => return None,
-        };
-        // (signing where it is not the type's own)
-        let own = match &kind {
-            TypeKind::Int(k) => matches!(k, IntKw::Integer | IntKw::Int | IntKw::Byte | IntKw::Shortint | IntKw::Longint),
-            TypeKind::Implicit => false,
-            _ => t.signed,
-        };
-        let signed = (t.signed != own).then_some(t.signed);
-        Some(DataType { kind, signed, packed, line })
-    }
 }
 
 #[derive(Debug, Clone)]
@@ -207,10 +163,6 @@ pub enum TypeKind {
     VirtualInterface(String),
     /// `type(e)` of an expression (`type(data_type)` is that type)
     TypeOf(Box<Expr>),
-    /// a type the lowering resolved, without a form as written: the type of a variable or
-    /// expression (`$typename(x)`), a specialization's argument (with its form as written
-    /// inside, `SvType::dt`, tried first); until R4 slices 6 and 8
-    Resolved(std::rc::Rc<crate::lower::SvType>),
 }
 
 #[derive(Debug, Clone)]
@@ -331,31 +283,6 @@ impl Item {
             _ => {}
         }
         v
-    }
-}
-
-/// A type as written carried along with the lowering's resolved one (`SvType::dt`,
-/// `Decl::dt`; None: made by the lowering). Left out of `{:?}`, which serves as a key of
-/// types (class specializations by type parameter values).
-#[derive(Clone, Default)]
-pub struct Written(pub Option<std::rc::Rc<DataType>>);
-
-impl std::fmt::Debug for Written {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.write_str("_")
-    }
-}
-
-impl std::ops::Deref for Written {
-    type Target = Option<std::rc::Rc<DataType>>;
-    fn deref(&self) -> &Self::Target {
-        &self.0
-    }
-}
-
-impl std::ops::DerefMut for Written {
-    fn deref_mut(&mut self) -> &mut Self::Target {
-        &mut self.0
     }
 }
 

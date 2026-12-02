@@ -5,12 +5,9 @@
 //!
 //! `FX_R4CHECK=1` (`R4Check`) is the switch for comparing a computation the lowering still
 //! does with the compiler's before a slice of R4 moves it (`tests/r4check.py`). At the
-//! moment it reports each type the lowering resolved that reaches the compiler
-//! (`TypeKind::Resolved`, counted as differences): `$typename` of a variable or expression,
-//! whose type the lowering finds (until its variable table goes, R4 slice 6).
+//! moment it compares nothing: the lowering resolves no types.
 
 use crate::types::{Fields, Leaf, Packed, Type};
-use ferrooxide_front::lower::SvType;
 use crate::{Compiler, Sym, R};
 use ferrooxide_front::ast::*;
 use std::rc::Rc;
@@ -143,21 +140,6 @@ impl<'a> Compiler<'a> {
             x = self.scopes[k].parent;
         }
         None
-    }
-
-    /// `Resolved` of a type the lowering resolved (its dimensions numbers): a type
-    /// parameter's.
-    pub(crate) fn resolved_sv(&mut self, sv: &ferrooxide_front::lower::SvType, sid: usize) -> R<Resolved> {
-        // (an array or queue type: its element type and its dimensions)
-        let mut el = sv.clone();
-        el.unpacked.clear();
-        el.heap = None;
-        el.inner_heap = None;
-        let p = crate::types::packed_of(&el);
-        let ty = self.resolved_type(&el, sid)?;
-        let unpacked = self.eval_dims(&sv.unpacked, sid)?;
-        let heap = sv.heap.iter().chain(&sv.inner_heap).cloned().collect();
-        Ok(Resolved { ty, packed: p, unpacked, heap, param: false, origin: None, error: None })
     }
 
     /// Queue, dynamic or associative dimension `h` of a typedef in scope `ts`, its key type
@@ -398,15 +380,6 @@ impl<'a> Compiler<'a> {
                     None => return self.err(format!("unknown interface '{n}'")),
                 }
             }
-            TypeKind::Resolved(sv) => {
-                if self.r4.check {
-                    self.r4.compared += 1;
-                    self.r4.differ += 1;
-                    eprintln!("R4CHECK {}: a type the lowering resolved: {} (in {})", self.loc(), ferrooxide_front::dump::sv_type(sv), self.scopes[sid].name);
-                }
-                let sv = self.resolve_type(sv, sid)?;
-                self.resolved_sv(&sv, sid)?
-            }
             TypeKind::TypeOf(e) => self.typeof_resolved(e, sid)?,
         })
     }
@@ -557,7 +530,7 @@ impl<'a> Compiler<'a> {
     pub(crate) fn ret_array(&mut self, f: &SubroutineDecl, def_scope: usize) -> bool {
         let Some(dt) = &f.ret else { return false };
         // (a type name may name an array type: else no need to resolve)
-        if !matches!(dt.kind, TypeKind::Named { .. } | TypeKind::Resolved(_)) {
+        if !matches!(dt.kind, TypeKind::Named { .. }) {
             return false;
         }
         let line = self.line;
@@ -578,7 +551,6 @@ impl<'a> Compiler<'a> {
                 Named::Typedef(td, ts) => self.type_origin(&td.ty, ts),
                 Named::Param(p) => p.origin,
             },
-            TypeKind::Resolved(sv) => sv_origin(sv),
             TypeKind::SpecMember { class, name } => {
                 let named = DataType { kind: TypeKind::Named { scope: Some(self.class_ref_ro(class, sid)?), name: name.clone() }, ..t.clone() };
                 self.type_origin(&named, sid)
@@ -674,15 +646,6 @@ impl<'a> Compiler<'a> {
             init = Some(x);
         }
         Ok(std::borrow::Cow::Owned(Declarator { dims, heap, inner: heaps, init, ..dl.clone() }))
-    }
-}
-
-/// `type_origin` of a type the lowering resolved.
-fn sv_origin(sv: &ferrooxide_front::lower::SvType) -> Option<usize> {
-    match (&sv.fields, &sv.enum_names) {
-        (Some(f), _) => Some(Rc::as_ptr(f) as *const u8 as usize),
-        (None, Some(n)) => Some(Rc::as_ptr(n) as usize),
-        _ => None,
     }
 }
 
@@ -803,12 +766,6 @@ impl<'a> Compiler<'a> {
             && px.dims == py.dims
             && rx.unpacked == ry.unpacked)
     }
-
-    /// A type the lowering would have made of type parameter value `r` (for the uses of
-    /// `SvType` left: until R4 slice 4 removes them).
-    pub(crate) fn sv_of(&self, r: &Resolved) -> SvType {
-        sv_of_packed(&r.packed, &r.ty, r)
-    }
 }
 
 fn num_range((a, b): (i64, i64)) -> Range {
@@ -817,43 +774,4 @@ fn num_range((a, b): (i64, i64)) -> Range {
         if v < 0 { ExprKind::Unary(UnOp::Neg, Box::new(n.into())).into() } else { n.into() }
     };
     (num(a), num(b))
-}
-
-fn sv_of_packed(p: &Packed, ty: &Type, r: &Resolved) -> SvType {
-    let int = p.int_kind && p.fields.is_none() && p.dims.len() == 1;
-    let w = p.width() as u32;
-    let kind = match (ty, p.leaf) {
-        (Type::Real, _) | (_, Leaf::Real) => NetKind::Real,
-        (Type::Str, _) | (_, Leaf::Str) => NetKind::String,
-        (Type::Event, _) => NetKind::Event,
-        (Type::Class(_), _) => NetKind::Class,
-        _ if p.class.is_some() => NetKind::Class,
-        _ if int => match (p.two_state, w) {
-            (true, w) => NetKind::Int(w),
-            (false, 64) => NetKind::Time,
-            (false, _) => NetKind::Integer,
-        },
-        _ if p.two_state => NetKind::Bit,
-        _ => NetKind::Reg,
-    };
-    // (a real or string: no dimensions, except as a member of a struct: a 64-bit leaf)
-    let top = std::ptr::eq(p, &r.packed);
-    let atom = top && matches!(kind, NetKind::Real | NetKind::String | NetKind::Event);
-    let mut t = SvType::vector(kind, p.signed, if atom { vec![] } else { p.dims.iter().copied().map(num_range).collect() });
-    t.int_kind = int || (!atom && matches!(kind, NetKind::Class | NetKind::Real | NetKind::String));
-    t.enum_names = p.enum_names.clone();
-    t.class = p.class.clone();
-    if let Some(f) = &p.fields {
-        let fields = f.fields.iter().map(|(n, fp)| (n.clone(), sv_of_packed(fp, &Type::Vec { w: fp.width() as u32, signed: fp.signed }, r))).collect::<Vec<_>>();
-        let packed = f.fields.iter().all(|x| x.1.leaf == Leaf::Bits && x.1.class.is_none());
-        let defaults = vec![None; fields.len()];
-        t.fields = Some(Rc::new(ferrooxide_front::lower::Struct { union: f.union, tagged: f.tagged, packed, fields, defaults }));
-    }
-    if top {
-        t.unpacked = r.unpacked.iter().copied().map(num_range).collect();
-        let mut h = r.heap.iter().cloned();
-        t.heap = h.next();
-        t.inner_heap = h.next();
-    }
-    t
 }

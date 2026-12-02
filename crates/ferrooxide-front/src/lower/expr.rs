@@ -501,11 +501,9 @@ impl Lower {
         Ok(x)
     }
 
-    /// Type `dt` as written (the lowering's type resolves it now, for its own tables and to
-    /// report what it cannot handle).
+    /// Type `dt` as written for the compiler.
     pub(crate) fn written(&mut self, dt: &t::DataType) -> Result<Rc<DataType>> {
-        let t = Rc::new(self.data_type_req(dt)?);
-        Ok(Rc::new(DataType::of_sv(&t, dt.loc)))
+        Ok(Rc::new(self.data_type_req(dt)?))
     }
 
     fn arg_at(&mut self, e: &t::Expr) -> Result<Expr> {
@@ -552,7 +550,7 @@ impl Lower {
         if name == "$typename" {
             let [t::Arg::Pos(Some(a))] = args else { return self.err(loc, "$typename takes one argument") };
             let ty = match &a.kind {
-                t::ExprKind::Type(dt) => Rc::new(DataType::of_sv(&Rc::new(self.data_type_req(dt)?), loc)),
+                t::ExprKind::Type(dt) => Rc::new(self.data_type_req(dt)?),
                 // (of an expression: its type, `type(e)`)
                 _ => Rc::new(DataType { kind: TypeKind::TypeOf(Box::new(self.expr(a)?)), signed: None, packed: vec![], line: loc }),
             };

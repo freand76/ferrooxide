@@ -4,7 +4,8 @@
 //! through `this` (`ferrooxide-compile/src/this.rs`). A static property is a variable of the
 //! class's scope (`ClassDecl::static_props`); `C::p` names it as `C.p`.
 
-use super::{Lower, SvType};
+use super::types::TypeName;
+use super::Lower;
 use crate::ast::*;
 use crate::syntax::kw::Kw;
 use crate::syntax::tree as t;
@@ -18,11 +19,11 @@ use std::rc::Rc;
 #[derive(Debug, Default, Clone)]
 pub(crate) struct ClassNames {
     /// typedefs declared in the class (`C::T`)
-    pub types: HashMap<String, Rc<SvType>>,
+    pub types: HashMap<String, Rc<TypeName>>,
     /// parameters and enum constants declared in the class (`C::P`, `obj.P`)
     pub consts: HashSet<String>,
     /// type parameters of the class and its base classes (types in a derived class too)
-    pub type_params: HashMap<String, Rc<SvType>>,
+    pub type_params: HashMap<String, Rc<TypeName>>,
     /// a class declared later (`typedef class C;`) or a specialization of one: its names
     /// are not known yet
     pub later: bool,
@@ -394,9 +395,6 @@ impl Lower {
                 let before = self.types.clone();
                 let ntd = typedefs.len();
                 let mut v = Vec::new();
-                // constants in the class's types refer to the class's parameters (`C::W`)
-                let known: HashMap<String, String> = consts.iter().flat_map(LocalConst::names).chain(names.consts.iter().cloned()).map(|n| (n, name.clone())).collect();
-                let saved_scope = self.type_scope.replace(known);
                 let r = match i {
                     // a type parameter of the class body: nothing overrides it (a class is
                     // specialized through its parameter port list), so it names its type as
@@ -412,7 +410,6 @@ impl Lower {
                     })(),
                     _ => self.module_item(i, &items, &mut v),
                 };
-                self.type_scope = saved_scope;
                 r?;
                 // (a type parameter's default: its enum's constants are the class's)
                 let mut enums: Vec<Rc<EnumType>> = typedefs[ntd..].iter().flat_map(|td| td.ty.enums_vec()).collect();
@@ -697,7 +694,7 @@ impl Lower {
                     // `extends T`, T a type parameter (IEEE 1800-2017 8.25): the class it
                     // names is known per specialization (in the compiler); names of its
                     // members need `this.` or `super.` here
-                    if what == "base class" && n.params.is_none() && self.types.get(&n.name).is_some_and(|t| t.param.is_some()) {
+                    if what == "base class" && n.params.is_none() && self.types.get(&n.name).is_some_and(|t| t.param) {
                         return Ok((Rc::new(ClassNames { later: true, ..Default::default() }), n.name.clone()));
                     }
                     if self.types.get(&n.name).is_some_and(|t| t.class.is_some()) {
@@ -751,11 +748,8 @@ impl Lower {
         Ok(())
     }
 
-    /// The type of handles of class `name`.
-    pub(crate) fn class_type(name: &str) -> Rc<SvType> {
-        let mut ct = SvType::vector(NetKind::Class, false, vec![(super::types::num(63), super::types::num(0))]);
-        ct.int_kind = true;
-        ct.class = Some(name.to_string());
-        Rc::new(ct)
+    /// The type name of class `name`.
+    pub(crate) fn class_type(name: &str) -> Rc<TypeName> {
+        Rc::new(TypeName::class(name))
     }
 }

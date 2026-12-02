@@ -532,51 +532,6 @@ impl<'a> Compiler<'a> {
             }
         }
     }
-
-    /// A data type with its dimensions evaluated in scope `sid` (type parameters replaced by
-    /// their types there).
-    pub(crate) fn resolve_type(&mut self, t: &SvType, sid: usize) -> R<SvType> {
-        let lit = |v: i64| -> Expr {
-            let n = ExprKind::Num(ferrooxide_front::ast::dec(v.unsigned_abs()));
-            if v < 0 { ExprKind::Unary(UnOp::Neg, Box::new(n.into())).into() } else { n.into() }
-        };
-        let mut dims = Vec::new();
-        for (a, b) in &t.dims {
-            dims.push((lit(self.const_int(a, sid)?), lit(self.const_int(b, sid)?)));
-        }
-        let mut unpacked = Vec::new();
-        for (a, b) in &t.unpacked {
-            unpacked.push((lit(self.const_int(a, sid)?), lit(self.const_int(b, sid)?)));
-        }
-        if let Some(p) = &t.param {
-            let Some(Sym::Type(base)) = self.lookup(p, sid) else {
-                return self.err(format!("'{p}' is not a type"));
-            };
-            if let Some(e) = &base.error {
-                return self.err(e.to_string());
-            }
-            let mut r = self.sv_of(&base);
-            if !dims.is_empty() {
-                r.int_kind = false;
-                dims.extend(r.dims);
-                r.dims = dims;
-            }
-            unpacked.extend(r.unpacked);
-            r.unpacked = unpacked;
-            return Ok(r);
-        }
-        let mut r = t.clone();
-        r.dims = dims;
-        r.unpacked = unpacked;
-        if let Some(f) = &t.fields {
-            let mut f2 = (**f).clone();
-            for (_, ft) in &mut f2.fields {
-                *ft = self.resolve_type(ft, sid)?;
-            }
-            r.fields = Some(Rc::new(f2));
-        }
-        Ok(r)
-    }
 }
 
 /// Value `v` converted to parameter type `pt` (IEEE 1800-2017 6.20.2): its width and sign,

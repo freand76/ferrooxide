@@ -5,7 +5,6 @@
 //! move); SystemVerilog types appear as resolved by the parser.
 
 use crate::ast::*;
-use crate::lower::SvType;
 use std::fmt::Write;
 
 /// The modules in source order.
@@ -241,36 +240,6 @@ fn ranges(rs: &[Range]) -> String {
     rs.iter().map(range).collect()
 }
 
-pub fn sv_type(t: &SvType) -> String {
-    let mut s = format!("{:?}", t.kind).to_lowercase();
-    if t.signed {
-        s.push_str(" signed");
-    }
-    if let Some(p) = &t.param {
-        let _ = write!(s, " param {p}");
-    }
-    if let Some(f) = &t.fields {
-        if !f.packed {
-            s.push_str(" unpacked");
-        }
-        s.push_str(if f.tagged { " union tagged {" } else if f.union { " union {" } else { " struct {" });
-        for (n, ft) in &f.fields {
-            let _ = write!(s, " {} {n};", sv_type(ft));
-        }
-        s.push_str(" }");
-    }
-    if let Some(names) = &t.enum_names {
-        let _ = write!(s, " enum {{{}}}", names.join(", "));
-    }
-    if !t.dims.is_empty() && !t.int_kind {
-        let _ = write!(s, " {}", ranges(&t.dims));
-    }
-    if !t.unpacked.is_empty() {
-        let _ = write!(s, " unpacked {}", ranges(&t.unpacked));
-    }
-    s
-}
-
 /// A data type as written (`ast::DataType`).
 pub fn data_type(t: &DataType) -> String {
     let mut s = match &t.kind {
@@ -317,7 +286,6 @@ pub fn data_type(t: &DataType) -> String {
         }
         TypeKind::VirtualInterface(n) => format!("virtual {n}"),
         TypeKind::TypeOf(e) => format!("type({})", expr(e)),
-        TypeKind::Resolved(t) => sv_type(t),
     };
     match t.signed {
         Some(true) => s.push_str(" signed"),

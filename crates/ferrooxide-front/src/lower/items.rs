@@ -2,7 +2,6 @@
 //! instances and gates, generate constructs, specify blocks.
 
 use super::{item_loc, item_what, Lower};
-use super::SvType;
 use crate::ast::*;
 
 use crate::syntax::kw::Kw;
@@ -538,46 +537,42 @@ impl Lower {
         };
         // the return type, and the type the lowering knows the result variable by (none for a
         // builtin type with at most one range)
-        let mut ret_ty = SvType::vector(if is_task { NetKind::Int(0) } else { NetKind::Reg }, false, vec![]);
-        let mut ret_type = None;
+        // (None: a task or a void function; a function without a return type: a scalar)
+        let mut ret = (!is_task).then(|| DataType::int(t::IntKw::Logic, None, vec![], s.loc));
+        let mut ret_var = false;
         if let Some(rt) = &s.ret {
-            let sv = matches!(rt.kind, t::TypeKind::Struct(_) | t::TypeKind::Enum(_) | t::TypeKind::Named(_));
-            if sv {
-                ret_ty = self.data_type_req(rt)?;
-                ret_type = Some(std::rc::Rc::new(ret_ty.clone()));
+            if matches!(rt.kind, t::TypeKind::Struct(_) | t::TypeKind::Enum(_) | t::TypeKind::Named(_)) {
+                ret = Some(self.data_type_req(rt)?);
+                ret_var = true;
             } else {
-                let signed = rt.signed == Some(true);
-                let int = |k: NetKind| SvType::flat(k, rt.signed != Some(false), vec![]);
-                ret_ty = match &rt.kind {
-                    t::TypeKind::Void => SvType::vector(NetKind::Int(0), false, vec![]),
-                    t::TypeKind::Implicit | t::TypeKind::Int(t::IntKw::Logic | t::IntKw::Reg) => SvType::vector(NetKind::Reg, signed, vec![]),
-                    t::TypeKind::Int(t::IntKw::Bit) => SvType::vector(NetKind::Bit, signed, vec![]),
-                    t::TypeKind::Int(t::IntKw::Integer) => int(NetKind::Integer),
-                    t::TypeKind::Int(t::IntKw::Int) => int(NetKind::Int(32)),
-                    t::TypeKind::Int(t::IntKw::Byte) => int(NetKind::Int(8)),
-                    t::TypeKind::Int(t::IntKw::Shortint) => int(NetKind::Int(16)),
-                    t::TypeKind::Int(t::IntKw::Longint) => int(NetKind::Int(64)),
-                    t::TypeKind::Int(t::IntKw::Time) => SvType::flat(NetKind::Time, signed, vec![]),
-                    t::TypeKind::Real(_) => SvType::vector(NetKind::Real, signed, vec![]),
-                    t::TypeKind::String => SvType::vector(NetKind::String, signed, vec![]),
+                let int = |k: t::IntKw| DataType::int(k, rt.signed.filter(|s| !s), vec![], rt.loc);
+                let vector = |k: t::IntKw| DataType::int(k, rt.signed.filter(|s| *s), vec![], rt.loc);
+                ret = match &rt.kind {
+                    t::TypeKind::Void => None,
+                    t::TypeKind::Implicit | t::TypeKind::Int(t::IntKw::Logic | t::IntKw::Reg) => Some(vector(t::IntKw::Logic)),
+                    t::TypeKind::Int(t::IntKw::Bit) => Some(vector(t::IntKw::Bit)),
+                    t::TypeKind::Int(k @ (t::IntKw::Integer | t::IntKw::Int | t::IntKw::Byte | t::IntKw::Shortint | t::IntKw::Longint)) => Some(int(*k)),
+                    t::TypeKind::Int(t::IntKw::Time) => Some(DataType::int(t::IntKw::Time, rt.signed.filter(|s| *s), vec![], rt.loc)),
+                    t::TypeKind::Real(k) => Some(DataType::of(TypeKind::Real(*k), rt.loc)),
+                    t::TypeKind::String => Some(DataType::of(TypeKind::String, rt.loc)),
                     // a chandle: a 64-bit 2-state value (see `decl_head`)
-                    t::TypeKind::Chandle => SvType::vector(NetKind::Bit, signed, vec![(super::types::num(63), super::types::num(0))]),
+                    t::TypeKind::Chandle => Some(DataType::int(t::IntKw::Bit, rt.signed.filter(|s| *s), vec![(super::types::num(63), super::types::num(0))], rt.loc)),
                     _ => return self.unsupported(rt.loc, "this return type"),
                 };
                 if !rt.packed.is_empty() {
-                    if !ret_ty.dims.is_empty() || !matches!(ret_ty.kind, NetKind::Reg | NetKind::Bit) {
-                        return self.err(rt.loc, "packed dimensions after a return type that has a width");
+                    match &mut ret {
+                        Some(DataType { kind: TypeKind::Int(t::IntKw::Logic | t::IntKw::Bit), packed, .. }) if packed.is_empty() => {
+                            *packed = self.dims(&rt.packed, rt.loc)?;
+                        }
+                        _ => return self.err(rt.loc, "packed dimensions after a return type that has a width"),
                     }
-                    ret_ty.dims = self.dims(&rt.packed, rt.loc)?;
-                    if rt.packed.len() > 1 {
-                        ret_type = Some(std::rc::Rc::new(ret_ty.clone()));
-                    }
+                    ret_var = rt.packed.len() > 1;
                 }
             }
         }
         let name = if method && s.name.name == "new" { s.name.name.clone() } else { self.name(&s.name.name, s.name.loc) };
         // the function's own name is its result variable
-        self.decl_var = ret_type.is_some();
+        self.decl_var = ret_var;
         self.declare_var(&name);
         let mut decls = Vec::new();
         // `ref` ports: passed in and out (`Inout`), checked by the compiler; `const ref`: in
@@ -683,7 +678,7 @@ impl Lower {
         let written = decls.clone();
         let (decls, scalar_vec_ports) = super::merge_port_types(decls);
         let decls_written = if decls.len() != written.len() || decls.iter().zip(&written).any(|(a, b)| a.names.len() != b.names.len()) { written } else { Vec::new() };
-        let ret = (ret_ty.kind != NetKind::Int(0)).then(|| DataType::of_sv(&std::rc::Rc::new(ret_ty), line));
+
         Ok(SubroutineDecl { name, is_task, automatic, ret, decls, refs, scalar_vec_ports, decls_written, params, typedefs, body, line })
     }
 }

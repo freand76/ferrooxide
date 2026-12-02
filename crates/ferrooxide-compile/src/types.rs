@@ -429,25 +429,6 @@ impl<'a> Compiler<'a> {
     }
 }
 
-impl<'a> Compiler<'a> {
-    /// The `Type` of a value of resolved type `r` (no type parameters left) in scope `sid`.
-    pub(crate) fn resolved_type(&mut self, r: &SvType, sid: usize) -> R<Type> {
-        if !r.unpacked.is_empty() || r.heap.is_some() || r.param.is_some() {
-            return self.err("an array or queue type given by a type parameter is not supported here");
-        }
-        Ok(match r.kind {
-            NetKind::Real => Type::Real,
-            NetKind::String => Type::Str,
-            NetKind::Event => return self.err("an event type given by a type parameter is not supported here"),
-            NetKind::Class => match r.class.as_deref().and_then(|n| self.find_class(n, sid)) {
-                Some(c) => Type::Class(c),
-                None => return self.err(format!("unknown class '{}' of a type parameter", r.class.as_deref().unwrap_or(""))),
-            },
-            _ => Type::vec(packed_of(r).width() as u32, r.signed),
-        })
-    }
-}
-
 /// A packed type with its layout, for struct members and assignment patterns: dimensions
 /// evaluated, type parameters replaced.
 #[derive(Clone, Debug)]
@@ -560,24 +541,6 @@ impl Packed {
             Leaf::Bits => fill("x"),
         }
     }
-}
-
-/// The layout of a type from `resolve_type` (its dimensions are numbers).
-pub(crate) fn packed_of(t: &SvType) -> Packed {
-    let dims = t.dims.iter().map(|(a, b)| (lit(a).unwrap_or(0), lit(b).unwrap_or(0))).collect();
-    let fields = t.fields.as_ref().map(|f| {
-        Rc::new(Fields { union: f.union, tagged: f.tagged, packed: f.packed, fields: f.fields.iter().map(|(n, ft)| (n.clone(), packed_of(ft))).collect(), defaults: f.defaults.clone() })
-    });
-    let leaf = match t.kind {
-        NetKind::Real => Leaf::Real,
-        NetKind::String => Leaf::Str,
-        _ => Leaf::Bits,
-    };
-    let two_state = match &fields {
-        Some(f) => f.fields.iter().all(|x| x.1.two_state),
-        None => matches!(t.kind, NetKind::Bit | NetKind::Int(_) | NetKind::Real | NetKind::String | NetKind::Class),
-    };
-    Packed { dims, signed: t.signed, int_kind: t.int_kind, fields, leaf, enum_names: t.enum_names.clone(), class: t.class.clone(), two_state }
 }
 
 /// The bit offsets of the real and string members in a value of type `t` at `off`.

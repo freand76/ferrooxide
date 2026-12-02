@@ -191,9 +191,13 @@ machinery must not assume static targets only (A3).
       takes no `SvType` but through `TypeKind::Resolved`, which only the lowering's types
       of a variable or expression (`$typename(x)`) still use
       (`FX_R4CHECK` reports each that reaches the compiler: only `$typename` in the suite
-      and sv-tests). Left for slices 6 and 8: deleting `SvType` and the lowering's type
-      code (it still resolves every type for its own tables), and with it
-      typedef_test_25.
+      and sv-tests). `SvType` DONE 2026-12-03: the lowering resolves no type; it writes
+      every type as written (`data_type`) and keeps of a type name only what its tables
+      need (`TypeName`: class, type parameter, enum/struct/union for forward typedefs).
+      The checks that need a resolved type (packed struct members, enum base types, keys,
+      nets of class type, arrays of queue typedefs) are the compiler's; `TypeKind::
+      Resolved`, `Written` and the compiler's bridges (`resolve_type`, `sv_of`) are gone.
+      Left: typedef_test_25.
    5. **Enums in the compiler.** The constants are declared by the compiler when the
       typedef or declaration with the enum type is elaborated (in that scope; `p::C`,
       inherited ones in classes); the lowering's generated `localparam`s and `pending`
@@ -264,7 +268,7 @@ machinery must not assume static targets only (A3).
       (`class_member_ro`), checks 8.25.1 (a parameterized class's name needs parameter
       values outside it; inside, it is the own specialization: `own_class`), and names
       static properties used as variables (`C::q.size()`, `foreach (C::a[i])`) by their
-      variables (`statics_stmt`). Left: the lowering's `ClassNames` (types, constants,
+      variables (`statics_stmt`). Left: the lowering's `ClassNames` (type names, constants,
       interface class conflicts, pure constraints), `in_class`, `extern_bodies`.
       Dotted names DONE 2026-12-02: the compiler gives `a.b.c`, `a.b.f(..)` and `C::x`
       their meaning (`names.rs`: members of a variable or struct parameter from the

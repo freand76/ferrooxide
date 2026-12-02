@@ -17,7 +17,7 @@ mod stmt;
 mod types;
 
 use crate::ast::*;
-pub use types::{minus_one, tag_bits, Package, Struct, SvType};
+pub use types::{minus_one, tag_bits, Package};
 use crate::syntax::kw::Kw;
 use crate::syntax::tree as t;
 use crate::{Error, Options, Result};
@@ -33,12 +33,11 @@ pub(crate) struct Lower {
     /// the lowering's own type of each associative array key type (by the key's address;
     /// the key is kept alive here): for the members and methods of a `foreach` loop
     /// variable of a struct, class or enum key (until the lowering's variable table goes)
-    assoc_keys: HashMap<usize, (Rc<DataType>, Rc<SvType>)>,
     unconnected_drive: Option<bool>,
     /// counter for names of unnamed instances (per file)
     unnamed: u32,
     /// typedefs in scope (file scope and packages carry over to the next file)
-    types: HashMap<String, Rc<SvType>>,
+    types: HashMap<String, Rc<types::TypeName>>,
     /// declared names of the current module with their type and unpacked dimensions
     vars: HashSet<String>,
     /// the data type of the declaration being lowered
@@ -73,8 +72,6 @@ pub(crate) struct Lower {
     /// `timeunit` / `timeprecision` at file scope and in the current module
     file_tu: (Option<i32>, Option<i32>),
     local_tu: (Option<i32>, Option<i32>),
-    /// in a package or file-scope items: the scope's name and its parameters
-    type_scope: Option<HashMap<String, String>>,
     /// modules made for packages (added after the file's modules)
     pkg_modules: Vec<Module>,
     /// names that are keywords of the active keyword set, until the next module ends
@@ -206,7 +203,6 @@ impl Lower {
             timescale: None,
             default_nettype: None,
             nettypes: HashMap::new(),
-            assoc_keys: HashMap::new(),
             unconnected_drive: None,
             unnamed: 0,
             types: HashMap::new(),
@@ -227,7 +223,6 @@ impl Lower {
             unit_name: "$unit".into(),
             file_tu: (None, None),
             local_tu: (None, None),
-            type_scope: None,
             pkg_modules: Vec::new(),
             kw_names: Vec::new(),
             keywords: Vec::new(),
@@ -385,23 +380,8 @@ impl Lower {
     /// Typedefs, parameters, functions and tasks at file scope: types refer to the
     /// file scope's parameters; subroutines run in the `$unit` scope.
     fn unit_scoped(&mut self, it: &t::Item, rest: &[&t::Item]) -> Result<()> {
-        let names = self
-            .unit_items
-            .iter()
-            .flat_map(|i| {
-                let mut v: Vec<String> = i.enum_names().into_iter().map(|x| x.0).collect();
-                if let Item::Param(p) = i {
-                    v.push(p.name.clone());
-                }
-                v
-            })
-            .map(|n| (n, self.unit_name.clone()))
-            .collect();
-        self.type_scope = Some(names);
         let mut v = Vec::new();
-        let r = self.module_item(it, rest, &mut v);
-        self.type_scope = None;
-        r?;
+        self.module_item(it, rest, &mut v)?;
         for it in v {
             if matches!(it, Item::Subroutine(_)) {
                 self.unit_vars.push(it);
@@ -937,28 +917,15 @@ impl Lower {
         let saved_pkgs = std::mem::take(&mut self.mod_pkgs);
         let saved_vars = std::mem::take(&mut self.vars);
         let saved_tu = std::mem::take(&mut self.local_tu);
-        let saved_scope = self.type_scope.replace(Default::default());
         let saved_ctx = self.pkg_ctx.replace(PkgCtx { name: name.clone(), ..Default::default() });
         let saved_classes = self.classes.clone();
         let saved_specs = std::mem::take(&mut self.specs);
         let mut own = Vec::new();
         let refs: Vec<&t::Item> = p.items.iter().collect();
         for (k, it) in refs.iter().enumerate() {
-            let n = own.len();
             self.module_item(it, &refs[k + 1..], &mut own)?;
-            let mut new_params: Vec<String> = Vec::new();
-            for i in &own[n..] {
-                new_params.extend(i.enum_names().into_iter().map(|x| x.0));
-                if let Item::Param(p) = i {
-                    new_params.push(p.name.clone());
-                }
-            }
-            if let Some(names) = &mut self.type_scope {
-                names.extend(new_params.into_iter().map(|p| (p, name.clone())));
-            }
         }
         own.extend(std::mem::replace(&mut self.specs, saved_specs).into_iter().map(Item::SpecUse));
-        self.type_scope = saved_scope;
         let ctx = std::mem::replace(&mut self.pkg_ctx, saved_ctx).unwrap_or_default();
         // the package's typedefs: those added while lowering it
         let mut types = HashMap::new();
@@ -1148,19 +1115,6 @@ impl Lower {
                         self.vars.insert(n.clone());
                         if file_scope {
                             self.unit_var_types.insert(n.clone());
-                        }
-                    }
-                }
-            }
-            // (in a package: its types' dimensions may use the imported names)
-            if self.pkg_ctx.is_some() {
-                if let Some(names) = &mut self.type_scope {
-                    match &im.name {
-                        Some(n) => _ = names.insert(n.clone(), pkg.clone()),
-                        None => {
-                            for n in &p.names {
-                                names.entry(n.clone()).or_insert_with(|| pkg.clone());
-                            }
                         }
                     }
                 }
