@@ -123,7 +123,7 @@ impl<'a> Compiler<'a> {
                 (vec![kd, int_decl(&ok)], lp)
             }
         };
-        Ok(Stmt::Block { name: None, decls, imports: vec![], params: vec![], stmts: vec![lp], fork: None })
+        Ok(Stmt::Block { name: None, decls, imports: vec![], params: vec![], typedefs: vec![], stmts: vec![lp], fork: None })
     }
 
     /// The struct or class key type of the associative array property `e` (`obj.p`), if it

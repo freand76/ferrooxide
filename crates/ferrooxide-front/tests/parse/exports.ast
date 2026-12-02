@@ -5,6 +5,7 @@ module m ();
     n = x;
 endmodule
 package p1 ();
+  typedef logic[3:0] nib_t;
   integer signed x = 1;
 endpackage
 package p2 ();

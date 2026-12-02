@@ -15,6 +15,7 @@ mod heap;
 mod konst;
 mod lint;
 mod random;
+mod resolve;
 mod stmt;
 mod strings;
 mod types;
@@ -76,6 +77,8 @@ pub(crate) struct Scope<'a> {
     pub name: String,
     pub parent: Option<usize>,
     pub syms: HashMap<String, Sym>,
+    /// the typedefs declared here (`Compiler::resolve_dt`)
+    pub typedefs: HashMap<String, Rc<ferrooxide_front::ast::Typedef>>,
     pub children: HashMap<String, usize>,
     pub funcs: HashMap<String, &'a SubroutineDecl>,
     /// declared [msb:lsb] of parameters with a range (for bit and part selects)
@@ -204,6 +207,8 @@ pub struct Compiler<'a> {
     pub(crate) sigs: Sigs,
     pub(crate) classes: class::Classes<'a>,
     pub(crate) enums: enums::Enums,
+    /// `FX_R4CHECK`: the compiler's type resolution compared with the lowering's
+    pub(crate) r4: resolve::R4Check,
 }
 
 /// The module hierarchy: modules, instance scopes, packages, defparams.
@@ -571,6 +576,9 @@ pub fn compile_dialect(
     for m in &c.diag.elab_msgs {
         eprintln!("{m}");
     }
+    if c.r4.check {
+        eprintln!("R4CHECK: {} declarations compared, {} differ", c.r4.compared, c.r4.differ);
+    }
     if let Some((file, line)) = c.diag.elab_errors.first() {
         let n = c.diag.elab_errors.len();
         return Err(Error::at(format!("{n} error(s) during elaboration ($error / $fatal)"), *line, file));
@@ -648,6 +656,7 @@ impl<'a> Compiler<'a> {
                 ..Default::default()
             },
             diag: Diag::default(),
+            r4: resolve::R4Check { check: std::env::var_os("FX_R4CHECK").is_some_and(|v| v != "0"), ..Default::default() },
             code: Code {
                 job_scope: usize::MAX,
                 ..Default::default()
@@ -827,6 +836,7 @@ impl<'a> Compiler<'a> {
             name,
             parent,
             syms: HashMap::new(),
+            typedefs: HashMap::new(),
             children: HashMap::new(),
             funcs: HashMap::new(),
             param_ranges: HashMap::new(),

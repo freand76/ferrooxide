@@ -310,7 +310,7 @@ impl<'a> Compiler<'a> {
             let (c, cw) = self.truth(&any, sid)?;
             self.emit(Instr::Jz { c, w: cw, to: top_pc });
             self.emit(Instr::Assert(rt::AssertOp::Reactive));
-            let body = Stmt::Block { name: a.label.clone(), decls: vec![], imports: vec![], params: vec![], stmts: actions, fork: None };
+            let body = Stmt::Block { name: a.label.clone(), decls: vec![], imports: vec![], params: vec![], typedefs: vec![], stmts: actions, fork: None };
             self.stmt(&body, sid)?;
         }
         self.emit(Instr::Jmp { to: top_pc });

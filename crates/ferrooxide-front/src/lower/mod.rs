@@ -60,6 +60,8 @@ pub(crate) struct Lower {
     /// while a class with extern methods is lowered: the typedefs between it and the last
     /// method body, by name, lowered where a body names them
     later_typedefs: HashMap<String, crate::syntax::tree::Typedef>,
+    /// the typedefs `typedef` lowered, for its caller to put in the scope's items
+    new_typedefs: Vec<Rc<Typedef>>,
     /// items at file scope ($unit): added to every module that follows
     unit_items: Vec<Item>,
     /// variables, functions and tasks at file scope (in the `$unit` module) and the types
@@ -220,6 +222,7 @@ impl Lower {
             with_obj: None,
             early: HashSet::new(),
             later_typedefs: HashMap::new(),
+            new_typedefs: Vec::new(),
             unit_items: Vec::new(),
             unit_vars: Vec::new(),
             unit_var_types: HashMap::new(),
@@ -415,7 +418,7 @@ impl Lower {
     /// After the last file: the `$unit` module holding the file-scope variables, if any.
     fn unit_module(&mut self) -> Option<Module> {
         self.unit_vars.append(&mut self.specs);
-        if self.unit_vars.is_empty() && !self.unit_items.iter().any(|i| matches!(i, Item::Param(_))) {
+        if self.unit_vars.is_empty() && !self.unit_items.iter().any(|i| matches!(i, Item::Param(_) | Item::Typedef(_))) {
             return None;
         }
         let mut items = self.unit_items.clone();
@@ -1370,11 +1373,21 @@ pub(crate) fn merge_port_types(decls: Vec<Decl>) -> (Vec<Decl>, Vec<(String, cra
                     }
                     // the port takes the type; a plain kind without a range keeps the port's
                     let mut ty = (*t.ty).clone();
+                    let mut dt = t.dt.as_deref().cloned();
                     if ty.dims.is_empty() && ty.fields.is_none() && ty.param.is_none() && matches!(ty.kind, NetKind::Wire | NetKind::Reg | NetKind::Bit) {
                         ty.dims = d.ty.dims.clone();
+                        if let (Some(x), Some(p)) = (&mut dt, &*d.dt) {
+                            x.packed = p.packed.clone();
+                        }
+                    }
+                    if d.signed() && !ty.signed {
+                        if let Some(x) = &mut dt {
+                            x.signed = Some(true);
+                        }
                     }
                     ty.signed |= d.signed();
                     nd.ty = Rc::new(ty);
+                    nd.dt = Written(dt.map(Rc::new));
                 }
                 out.push(nd);
             }

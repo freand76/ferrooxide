@@ -14,6 +14,7 @@ package P ();
   class D;
     // parameter port
     parameter type T = int(32) signed;
+    typedef int I;
     // static
     function automatic int(0) set;
       input reg type T a;
@@ -32,6 +33,8 @@ package $unit ();
     endfunction
   endclass
   class E;
+    typedef R reg_t;
+    typedef int J;
   endclass
   class Cfg;
     int(32) signed offset = 7;

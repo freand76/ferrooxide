@@ -21,6 +21,8 @@ struct Merged<'d> {
     tparam: Option<&'d str>,
     /// the declared data type
     ty: Option<&'d Rc<SvType>>,
+    /// the data type as written (`FX_R4CHECK`)
+    dt: Option<&'d Rc<DataType>>,
     /// a queue or dynamic array
     heap: Option<&'d HeapKind>,
     /// of queues, dynamic or associative arrays of this kind
@@ -155,6 +157,7 @@ impl<'a> Compiler<'a> {
                                 mg.tparam = d.type_param();
                             }
                             mg.ty = Some(&d.ty);
+                            mg.dt = d.dt.as_ref();
                             if dl.heap.is_some() {
                                 mg.heap = dl.heap.as_ref();
                                 mg.inner = &dl.inner;
@@ -178,6 +181,7 @@ impl<'a> Compiler<'a> {
                                     init: dl.init.as_ref(),
                                     tparam: d.type_param(),
                                     ty: Some(&d.ty),
+                                    dt: d.dt.as_ref(),
                                     heap: dl.heap.as_ref(),
                                     inner: &dl.inner,
                                     line: dl.line,
@@ -239,6 +243,11 @@ impl<'a> Compiler<'a> {
             pk = Some(dims);
         }
         let layout = self.layout_for(mg.ty, sid)?;
+        if self.r4.check {
+            if let Some(t) = mg.ty {
+                self.r4check(name, t, mg.dt.map(|d| &**d), layout.as_ref(), sid);
+            }
+        }
         let mut signed = mg.signed;
         let kind = match mg.kind {
             NetKind::Wire => SigKind::Wire,

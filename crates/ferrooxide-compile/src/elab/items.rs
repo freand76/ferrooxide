@@ -190,8 +190,14 @@ impl<'a> Compiler<'a> {
     /// 1. subroutines, classes and local parameters of generate scopes
     fn scope_defs(&mut self, items: &'a [Item], sid: usize, module_level: bool) -> R<()> {
         for it in items {
-            if let Item::Subroutine(f) = it {
-                self.scopes[sid].funcs.insert(f.name.clone(), f);
+            match it {
+                Item::Subroutine(f) => {
+                    self.scopes[sid].funcs.insert(f.name.clone(), f);
+                }
+                Item::Typedef(t) => {
+                    self.scopes[sid].typedefs.insert(t.name.clone(), t.clone());
+                }
+                _ => {}
             }
         }
         if !module_level {
@@ -260,6 +266,7 @@ impl<'a> Compiler<'a> {
             | Item::Class(_)
             | Item::ClassSpec { .. }
             | Item::Defparam { .. }
+            | Item::Typedef(_)
             | Item::SpecPath { .. } => {}
             Item::ContAssign { delay, lhs, rhs, strength, line } => {
                 self.nets.cur_strength = *strength;

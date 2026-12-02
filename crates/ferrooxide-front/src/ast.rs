@@ -114,6 +114,108 @@ pub struct Declarator {
     pub line: Loc,
 }
 
+/// A data type as written (IEEE 1800-2017 6.2), its expressions lowered and its names
+/// not resolved: the compiler resolves it (`Compiler::resolve_dt`).
+#[derive(Debug, Clone)]
+pub struct DataType {
+    pub kind: TypeKind,
+    /// `signed` / `unsigned` (None: not given)
+    pub signed: Option<bool>,
+    /// packed dimensions after the type, outermost first
+    pub packed: Vec<Range>,
+    pub line: Loc,
+}
+
+pub use crate::syntax::tree::{IntKw, RealKw};
+
+#[derive(Debug, Clone)]
+pub enum TypeKind {
+    /// no type keyword (only signing and/or packed dimensions, or nothing)
+    Implicit,
+    Int(IntKw),
+    Real(RealKw),
+    String,
+    Chandle,
+    Event,
+    Void,
+    Struct(std::rc::Rc<StructType>),
+    Enum(std::rc::Rc<EnumType>),
+    /// a type name: a typedef, type parameter or class (`scope`: `p::T`, `C::T`; a
+    /// specialization of a parameterized class has its name `C#n`)
+    Named { scope: Option<String>, name: String },
+    /// `virtual interface X` (a modport only restricts access)
+    VirtualInterface(String),
+    /// `type(e)` of an expression (`type(data_type)` is that type)
+    TypeOf(Box<Expr>),
+}
+
+#[derive(Debug, Clone)]
+pub struct StructType {
+    pub union: bool,
+    pub tagged: bool,
+    pub packed: bool,
+    pub members: Vec<StructMember>,
+}
+
+/// One member of a struct or union (each declarator of a member declaration is one).
+#[derive(Debug, Clone)]
+pub struct StructMember {
+    pub name: String,
+    pub ty: DataType,
+    /// unpacked dimensions (a member array of an unpacked struct)
+    pub dims: Vec<Range>,
+    /// the default value of a member of an unpacked struct (IEEE 1800-2017 7.2.2)
+    pub default: Option<Expr>,
+    pub line: Loc,
+}
+
+#[derive(Debug, Clone)]
+pub struct EnumType {
+    /// None: `int`
+    pub base: Option<DataType>,
+    /// the constants in order (`name[N]` expanded), declared as local parameters next to
+    /// the type
+    pub names: Vec<String>,
+}
+
+/// A type as written carried along with the lowering's resolved one (`SvType::dt`,
+/// `Decl::dt`; None: made by the lowering). Left out of `{:?}`, which serves as a key of
+/// types (class specializations by type parameter values).
+#[derive(Clone, Default)]
+pub struct Written(pub Option<std::rc::Rc<DataType>>);
+
+impl std::fmt::Debug for Written {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("_")
+    }
+}
+
+impl std::ops::Deref for Written {
+    type Target = Option<std::rc::Rc<DataType>>;
+    fn deref(&self) -> &Self::Target {
+        &self.0
+    }
+}
+
+impl std::ops::DerefMut for Written {
+    fn deref_mut(&mut self) -> &mut Self::Target {
+        &mut self.0
+    }
+}
+
+/// `typedef ty name dims;` (IEEE 1800-2017 6.18).
+#[derive(Debug, Clone)]
+pub struct Typedef {
+    pub name: String,
+    pub ty: DataType,
+    /// unpacked dimensions, outermost first
+    pub dims: Vec<Range>,
+    /// a queue, dynamic or associative array type (then `dims` is empty), and the kinds of
+    /// its elements' own (`typedef int q_t[$][$]`)
+    pub heap: Vec<HeapKind>,
+    pub line: Loc,
+}
+
 /// The unpacked dimension of a queue or dynamic array (its only one).
 #[derive(Debug, Clone)]
 pub enum HeapKind {
@@ -142,6 +244,8 @@ pub struct Decl {
     pub range_written: bool,
     /// the declared data type; kind, sign and ranges (`kind()` & co.) are its flat form
     pub ty: std::rc::Rc<crate::lower::SvType>,
+    /// the data type as written (None: declared by the lowering)
+    pub dt: Written,
     pub names: Vec<Declarator>,
     /// declared `automatic` in a block: each activation (each instance of a fork branch) has
     /// its own copy
@@ -171,6 +275,7 @@ impl Decl {
             delay: None,
             range_written: false,
             ty: ty.into(),
+            dt: Written(None),
             names,
             automatic,
             static_: false,
@@ -299,6 +404,8 @@ pub struct SubroutineDecl {
     pub decls_written: Vec<Decl>,
     /// parameters declared in the subroutine (local to it)
     pub params: Vec<ParamDecl>,
+    /// typedefs declared in the subroutine
+    pub typedefs: Vec<std::rc::Rc<Typedef>>,
     pub body: Stmt,
     pub line: Loc,
 }
@@ -386,6 +493,7 @@ pub enum Item {
     /// an elaboration system task (IEEE 1800-2017 20.11): `$fatal`, `$error`, `$warning`,
     /// `$info` as an item, reported when its scope is elaborated
     ElabTask { name: String, args: Vec<Option<Expr>>, line: Loc },
+    Typedef(std::rc::Rc<Typedef>),
 }
 
 /// A concurrent assertion (IEEE 1800-2017 16.14): `assert property`, `assume property`,
@@ -488,6 +596,8 @@ pub struct ClassDecl {
     pub static_props: Vec<Item>,
     /// the typedefs declared in the class and its base classes (`C::T`)
     pub types: Vec<(String, std::rc::Rc<crate::lower::SvType>)>,
+    /// the typedefs declared in the class itself
+    pub typedefs: Vec<std::rc::Rc<Typedef>>,
     /// parameters, local parameters and enum constants declared in the class (in its scope)
     pub consts: Vec<ParamDecl>,
     /// methods; a constructor is named `new`. Methods are automatic.
@@ -593,7 +703,7 @@ pub enum Stmt {
     /// `fork`: Some(join kind) for fork ... join / join_any / join_none
     /// `imports`: packages imported in the block (`P`: all its names, `P::x`: one name)
     /// `params`: parameters declared in the block (local to it)
-    Block { name: Option<String>, decls: Vec<Decl>, imports: Vec<String>, params: Vec<ParamDecl>, stmts: Vec<Stmt>, fork: Option<Join> },
+    Block { name: Option<String>, decls: Vec<Decl>, imports: Vec<String>, params: Vec<ParamDecl>, typedefs: Vec<std::rc::Rc<Typedef>>, stmts: Vec<Stmt>, fork: Option<Join> },
     Assign { lhs: Expr, rhs: Expr, nonblocking: bool, timing: Option<Timing>, line: Loc },
     If { cond: Expr, then_s: Box<Stmt>, else_s: Option<Box<Stmt>>, line: Loc },
     Case { kind: CaseKind, expr: Expr, arms: Vec<(Vec<Expr>, Stmt)>, default: Option<Box<Stmt>>, line: Loc },

@@ -38,6 +38,7 @@ impl<'a> Compiler<'a> {
                 props: vec![],
                 static_props: vec![],
                 types: vec![],
+                typedefs: vec![],
                 consts: vec![],
                 methods: vec![],
                 virtuals: vec![],
@@ -225,7 +226,7 @@ impl<'a> Compiler<'a> {
                 if self.vif_stmt(&w, sid)?.is_none() {
                     return Ok(None);
                 }
-                return Ok(Some(Stmt::Block { name: None, decls: vec![], imports: vec![], params: vec![], stmts: vec![w, (**body).clone()], fork: None }));
+                return Ok(Some(Stmt::Block { name: None, decls: vec![], imports: vec![], params: vec![], typedefs: vec![], stmts: vec![w, (**body).clone()], fork: None }));
             }
             _ => {}
         }

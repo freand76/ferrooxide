@@ -19,6 +19,7 @@ module test ();
       return (this.x + this.y);
     endfunction
   endclass
+  typedef D DT;
   int(32) signed fails = 0;
   class B b;
   class D d;

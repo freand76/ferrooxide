@@ -30,3 +30,6 @@ module top ();
     end
   end
 endmodule
+package $unit ();
+  typedef int iq_t[$];
+endpackage

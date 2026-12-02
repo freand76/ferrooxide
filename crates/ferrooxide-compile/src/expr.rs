@@ -1916,6 +1916,7 @@ impl<'a> Compiler<'a> {
         }
         let w = ((m - l).abs() + 1) as u32;
         let layout = self.layout_for(Some(&d.ty), fs)?;
+        self.r4check_decl(d, layout.as_ref(), fs);
         for dl in &d.names {
             if let Some(h) = &dl.heap {
                 // a queue or dynamic array argument or variable
@@ -2001,6 +2002,7 @@ impl<'a> Compiler<'a> {
         let file = self.file.clone();
         let fs = self.new_scope(path.clone(), Some(def_scope), file);
         self.local_params(&f.params, fs)?;
+        self.declare_typedefs(&f.typedefs, fs);
         // `static` variables of an automatic subroutine: one for all its instances
         // (IEEE 1800-2017 6.21), outside the instance's memory
         let shared = |d: &Decl| d.static_ && d.dir.is_none() && f.automatic && !key.1.ends_with("$const");

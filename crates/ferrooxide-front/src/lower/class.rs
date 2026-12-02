@@ -349,6 +349,7 @@ impl Lower {
         let mut props = Vec::new();
         let mut statics = Vec::new();
         let mut consts = Vec::new();
+        let mut typedefs = Vec::new();
         let mut rands: Vec<(String, bool)> = Vec::new();
         let mut static_props = Vec::new();
         let mut hidden: Vec<(String, bool)> = Vec::new();
@@ -381,6 +382,7 @@ impl Lower {
                             let Some(d) = d else { return self.err(*loc, format!("type parameter '{n}' of a class body needs a type")) };
                             let td = t::Typedef::Type { ty: d.clone(), name: n.clone(), dims: vec![], loc: *loc };
                             self.typedef(&td, &items)?;
+                            typedefs.append(&mut self.new_typedefs);
                             v.append(&mut self.pending);
                         }
                         Ok(())
@@ -391,6 +393,7 @@ impl Lower {
                 r?;
                 for x in v.into_iter().chain(std::mem::take(&mut self.pending)) {
                     match x {
+                        Item::Typedef(td) => typedefs.push(td),
                         Item::Param(p) => {
                             self.own_name(&mut own, &p.name, p.line, &name)?;
                             names.origins.insert(p.name.clone(), name.clone());
@@ -678,6 +681,7 @@ impl Lower {
             props,
             static_props,
             types: class_types,
+            typedefs,
             consts,
             methods,
             virtuals,

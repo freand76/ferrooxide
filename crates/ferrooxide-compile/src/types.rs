@@ -489,6 +489,9 @@ pub(crate) struct Packed {
     pub(crate) enum_names: Option<Rc<Vec<String>>>,
     /// a class handle member of an unpacked struct: the class's name (64 bits, null at first)
     pub(crate) class: Option<String>,
+    /// a 2-state type (`bit`, `int`, ..., a struct whose members all are; real, string and
+    /// class handle leaves): no x or z bits
+    pub(crate) two_state: bool,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -554,7 +557,11 @@ pub(crate) fn packed_of(t: &SvType) -> Packed {
         NetKind::String => Leaf::Str,
         _ => Leaf::Bits,
     };
-    Packed { dims, signed: t.signed, int_kind: t.int_kind, fields, leaf, enum_names: t.enum_names.clone(), class: t.class.clone() }
+    let two_state = match &fields {
+        Some(f) => f.fields.iter().all(|x| x.1.two_state),
+        None => matches!(t.kind, NetKind::Bit | NetKind::Int(_) | NetKind::Real | NetKind::String | NetKind::Class),
+    };
+    Packed { dims, signed: t.signed, int_kind: t.int_kind, fields, leaf, enum_names: t.enum_names.clone(), class: t.class.clone(), two_state }
 }
 
 /// The bit offsets of the real and string members in a value of type `t` at `off`.
@@ -953,7 +960,7 @@ impl<'a> Compiler<'a> {
                 // (a select of a struct member that is a packed struct: its bits `[w-1:0]`)
                 Some(&op @ (Sel::Index(_) | Sel::Range(..) | Sel::Part(..))) if di < cur.dims.len() || (touched && di == cur.dims.len() && cur.fields.as_ref().is_some_and(|f| !f.fields.is_empty())) => {
                     if di == cur.dims.len() {
-                        cur = Packed { dims: vec![(cur.width() - 1, 0)], signed: false, int_kind: false, fields: None, leaf: Leaf::Bits, enum_names: None, class: None };
+                        cur = Packed { dims: vec![(cur.width() - 1, 0)], signed: false, int_kind: false, fields: None, leaf: Leaf::Bits, enum_names: None, class: None, two_state: false };
                         di = 0;
                     }
                     let r = cur.dims[di];
@@ -1005,7 +1012,7 @@ impl<'a> Compiler<'a> {
                         k += 1;
                         off = arith(B::Add, off, num(st.widest()));
                         let w = st.tag_bits();
-                        cur = Packed { dims: vec![(w - 1, 0)], signed: false, int_kind: false, fields: None, leaf: Leaf::Bits, enum_names: None, class: None };
+                        cur = Packed { dims: vec![(w - 1, 0)], signed: false, int_kind: false, fields: None, leaf: Leaf::Bits, enum_names: None, class: None, two_state: false };
                         di = 0;
                         width = num(w);
                         touched = true;
@@ -1151,7 +1158,7 @@ impl<'a> Compiler<'a> {
             Sel::Part(_, w, _) => self.const_value(w, sid)?,
             _ => return None,
         };
-        Some(Packed { dims: vec![(w - 1, 0)], signed: false, int_kind: false, fields: None, leaf: Leaf::Bits, enum_names: None, class: None })
+        Some(Packed { dims: vec![(w - 1, 0)], signed: false, int_kind: false, fields: None, leaf: Leaf::Bits, enum_names: None, class: None, two_state: false })
     }
 
     /// `e` with the assignment patterns at its top (or in a conditional's branches) resolved

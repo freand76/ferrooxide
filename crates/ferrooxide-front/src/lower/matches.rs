@@ -34,7 +34,7 @@ fn bit(v: u64) -> Expr {
 }
 
 fn block(decls: Vec<Decl>, stmts: Vec<Stmt>) -> Stmt {
-    Stmt::Block { name: None, decls, imports: vec![], params: vec![], stmts, fork: None }
+    Stmt::Block { name: None, decls, imports: vec![], params: vec![], typedefs: vec![], stmts, fork: None }
 }
 
 /// The parts of a condition `a &&& b &&& ...`, left to right.
@@ -126,13 +126,20 @@ impl Lower {
     fn match_var(&mut self, name: &str, ty: Rc<SvType>, loc: t::Loc) -> Result<Decl> {
         self.spec_count += 1;
         let tn = format!("pattern_type${}", self.spec_count);
+        let ty_dt = ty.dt.clone();
         self.types.insert(tn.clone(), ty);
         let named = t::Name { scopes: vec![], name: tn, params: None, loc };
         let dt = t::DataType { kind: t::TypeKind::Named(Box::new(named)), signed: None, packed: vec![], loc };
         let item = t::Item::Var(t::VarDecl { const_: false, var: true, lifetime: None, ty: dt, decls: vec![t::Declarator { name: name.to_string(), dims: vec![], init: None, loc }], loc });
-        let (mut decls, _) = self.block_decls(std::slice::from_ref(&item))?;
+        let (mut decls, _, _) = self.block_decls(std::slice::from_ref(&item))?;
         let mut d = decls.pop().unwrap();
         d.automatic = true;
+        // (the type as written, not the made-up name)
+        std::rc::Rc::make_mut(&mut d.ty).dt = ty_dt.clone();
+        if let Some(v) = self.vars.get_mut(name) {
+            Rc::make_mut(&mut v.0).dt = ty_dt.clone();
+        }
+        d.dt = ty_dt;
         Ok(d)
     }
 

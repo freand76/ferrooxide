@@ -316,6 +316,7 @@ impl<'a> Compiler<'a> {
                 self.scopes[scope].syms.entry(k).or_insert(s);
             }
         }
+        self.declare_typedefs(&c.typedefs, scope);
         for p in &c.consts {
             self.line = p.line;
             let v = self.param_value(p, None, scope)?;
@@ -334,6 +335,13 @@ impl<'a> Compiler<'a> {
         for d in &c.props {
             self.line = d.line;
             let (base_ty, layout) = self.prop_type(d, scope)?;
+            if self.r4.check {
+                let l = match &layout {
+                    Some(p) => Some((**p).clone()),
+                    None => self.layout_for(Some(&d.ty), scope).ok().flatten(),
+                };
+                self.r4check_decl(d, l.as_ref(), scope);
+            }
             // (of a type parameter: the type it has here)
             let enum_names = match d.ty.param.is_some() {
                 true => self.resolve_type(&d.ty, scope)?.enum_names.clone(),

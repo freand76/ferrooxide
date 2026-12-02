@@ -1,6 +1,7 @@
 package q ();
   // timescale 1e-9 / 1e-9
   localparam integer signed N = 3;
+  typedef struct packed { word_t w; logic f; } rec_t;
 endpackage
 module top ();
   // timescale 1e-9 / 1e-9
@@ -17,6 +18,7 @@ endmodule
 package $unit ();
   // timescale 1e-9 / 1e-9
   // default_nettype none
+  typedef logic[(6 - 1):0] word_t;
   int(32) signed counter;
   function automatic integer signed inc;
     input int(32) signed x;

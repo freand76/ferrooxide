@@ -292,6 +292,7 @@ impl<'a> Compiler<'a> {
             scalar_vec_ports: vec![],
             decls_written: vec![],
             params: vec![],
+            typedefs: vec![],
             body: Stmt::Return { value: Some(call), line },
             line,
         }));

@@ -587,7 +587,7 @@ impl<'a> Compiler<'a> {
         }
         match st {
             Stmt::Null => {}
-            Stmt::Block { name, decls, imports, params, stmts, fork } => {
+            Stmt::Block { name, decls, imports, params, typedefs, stmts, fork } => {
                 // a fork block's automatic variables belong to each branch (see below)
                 // (in an automatic subroutine, block variables are automatic too)
                 let auto_sub = self.subr.inline_stack.last().is_some_and(|f| f.2 .1.contains('#'));
@@ -598,7 +598,7 @@ impl<'a> Compiler<'a> {
                 // branches still running from earlier passes give up the memory first
                 let depth = self.code.pb.last().map_or(0, |p| p.loops.len());
                 let loop_evict = (fork.is_none() && has_autos && depth > 0).then(|| self.emit(Instr::Evict { defs: Box::new([]) }));
-                let bsid = if name.is_some() || !decls.is_empty() || !imports.is_empty() || !params.is_empty() {
+                let bsid = if name.is_some() || !decls.is_empty() || !imports.is_empty() || !params.is_empty() || !typedefs.is_empty() {
                     let path = match name {
                         Some(n) => format!("{}.{}", self.scopes[sid].name, n),
                         None => self.scopes[sid].name.clone(),
@@ -615,6 +615,7 @@ impl<'a> Compiler<'a> {
                     }
                     self.block_imports(imports, b)?;
                     self.local_params(params, b)?;
+                    self.declare_typedefs(typedefs, b);
                     self.code.block_scopes.insert((sid, st as *const Stmt), b);
                     for d in decls {
                         // (of a type given by a type parameter: the type it has here)
@@ -660,6 +661,7 @@ impl<'a> Compiler<'a> {
                         }
                         let w = ((m - l).abs() + 1) as u32;
                         let layout = self.layout_for(Some(&d.ty), b)?;
+                        self.r4check_decl(d, layout.as_ref(), b);
                         // a `static` variable of a subroutine's block: one for all calls (not in
                         // a constant function call, which starts afresh)
                         let shared = d.static_ && self.subr.inline_stack.last().is_some_and(|f| !f.2 .1.ends_with("$const"));

@@ -10,6 +10,12 @@ impl<'a> Compiler<'a> {
 
     /// `eval_params` of the parameters among `items` (a module's, a class's parameter ports).
     pub(crate) fn eval_param_items(&mut self, items: &'a [Item], overrides: &[(Option<String>, PVal)], sid: usize) -> R<()> {
+        // (the scope's typedefs, which parameter types and constant functions may use)
+        for it in items {
+            if let Item::Typedef(t) = it {
+                self.scopes[sid].typedefs.insert(t.name.clone(), t.clone());
+            }
+        }
         // a named override needs a parameter of that name that is not local
         let inst_line = self.line;
         for (n, _) in overrides {

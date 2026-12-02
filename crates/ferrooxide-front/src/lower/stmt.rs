@@ -54,7 +54,7 @@ pub(crate) fn syn_side_effects(e: &t::Expr) -> bool {
 }
 
 fn block(stmts: Vec<Stmt>) -> Stmt {
-    Stmt::Block { name: None, decls: vec![], imports: vec![], params: vec![], stmts, fork: None }
+    Stmt::Block { name: None, decls: vec![], imports: vec![], params: vec![], typedefs: vec![], stmts, fork: None }
 }
 
 impl Lower {
@@ -86,7 +86,7 @@ impl Lower {
         };
         let st = Stmt::If { cond, then_s: Box::new(pass), else_s: fail.map(Box::new), line };
         Ok(match label {
-            Some(l) => Stmt::Block { name: Some(self.name(l, a.loc)), decls: vec![], imports: vec![], params: vec![], stmts: vec![st], fork: None },
+            Some(l) => Stmt::Block { name: Some(self.name(l, a.loc)), decls: vec![], imports: vec![], params: vec![], typedefs: vec![], stmts: vec![st], fork: None },
             None => st,
         })
     }
@@ -112,7 +112,7 @@ impl Lower {
         };
         let st = Stmt::Deferred { final_: *k == t::Deferral::Final, cover, cond, pass: Box::new(pass), fail: Box::new(fail), line };
         Ok(match label {
-            Some(l) => Stmt::Block { name: Some(self.name(l, a.loc)), decls: vec![], imports: vec![], params: vec![], stmts: vec![st], fork: None },
+            Some(l) => Stmt::Block { name: Some(self.name(l, a.loc)), decls: vec![], imports: vec![], params: vec![], typedefs: vec![], stmts: vec![st], fork: None },
             None => st,
         })
     }
@@ -180,9 +180,10 @@ impl Lower {
     }
 
     /// The declarations of a block (no directions).
-    pub(crate) fn block_decls(&mut self, v: &[t::Item]) -> Result<(Vec<Decl>, Vec<ParamDecl>)> {
+    pub(crate) fn block_decls(&mut self, v: &[t::Item]) -> Result<(Vec<Decl>, Vec<ParamDecl>, Vec<std::rc::Rc<Typedef>>)> {
         let mut decls = Vec::new();
         let mut params = Vec::new();
+        let mut typedefs = Vec::new();
         for it in v {
             let (net, var, ty, dl, strength, delay, loc) = match it {
                 t::Item::Var(v) => {
@@ -202,6 +203,7 @@ impl Lower {
                         return self.unsupported(*loc, "an enum typedef in a block");
                     }
                     self.typedef(td, &[])?;
+                    typedefs.append(&mut self.new_typedefs);
                     continue;
                 }
                 other => return self.unsupported(item_loc(other), &format!("{} in a block", item_what(other))),
@@ -217,7 +219,7 @@ impl Lower {
             d.konst = matches!(it, t::Item::Var(v) if v.const_);
             decls.push(d);
         }
-        Ok((decls, params))
+        Ok((decls, params, typedefs))
     }
 
     pub(crate) fn stmt(&mut self, s: &t::Stmt) -> Result<Stmt> {
@@ -247,7 +249,7 @@ impl Lower {
                         imports.extend(self.block_import(v)?);
                     }
                 }
-                let (decls, params) = self.block_decls(decls)?;
+                let (decls, params, typedefs) = self.block_decls(decls)?;
                 let nlocals = self.wild.locals.len();
                 self.wild.locals.extend(decls.iter().flat_map(|d| d.names.iter().map(|n| n.name.clone())));
                 self.wild.locals.extend(params.iter().map(|p| p.name.clone()));
@@ -269,7 +271,7 @@ impl Lower {
                     t::Join::Any => Join::Any,
                     t::Join::None => Join::None,
                 });
-                Stmt::Block { name, decls, imports, params, stmts: v, fork }
+                Stmt::Block { name, decls, imports, params, typedefs, stmts: v, fork }
             }
             t::StmtKind::Timed { timing, body } => match timing {
                 t::Timing::Delay(d) => {
@@ -426,7 +428,7 @@ impl Lower {
                 if decls.is_empty() {
                     f
                 } else {
-                    Stmt::Block { name: None, decls, imports: vec![], params: vec![], stmts: vec![f], fork: None }
+                    Stmt::Block { name: None, decls, imports: vec![], params: vec![], typedefs: vec![], stmts: vec![f], fork: None }
                 }
             }
             t::StmtKind::Foreach { array, vars, body } => self.foreach(array, vars, body, s.loc)?,
@@ -887,10 +889,10 @@ impl Lower {
             timing: None,
             line,
         };
-        let body = Stmt::Block { name: None, decls: vec![], imports: vec![], params: vec![], stmts: chain.into_iter().collect(), fork: None };
-        let run = Stmt::If { cond: bin(BinOp::Ne, total, ExprKind::Num(dec(0)).into()).into(), then_s: Box::new(Stmt::Block { name: None, decls: vec![], imports: vec![], params: vec![], stmts: vec![pick, body], fork: None }), else_s: None, line };
+        let body = Stmt::Block { name: None, decls: vec![], imports: vec![], params: vec![], typedefs: vec![], stmts: chain.into_iter().collect(), fork: None };
+        let run = Stmt::If { cond: bin(BinOp::Ne, total, ExprKind::Num(dec(0)).into()).into(), then_s: Box::new(Stmt::Block { name: None, decls: vec![], imports: vec![], params: vec![], typedefs: vec![], stmts: vec![pick, body], fork: None }), else_s: None, line };
         let d = Decl::var(super::SvType::flat(NetKind::Reg, false, vec![(ExprKind::Num(dec(63)).into(), ExprKind::Num(dec(0)).into())]), vec![Declarator { name: r, dims: vec![], heap: None, inner: vec![], init: None, line }], true, line);
-        Ok(Stmt::Block { name: None, decls: vec![d], imports: vec![], params: vec![], stmts: vec![run], fork: None })
+        Ok(Stmt::Block { name: None, decls: vec![d], imports: vec![], params: vec![], typedefs: vec![], stmts: vec![run], fork: None })
     }
 
     fn foreach_assoc(&mut self, name: &str, v: &str, key: Option<&super::SvType>, body: Stmt, line: Loc) -> Stmt {
@@ -918,7 +920,7 @@ impl Lower {
             }
             None => decl(NetKind::Reg, false, Some((ExprKind::Num(dec(63)).into(), ExprKind::Num(dec(0)).into())), v),
         };
-        Stmt::Block { name: None, decls: vec![kd, decl(NetKind::Int(32), true, None, &ok)], imports: vec![], params: vec![], stmts: vec![lp], fork: None }
+        Stmt::Block { name: None, decls: vec![kd, decl(NetKind::Int(32), true, None, &ok)], imports: vec![], params: vec![], typedefs: vec![], stmts: vec![lp], fork: None }
     }
 
     /// `foreach (q[i])` of a queue or dynamic array: `i` from 0 to `q.size() - 1`.
@@ -970,7 +972,7 @@ impl Lower {
             line,
         };
         let d = Decl::var(super::SvType::flat(NetKind::Int(32), true, vec![]), vec![Declarator { name: v.clone(), dims: vec![], heap: None, inner: vec![], init: None, line }], true, line);
-        Ok(Stmt::Block { name: None, decls: vec![d], imports: vec![], params: vec![], stmts: vec![lp], fork: None })
+        Ok(Stmt::Block { name: None, decls: vec![d], imports: vec![], params: vec![], typedefs: vec![], stmts: vec![lp], fork: None })
     }
 
     fn foreach(&mut self, array: &t::Expr, vars: &[Option<String>], body: &t::Stmt, loc: t::Loc) -> Result<Stmt> {
@@ -1032,6 +1034,6 @@ impl Lower {
             names.push(Declarator { name: v.clone(), dims: vec![], heap: None, inner: vec![], init: None, line });
         }
         let d = Decl::var(super::SvType::flat(NetKind::Int(32), true, vec![]), names, true, line);
-        Ok(Stmt::Block { name: None, decls: vec![d], imports: vec![], params: vec![], stmts: vec![body], fork: None })
+        Ok(Stmt::Block { name: None, decls: vec![d], imports: vec![], params: vec![], typedefs: vec![], stmts: vec![body], fork: None })
     }
 }

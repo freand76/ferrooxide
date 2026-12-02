@@ -241,6 +241,65 @@ pub fn sv_type(t: &SvType) -> String {
     s
 }
 
+/// A data type as written (`ast::DataType`).
+pub fn data_type(t: &DataType) -> String {
+    let mut s = match &t.kind {
+        TypeKind::Implicit => "implicit".to_string(),
+        TypeKind::Int(k) => format!("{k:?}").to_lowercase(),
+        TypeKind::Real(k) => format!("{k:?}").to_lowercase(),
+        TypeKind::String => "string".into(),
+        TypeKind::Chandle => "chandle".into(),
+        TypeKind::Event => "event".into(),
+        TypeKind::Void => "void".into(),
+        TypeKind::Struct(st) => {
+            let mut s = String::from(if st.tagged { "union tagged" } else if st.union { "union" } else { "struct" });
+            if st.packed {
+                s.push_str(" packed");
+            }
+            s.push_str(" {");
+            for m in &st.members {
+                let _ = write!(s, " {} {}{}", data_type(&m.ty), m.name, ranges(&m.dims));
+                if let Some(d) = &m.default {
+                    let _ = write!(s, " = {}", expr(d));
+                }
+                s.push(';');
+            }
+            s.push_str(" }");
+            s
+        }
+        TypeKind::Enum(et) => {
+            let base = et.base.as_ref().map(|b| format!(" {}", data_type(b))).unwrap_or_default();
+            format!("enum{base} {{{}}}", et.names.join(", "))
+        }
+        TypeKind::Named { scope: Some(p), name } => format!("{p}::{name}"),
+        TypeKind::Named { scope: None, name } => name.clone(),
+        TypeKind::VirtualInterface(n) => format!("virtual {n}"),
+        TypeKind::TypeOf(e) => format!("type({})", expr(e)),
+    };
+    match t.signed {
+        Some(true) => s.push_str(" signed"),
+        Some(false) => s.push_str(" unsigned"),
+        None => {}
+    }
+    s.push_str(&ranges(&t.packed));
+    s
+}
+
+fn heap_dim(h: &HeapKind) -> String {
+    match h {
+        HeapKind::Dynamic => "[]".into(),
+        HeapKind::Queue(None) => "[$]".into(),
+        HeapKind::Queue(Some(m)) => format!("[$:{}]", expr(m)),
+        HeapKind::Assoc(None) => "[*]".into(),
+        HeapKind::Assoc(Some(k)) => format!("[{}]", sv_type(k)),
+    }
+}
+
+fn typedef_text(t: &Typedef) -> String {
+    let heap: String = t.heap.iter().map(heap_dim).collect();
+    format!("typedef {} {}{}{heap};", data_type(&t.ty), t.name, ranges(&t.dims))
+}
+
 fn strength(s: &Option<(u8, u8)>) -> String {
     match s {
         Some((a, b)) => format!(" (strength {a}, {b})"),
@@ -501,6 +560,7 @@ impl Printer {
         match it {
             Item::Decl(d) => self.line(Self::decl_text(d)),
             Item::Param(p) => self.line(Self::param_text(p)),
+            Item::Typedef(t) => self.line(typedef_text(t)),
             Item::TypeParam { local, name, default, .. } => {
                 let kw = if *local { "localparam" } else { "parameter" };
                 let d = default.as_ref().map(|t| format!(" = {}", sv_type(t))).unwrap_or_default();
@@ -580,6 +640,9 @@ impl Printer {
                 }
                 for p in &c.consts {
                     self.line(Self::param_text(p));
+                }
+                for t in &c.typedefs {
+                    self.line(typedef_text(t));
                 }
                 for d in &c.props {
                     self.line(Self::decl_text(d));
@@ -699,6 +762,9 @@ impl Printer {
         for p in &f.params {
             self.line(Self::param_text(p));
         }
+        for t in &f.typedefs {
+            self.line(typedef_text(t));
+        }
         for d in &f.decls {
             self.line(Self::decl_text(d));
         }
@@ -730,7 +796,7 @@ impl Printer {
     fn stmt(&mut self, s: &Stmt) {
         match s {
             Stmt::Null => self.line(";"),
-            Stmt::Block { name: n, decls, imports, params, stmts, fork } => {
+            Stmt::Block { name: n, decls, imports, params, typedefs, stmts, fork } => {
                 let (open, close) = match fork {
                     None => ("begin", "end"),
                     Some(Join::All) => ("fork", "join"),
@@ -744,6 +810,9 @@ impl Printer {
                 }
                 for p in params {
                     self.line(Self::param_text(p));
+                }
+                for t in typedefs {
+                    self.line(typedef_text(t));
                 }
                 for d in decls {
                     self.line(Self::decl_text(d));
