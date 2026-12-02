@@ -1411,7 +1411,7 @@ impl<'a> Compiler<'a> {
         }
         match (&f.ret, &g.ret) {
             (None, None) => {}
-            (Some(a), Some(b)) if self.dt_types_match(a, fs, b, gs)? => {}
+            (Some(a), Some(b)) if self.types_match(a, fs, b, gs)? => {}
             _ => return Ok(false),
         }
         fn ports(h: &SubroutineDecl) -> Vec<&Decl> {

@@ -188,18 +188,36 @@ impl Lower {
         n
     }
 
+    /// Parameter value `e` of a specialization: a type also with the lowering's resolution
+    /// of it (`TypeKind::Resolved`, its form as written inside), for a type named where the
+    /// specialization is used but not where the compiler evaluates its values (a block's
+    /// typedef), until specializations are resolved where they are used (R4 slice 8).
+    fn spec_arg(&mut self, e: &t::Expr) -> Result<Expr> {
+        match &e.kind {
+            t::ExprKind::Type(dt) => {
+                let sv = Rc::new(self.data_type_req(dt)?);
+                let t = match sv.dt.is_some() {
+                    true => DataType::of(TypeKind::Resolved(sv), e.loc),
+                    false => DataType::of_sv(&sv, e.loc),
+                };
+                Ok(ExprKind::Type(Rc::new(t)).into())
+            }
+            _ => self.expr(e),
+        }
+    }
+
     /// A new specialization of class `full` (named `base` without its package) with
     /// parameter values `args`: its name, known as a class with `names` from here on.
     fn new_spec(&mut self, full: &str, base: &str, names: Rc<ClassNames>, args: &[t::ParamArg], loc: t::Loc) -> Result<String> {
         let mut conns = Vec::new();
         for p in args {
             conns.push(match p {
-                t::ParamArg::Positional(e) => Conn::Positional(Some(self.expr(e)?)),
+                t::ParamArg::Positional(e) => Conn::Positional(Some(self.spec_arg(e)?)),
                 t::ParamArg::Empty => Conn::Positional(None),
                 t::ParamArg::Named(n, e) => Conn::Named(
                     n.clone(),
                     match e {
-                        Some(e) => Some(self.expr(e)?),
+                        Some(e) => Some(self.spec_arg(e)?),
                         None => None,
                     },
                 ),

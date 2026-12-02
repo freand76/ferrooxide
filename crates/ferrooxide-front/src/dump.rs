@@ -146,8 +146,8 @@ pub fn expr(e: &Expr) -> String {
         ExprKind::Repl(n, es) => format!("{{{}{{{}}}}}", expr(n), list(es)),
         ExprKind::Call(n, args) => format!("{n}({})", list(args)),
         ExprKind::SysCall(n, args) => format!("{n}({})", list(args)),
-        ExprKind::Type(t) => format!("type({})", sv_type(t)),
-        ExprKind::Cast(t, x) => format!("{}'({})", data_type(&DataType::of_sv(t, Loc::default())), expr(x)),
+        ExprKind::Type(t) => format!("type({})", data_type(t)),
+        ExprKind::Cast(t, x) => format!("{}'({})", data_type(t), expr(x)),
         ExprKind::Member(a, m) => format!("{}.{m}", expr(a)),
         ExprKind::Tagged(m, None) => format!("tagged {m}"),
         ExprKind::Tagged(m, Some(v)) => format!("tagged {m} ({})", expr(v)),
@@ -194,11 +194,11 @@ pub fn expr(e: &Expr) -> String {
                     PatItem::Key(k, v) => format!("{k}: {}", expr(v)),
                     PatItem::Index(k, v) => format!("{}: {}", expr(k), expr(v)),
                     PatItem::Default(v) => format!("default: {}", expr(v)),
-                    PatItem::Type(t, v) => format!("type({}): {}", sv_type(t), expr(v)),
+                    PatItem::Type(t, v) => format!("type({}): {}", data_type(t), expr(v)),
                     PatItem::Repl(n, v) => format!("{}{{{}}}", expr(n), list(v)),
                 })
                 .collect();
-            let t = t.as_ref().map(|t| format!("type({})", sv_type(t))).unwrap_or_default();
+            let t = t.as_ref().map(|t| format!("type({})", data_type(t))).unwrap_or_default();
             format!("{t}'{{{}}}", items.join(", "))
         }
     }
@@ -558,7 +558,7 @@ impl Printer {
             Item::Typedef(t) => self.line(typedef_text(t)),
             Item::TypeParam { local, name, default, .. } => {
                 let kw = if *local { "localparam" } else { "parameter" };
-                let d = default.as_ref().map(|t| format!(" = {}", sv_type(t))).unwrap_or_default();
+                let d = default.as_ref().map(|t| format!(" = {}", data_type(t))).unwrap_or_default();
                 self.line(format!("{kw} type {name}{d};"));
             }
             Item::SpecPath { srcs, dsts, delay, .. } => {

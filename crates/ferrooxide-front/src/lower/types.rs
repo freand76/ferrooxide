@@ -1042,7 +1042,7 @@ impl Lower {
     pub(crate) fn type_param(&mut self, local: bool, name: &str, default: Option<&t::DataType>, loc: t::Loc) -> Result<Item> {
         let name = self.name(name, loc);
         let default = match default {
-            Some(d) => Some(Rc::new(self.data_type_req(d)?)),
+            Some(d) => Some(self.written(d)?),
             None => None,
         };
         let mut t = SvType::vector(NetKind::Reg, false, vec![]);

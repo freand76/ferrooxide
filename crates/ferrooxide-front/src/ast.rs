@@ -203,8 +203,9 @@ pub enum TypeKind {
     VirtualInterface(String),
     /// `type(e)` of an expression (`type(data_type)` is that type)
     TypeOf(Box<Expr>),
-    /// a type resolved already: of a declaration the compiler makes (a parameter's or
-    /// function result's type, an associative array's key type)
+    /// a type the lowering resolved, without a form as written: the type of a variable or
+    /// expression (`$typename(x)`), a specialization's argument (with its form as written
+    /// inside, `SvType::dt`, tried first); until R4 slices 6 and 8
     Resolved(std::rc::Rc<crate::lower::SvType>),
 }
 
@@ -425,7 +426,7 @@ pub enum Item {
     Decl(Decl),
     Param(ParamDecl),
     /// `parameter type T = logic [7:0];` (`default` None: no default type)
-    TypeParam { local: bool, name: String, default: Option<std::rc::Rc<crate::lower::SvType>>, line: Loc },
+    TypeParam { local: bool, name: String, default: Option<std::rc::Rc<DataType>>, line: Loc },
     /// a `specify` path delay: `(a, b *> q) = (rise, fall);` (conditions and edges ignored)
     /// `parallel`: a `=>` path between two whole terminals (the same width, 30.4.5)
     SpecPath { srcs: Vec<String>, dsts: Vec<String>, delay: Expr, parallel: bool, line: Loc },
@@ -933,15 +934,14 @@ pub enum ExprKind {
     Call(String, Vec<Expr>),
     SysCall(String, Vec<Expr>),
     /// a data type where a value can be a type (a type parameter's value)
-    Type(std::rc::Rc<crate::lower::SvType>),
-    /// `T'(e)` (IEEE 1800-2017 6.24.1): `e` converted to type T (the compiler resolves T
-    /// from its form as written)
-    Cast(std::rc::Rc<crate::lower::SvType>, Box<Expr>),
+    Type(std::rc::Rc<DataType>),
+    /// `T'(e)` (IEEE 1800-2017 6.24.1): `e` converted to type T
+    Cast(std::rc::Rc<DataType>, Box<Expr>),
     /// a member of a struct value: `v.f`
     Member(Box<Expr>, String),
     /// an assignment pattern `'{...}` / `T'{...}`: resolved against its type, or without one
     /// against the type of the target it is assigned to
-    Pattern(Option<std::rc::Rc<crate::lower::SvType>>, Vec<PatItem>),
+    Pattern(Option<std::rc::Rc<DataType>>, Vec<PatItem>),
     /// `new[size]`, `new[size](init)`: a dynamic array
     NewArray(Box<Expr>, Option<Box<Expr>>),
     /// `null`
@@ -1007,7 +1007,7 @@ pub enum PatItem {
     /// `default: value`
     Default(Expr),
     /// `type: value`: the members of that type (IEEE 1800-2017 10.9.2)
-    Type(std::rc::Rc<crate::lower::SvType>, Expr),
+    Type(std::rc::Rc<DataType>, Expr),
     /// `n{a, b}`: the items repeated n times, a constant (10.10.1)
     Repl(Expr, Vec<Expr>),
 }

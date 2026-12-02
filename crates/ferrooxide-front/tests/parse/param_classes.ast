@@ -27,7 +27,7 @@ package $unit ();
     // parameter port
     parameter int e = 25;
     // parameter port
-    parameter type T = int(8) signed;
+    parameter type T = byte;
     // specialization base_cls#1 = base_cls #((e + 1))
     var T v;
     function automatic T get;

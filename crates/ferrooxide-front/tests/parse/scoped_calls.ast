@@ -13,7 +13,7 @@ endmodule
 package P ();
   class D;
     // parameter port
-    parameter type T = int(32) signed;
+    parameter type T = int;
     typedef int I;
     // static
     function automatic void set;

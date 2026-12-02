@@ -1,6 +1,6 @@
 module top (clk);
   // imports p, $unit
-  parameter type T = reg [3:0];
+  parameter type T = logic[3:0];
   input wire logic clk;
   typedef union packed { logic[5:0] v; s_t s; } u_t;
   var s_t s;
@@ -48,7 +48,7 @@ module top (clk);
     do
       i = (i - 1);
     while ((i > 0));
-    $display("%0d %0d", $bits(type(reg struct { reg [3:0] hi; reg enum {A, B, C} [1:0] lo; })), (W - 1));
+    $display("%0d %0d", $bits(type(s_t)), (W - 1));
   end
 endmodule
 package p ();

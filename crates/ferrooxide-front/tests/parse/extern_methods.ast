@@ -1,7 +1,7 @@
 package $unit ();
   class R;
     // parameter port
-    parameter type T = int(32) signed;
+    parameter type T = int;
     // static
     function automatic void f;
       input var int a;

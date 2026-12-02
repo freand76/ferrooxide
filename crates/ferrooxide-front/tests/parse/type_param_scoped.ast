@@ -8,7 +8,7 @@ package $unit ();
   var int B$k;
   class U;
     // parameter port
-    parameter type T = class;
+    parameter type T = B;
     // static
     function automatic int g;
       begin

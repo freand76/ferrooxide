@@ -4,7 +4,7 @@ module t ();
   var s_t s;
   var int n[0:(2 - 1)][0:(4 - 1)];
   initial begin
-    s = '{type(int(32) signed): 5, type(reg [3:0]): 4'h3};
+    s = '{type(int): 5, type(logic[3:0]): 4'h3};
     s = '{a: 1, default: 0};
     n = '{2{'{2{1, 2}}}};
   end

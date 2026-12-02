@@ -265,7 +265,7 @@ impl Lower {
             t::ExprKind::Pattern { ty, items } => {
                 let items = self.pattern(items)?;
                 let ty = match ty {
-                    Some(dt) => Some(Rc::new(self.data_type_req(dt)?)),
+                    Some(dt) => Some(self.written(dt)?),
                     None => None,
                 };
                 ExprKind::Pattern(ty, items).into()
@@ -280,11 +280,11 @@ impl Lower {
                 t::CastTarget::Unsigned => ExprKind::SysCall("$unsigned".into(), vec![self.expr(x)?]).into(),
                 t::CastTarget::Const => return self.unsupported(loc, "a const cast"),
                 t::CastTarget::Type(dt) => {
-                    let t = Rc::new(self.data_type_req(dt)?);
+                    let t = self.written(dt)?;
                     ExprKind::Cast(t, Box::new(self.expr(x)?)).into()
                 }
             },
-            t::ExprKind::Type(dt) => ExprKind::Type(Rc::new(self.data_type_req(dt)?)).into(),
+            t::ExprKind::Type(dt) => ExprKind::Type(self.written(dt)?).into(),
             // `{}`: an empty queue
             t::ExprKind::Concat(_) => ExprKind::Concat(vec![]).into(),
             t::ExprKind::Repl(..) => return self.unsupported(loc, "an empty replication"),
@@ -311,7 +311,7 @@ impl Lower {
             t::ExprKind::Stream { left, slice, items } => {
                 let slice = match slice {
                     Some(s) => Some(Box::new(match &s.kind {
-                        t::ExprKind::Type(dt) => ExprKind::Type(Rc::new(self.data_type_req(dt)?)).into(),
+                        t::ExprKind::Type(dt) => ExprKind::Type(self.written(dt)?).into(),
                         _ => self.expr(s)?,
                     })),
                     None => None,
@@ -425,7 +425,7 @@ impl Lower {
         if let t::ExprKind::Stream { left, slice, items } = &e.kind {
             let slice = match slice {
                 Some(s) => Some(Box::new(match &s.kind {
-                    t::ExprKind::Type(dt) => ExprKind::Type(Rc::new(self.data_type_req(dt)?)).into(),
+                    t::ExprKind::Type(dt) => ExprKind::Type(self.written(dt)?).into(),
                     _ => self.expr(s)?,
                 })),
                 None => None,
@@ -511,7 +511,7 @@ impl Lower {
                     out.push(match &k.kind {
                         t::ExprKind::Ident(n) => PatItem::Key(n.clone(), x),
                         t::ExprKind::Default => PatItem::Default(x),
-                        t::ExprKind::Type(dt) => PatItem::Type(Rc::new(self.data_type_req(dt)?), x),
+                        t::ExprKind::Type(dt) => PatItem::Type(self.written(dt)?, x),
                         _ => PatItem::Index(self.expr(k)?, x),
                     });
                 }
@@ -553,6 +553,13 @@ impl Lower {
         let mut x = self.arg_at(e)?;
         x.fill_line(e.loc);
         Ok(x)
+    }
+
+    /// Type `dt` as written (the lowering's type resolves it now, for its own tables and to
+    /// report what it cannot handle).
+    pub(crate) fn written(&mut self, dt: &t::DataType) -> Result<Rc<DataType>> {
+        let t = Rc::new(self.data_type_req(dt)?);
+        Ok(Rc::new(DataType::of_sv(&t, dt.loc)))
     }
 
     fn arg_at(&mut self, e: &t::Expr) -> Result<Expr> {
@@ -620,7 +627,7 @@ impl Lower {
                     None => return self.unsupported(loc, "$typename of this expression"),
                 },
             };
-            return Ok(ExprKind::SysCall("$typename".into(), vec![ExprKind::Type(Rc::new(ty)).into()]).into());
+            return Ok(ExprKind::SysCall("$typename".into(), vec![ExprKind::Type(Rc::new(DataType::of_sv(&Rc::new(ty), loc))).into()]).into());
         }
         // the global clocking sampled value functions (IEEE 1800-2017 16.9.4): the past ones
         // as `$past` & co. (of the global clock, which must be the assertion's), the future
@@ -651,8 +658,8 @@ impl Lower {
         if name == "$bits" {
             // (of a type: in the compiler)
             if let Some(t::Arg::Pos(Some(t::Expr { kind: t::ExprKind::Type(dt), .. }))) = args.first() {
-                let ty = self.data_type_req(dt)?;
-                return Ok(ExprKind::SysCall("$bits".into(), vec![ExprKind::Type(Rc::new(ty)).into()]).into());
+                let ty = self.written(dt)?;
+                return Ok(ExprKind::SysCall("$bits".into(), vec![ExprKind::Type(ty).into()]).into());
             }
             // a member of a struct variable: its type's width, a constant (also where the
             // variable is not declared yet for the compiler: a port in a parameter value)

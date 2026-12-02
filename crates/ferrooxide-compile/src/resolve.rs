@@ -4,8 +4,10 @@
 //! them the types of declarations (`decl_ty`: kind, sign, packed ranges, layout).
 //!
 //! `FX_R4CHECK=1` (`R4Check`) is the switch for comparing a computation the lowering still
-//! does with the compiler's before a slice of R4 moves it (`tests/r4check.py`); no
-//! comparison is in place at the moment.
+//! does with the compiler's before a slice of R4 moves it (`tests/r4check.py`). At the
+//! moment it reports each type the lowering resolved that reaches the compiler
+//! (`TypeKind::Resolved`, counted as differences): `$typename` of a variable or expression,
+//! whose type the lowering finds (until its variable table goes, R4 slice 6).
 
 use crate::types::{Fields, Leaf, Packed, Type};
 use ferrooxide_front::lower::SvType;
@@ -329,6 +331,11 @@ impl<'a> Compiler<'a> {
                 }
             }
             TypeKind::Resolved(sv) => {
+                if self.r4.check {
+                    self.r4.compared += 1;
+                    self.r4.differ += 1;
+                    eprintln!("R4CHECK {}: a type the lowering resolved: {} (in {})", self.loc(), ferrooxide_front::dump::sv_type(sv), self.scopes[sid].name);
+                }
                 let sv = self.resolve_type(sv, sid)?;
                 self.resolved_sv(&sv, sid)?
             }
@@ -634,61 +641,8 @@ impl DeclTy {
 impl<'a> Compiler<'a> {
     /// Type `t` of an expression (of a cast, a typed pattern, a type key, `$bits(T)`, ...)
     /// resolved from its form as written in scope `sid`.
-    pub(crate) fn expr_dt(&mut self, t: &Rc<SvType>, sid: usize) -> R<Resolved> {
-        let r = self.resolve_dt(&DataType::of_sv(t, Loc::NONE), sid)?;
-        if self.r4.check {
-            self.r4check_expr(t, &r, sid);
-        }
-        Ok(r)
-    }
-
-    /// `FX_R4CHECK`: compares `r` with the lowering's type `t` (layout, unpacked dimensions,
-    /// queue kinds).
-    fn r4check_expr(&mut self, t: &SvType, r: &Resolved, sid: usize) {
-        self.r4.compared += 1;
-        let saved_line = self.line;
-        let diff = (|| -> Option<String> {
-            let old = match self.resolve_type(t, sid) {
-                Ok(o) => o,
-                Err(e) => return Some(format!("old not resolved: {}", e.msg)),
-            };
-            let mut el = old.clone();
-            el.unpacked.clear();
-            el.heap = None;
-            el.inner_heap = None;
-            let norm = |p: &Packed| {
-                let mut p = p.clone();
-                p.two_state = false;
-                format!("{p:?}")
-            };
-            let (po, pn) = (norm(&crate::types::packed_of(&el)), norm(&r.packed));
-            // (a real or string: no layout of its own outside a struct)
-            let atom = |k: NetKind| matches!(k, NetKind::Real | NetKind::String);
-            if atom(el.kind) || matches!(r.ty, Type::Real | Type::Str) {
-                if atom(el.kind) != matches!(r.ty, Type::Real | Type::Str) {
-                    return Some(format!("kind {:?}, now {:?}", el.kind, r.ty));
-                }
-            } else if po != pn {
-                return Some(format!("layout {po}, now {pn}"));
-            }
-            let mut uo = Vec::new();
-            for (a, b) in &old.unpacked {
-                uo.push((self.const_int(a, sid).ok()?, self.const_int(b, sid).ok()?));
-            }
-            if uo != r.unpacked {
-                return Some(format!("unpacked {uo:?}, now {:?}", r.unpacked));
-            }
-            let ho = old.heap.iter().chain(&old.inner_heap).count();
-            if ho != r.heap.len() {
-                return Some(format!("{ho} queue dimensions, now {}", r.heap.len()));
-            }
-            None
-        })();
-        self.line = saved_line;
-        if let Some(diff) = diff {
-            self.r4.differ += 1;
-            eprintln!("R4CHECK {}: type {}: {diff} (in {})", self.loc(), ferrooxide_front::dump::sv_type(t), self.scopes[sid].name);
-        }
+    pub(crate) fn expr_dt(&mut self, t: &DataType, sid: usize) -> R<Resolved> {
+        self.resolve_dt(t, sid)
     }
 
     /// `T'(x)` (IEEE 1800-2017 6.24.1) as the conversion it is: to a string, to a real, else
@@ -715,7 +669,7 @@ impl<'a> Compiler<'a> {
 }
 
 /// `x` with its assignment patterns of type `t` (also in a conditional's branches).
-fn typed_patterns(x: &Expr, t: &Rc<SvType>) -> Expr {
+fn typed_patterns(x: &Expr, t: &Rc<DataType>) -> Expr {
     let kind = match &x.kind {
         ExprKind::Pattern(None, items) => ExprKind::Pattern(Some(t.clone()), items.clone()),
         ExprKind::Cond(c, a, b) => ExprKind::Cond(c.clone(), Box::new(typed_patterns(a, t)), Box::new(typed_patterns(b, t))),
@@ -728,19 +682,24 @@ impl<'a> Compiler<'a> {
     /// The value of a type parameter: type `t` (written in scope `sid`) resolved, with the
     /// declaration of its struct or enum type and a class named by its number (so that it
     /// is found from any scope).
-    pub(crate) fn type_value(&mut self, t: &Rc<SvType>, sid: usize) -> R<Rc<Resolved>> {
-        let mut r = match self.expr_dt(t, sid) {
-            Ok(r) => r,
-            // (a specialization's argument naming a type local to where it is used, e.g. a
-            // block's typedef, is evaluated in the class or module scope (`Item::ClassSpec`):
-            // the lowering's type, until specializations are resolved where they are used,
-            // R4 slice 8)
-            Err(_) if t.dt.is_some() => self.resolve_dt(&DataType::of(TypeKind::Resolved(t.clone()), Loc::NONE), sid)?,
-            Err(e) => return Err(e),
+    pub(crate) fn type_value(&mut self, t: &DataType, sid: usize) -> R<Rc<Resolved>> {
+        let (mut r, written) = match &t.kind {
+            // (a specialization's argument: the type as written, else the lowering's
+            // resolution of a type local to where it is used, e.g. a block's typedef, which
+            // the compiler evaluates in the class or module scope (`Item::ClassSpec`), until
+            // specializations are resolved where they are used, R4 slice 8)
+            TypeKind::Resolved(sv) if sv.dt.is_some() => {
+                let w = (**sv.dt.as_ref().unwrap()).clone();
+                match self.resolve_dt(&w, sid) {
+                    Ok(r) => (r, w),
+                    Err(_) => (self.resolve_dt(t, sid)?, w),
+                }
+            }
+            _ => (self.resolve_dt(t, sid)?, t.clone()),
         };
         // (another type parameter's value: the same value)
         r.param = false;
-        r.origin = self.type_origin(&DataType::of_sv(t, Loc::NONE), sid);
+        r.origin = self.type_origin(&written, sid);
         if let Type::Class(c) = r.ty {
             r.packed.class = Some(format!("$class#{c}"));
         }
@@ -750,13 +709,7 @@ impl<'a> Compiler<'a> {
     /// Whether types `x` (in scope `sx`) and `y` (in `sy`) match (IEEE 1800-2017 6.22.1):
     /// the same built-in type, packed and unpacked dimensions and signing, or the same
     /// enum, struct or class.
-    pub(crate) fn types_match(&mut self, x: &Rc<SvType>, sx: usize, y: &Rc<SvType>, sy: usize) -> R<bool> {
-        let (dx, dy) = (DataType::of_sv(x, Loc::NONE), DataType::of_sv(y, Loc::NONE));
-        self.dt_types_match(&dx, sx, &dy, sy)
-    }
-
-    /// `types_match` of types as written.
-    pub(crate) fn dt_types_match(&mut self, dx: &DataType, sx: usize, dy: &DataType, sy: usize) -> R<bool> {
+    pub(crate) fn types_match(&mut self, dx: &DataType, sx: usize, dy: &DataType, sy: usize) -> R<bool> {
         if self.type_origin(dx, sx) != self.type_origin(dy, sy) {
             return Ok(false);
         }

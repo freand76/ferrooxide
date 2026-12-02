@@ -188,8 +188,14 @@ machinery must not assume static targets only (A3).
       parameter's type now takes that type. Function results too (`SubroutineDecl::ret`,
       `Compiler::ret_ty`), associative array keys (`HeapKind::Assoc`: the lowering keeps
       its own key type in `assoc_keys` for `foreach` until slice 6), and `C::T` naming a
-      class (`ClassDecl::types` is gone). Left: the payloads become `ast::DataType` and
-      `SvType` goes.
+      class (`ClassDecl::types` is gone). The AST's types (casts, `ExprKind::Type`,
+      patterns, type keys, type parameter defaults) are `ast::DataType`; the compiler
+      takes no `SvType` but through `TypeKind::Resolved`, which only the lowering's types
+      of a variable or expression (`$typename(x)`) and specialization arguments still use
+      (`FX_R4CHECK` reports each that reaches the compiler: only `$typename` in the suite
+      and sv-tests). Left for slices 6 and 8: deleting `SvType` and the lowering's type
+      code (it still resolves every type for its own tables), and with it
+      typedef_test_25.
    5. **Enums in the compiler.** The constants are declared by the compiler when the
       typedef or declaration with the enum type is elaborated (in that scope; `p::C`,
       inherited ones in classes); the lowering's generated `localparam`s and `pending`
