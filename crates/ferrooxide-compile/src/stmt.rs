@@ -585,6 +585,10 @@ impl<'a> Compiler<'a> {
             let v: &'a Stmt = Box::leak(Box::new(v));
             return self.stmt_here(v, sid);
         }
+        if let Some(v) = self.statics_stmt(st, sid) {
+            let v: &'a Stmt = Box::leak(Box::new(v));
+            return self.stmt_here(v, sid);
+        }
         match st {
             Stmt::Null => {}
             Stmt::IfMatches { cond, then_s, else_s, line } => {

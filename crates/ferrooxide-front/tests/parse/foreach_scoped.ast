@@ -2,7 +2,7 @@ module t ();
   // imports $unit
   var N a[0:(2 - 1)];
   initial begin
-    foreach (N.st[i])
+    foreach (N::st[i])
       ;
     foreach (a[i].m[j])
       ;

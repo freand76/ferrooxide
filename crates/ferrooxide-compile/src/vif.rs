@@ -275,7 +275,7 @@ impl<'a> Compiler<'a> {
     }
 
     /// The expressions of statement `st` itself (not of its statements).
-    fn own_exprs(st: &Stmt) -> Vec<&Expr> {
+    pub(crate) fn own_exprs(st: &Stmt) -> Vec<&Expr> {
         let mut v: Vec<&Expr> = Vec::new();
         fn timing(t: &Timing) -> Vec<&Expr> {
             let (n, ev) = match t {
@@ -321,7 +321,7 @@ impl<'a> Compiler<'a> {
     }
 
     /// Calls `f` for each expression of statement `st` itself (not of its statements).
-    fn stmt_exprs(st: &mut Stmt, f: &mut dyn FnMut(&mut Expr)) {
+    pub(crate) fn stmt_exprs(st: &mut Stmt, f: &mut dyn FnMut(&mut Expr)) {
         let timing = |t: &mut Timing, f: &mut dyn FnMut(&mut Expr)| match t {
             Timing::Delay(e) => f(e),
             Timing::Event(ev) => {

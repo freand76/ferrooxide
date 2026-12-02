@@ -1086,9 +1086,14 @@ impl<'a> Compiler<'a> {
             // (a specialization `C#k`)
             _ => Some(class.clone()),
         };
-        let Some(mut c) = cn.and_then(|n| self.find_class(&n, sid)) else {
+        let Some(mut c) = self.own_class(cref, sid).or_else(|| cn.and_then(|n| self.find_class(&n, sid))) else {
             return self.err(format!("'{class}::{name}': '{class}' is not a class here"));
         };
+        // outside a parameterized class, `C::x` needs parameter values (IEEE 1800-2017 8.25.1)
+        let ci = &self.classes.list[c as usize];
+        if !ci.decl.params.is_empty() && ci.name == ci.decl.name && *class == ci.name && self.class_of_scope(sid) != Some(c) {
+            return self.err(format!("'{class}' is a parameterized class: '{class}::' needs parameter values here ('{class} #(...)::')"));
+        }
         // `C::f` of a static function without arguments: a call (IEEE 1800-2017 13.4.5)
         if self.class_const(c, name).is_none() && !self.classes.list[c as usize].props.iter().any(|p| p.name == *name) {
             if let Some((_, owner)) = self.find_method(c, name) {
@@ -1157,9 +1162,55 @@ impl<'a> Compiler<'a> {
     pub(crate) fn static_lhs(&mut self, e: &Expr, sid: usize) -> R<Option<Expr>> {
         let ExprKind::ClassMember { class, name } = &e.kind else { return Ok(None) };
         let cn = self.class_ref(class, sid)?;
-        let c = self.named_class(&cn, sid)?;
+        let c = match self.own_class(class, sid) {
+            Some(c) => c,
+            None => self.named_class(&cn, sid)?,
+        };
         self.ensure_declared(c)?;
         Ok(self.static_of_class(c, name, sid, true).map(|x| x.0))
+    }
+
+    /// The class `class` names in scope `sid` when it is the name of the class `sid` is in:
+    /// inside a class, its own name without parameter values is the specialization the
+    /// code belongs to (IEEE 1800-2017 8.25.1).
+    fn own_class(&self, class: &ClassRef, sid: usize) -> Option<u32> {
+        if class.args.is_some() || !class.path.is_empty() {
+            return None;
+        }
+        let (cs, n) = self.enclosing_class_scope(sid)?;
+        if n != class.name {
+            return None;
+        }
+        self.classes.of_scope.get(&cs).copied()
+    }
+
+    /// Statement `st` with its static properties named `C::x` (`ExprKind::ClassMember`)
+    /// replaced by names of their variables that any scope resolves, so that they are
+    /// used as any variable (`C::q.size()`, `foreach (C::a[i])`); None when it has none.
+    pub(crate) fn statics_stmt(&mut self, st: &Stmt, sid: usize) -> Option<Stmt> {
+        if self.classes.list.is_empty() {
+            return None;
+        }
+        let is_cm = |e: &Expr| matches!(e.kind, ExprKind::ClassMember { .. });
+        if !Self::own_exprs(st).iter().any(|e| e.any(&is_cm)) {
+            return None;
+        }
+        fn go(c: &mut Compiler<'_>, e: &mut Expr, sid: usize, changed: &mut bool) {
+            if let ExprKind::ClassMember { .. } = &e.kind {
+                if let Ok(Some(n)) = c.static_lhs(e, sid) {
+                    let line = e.line;
+                    *e = n;
+                    e.line = line;
+                    *changed = true;
+                }
+                return;
+            }
+            e.for_each_child_mut(&mut |x| go(c, x, sid, changed));
+        }
+        let mut x = st.clone();
+        let mut changed = false;
+        Self::stmt_exprs(&mut x, &mut |e| go(self, e, sid, &mut changed));
+        changed.then_some(x)
     }
 
     /// A static property `e` through a handle or a class name (`static_via_handle`,

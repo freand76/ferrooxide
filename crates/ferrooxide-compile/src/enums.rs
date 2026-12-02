@@ -198,6 +198,12 @@ impl<'a> Compiler<'a> {
 
     /// The enum type of `e`.
     pub(crate) fn enum_of(&mut self, e: &Expr, sid: usize) -> R<EnumOf> {
+        // `C::x` of a class's constant or static property: as named in the class's scope
+        if let ExprKind::ClassMember { .. } = &e.kind {
+            if let Some((n, s)) = self.class_member(e, sid)? {
+                return self.enum_of(&n, s);
+            }
+        }
         // (`v.next` of an enum variable the lowering did not know the type of)
         if let ExprKind::Call(name, args) = &e.kind {
             if let Some(mc) = self.enum_call(name, args, sid) {

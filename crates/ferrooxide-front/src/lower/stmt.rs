@@ -550,6 +550,7 @@ impl Lower {
             },
             t::ExprKind::Call { with_: None, .. } | t::ExprKind::Scoped(..) if self.class_scoped(e) => match self.expr(e)?.kind {
                 ExprKind::StaticCall(class, name, args) => Ok(Stmt::StaticCall { class, name, args, line }),
+                ExprKind::ClassMember { class, name } => Ok(Stmt::StaticCall { class, name, args: vec![], line }),
                 _ => self.unsupported(loc, "this expression as a statement"),
             },
             // `q.sort with (e);`: an array method with `with` called for its effect
@@ -579,20 +580,12 @@ impl Lower {
             t::ExprKind::Call { func, .. } => func,
             _ => e,
         };
-        // (also of a class declared later, `typedef class C;`, through a type parameter, and
-        // through a typedef of a class in a class, `C::T::m(..)`)
+        // (any scope but a package's: of a class declared later, `typedef class C;`,
+        // through a type parameter or a typedef, `C::T::m(..)`, `P::C #(..)::m(..)`)
         let t::ExprKind::Scoped(n) = &f.kind else { return false };
         match n.scopes.as_slice() {
-            [c] => {
-                self.classes.contains_key(&c.name)
-                    || (!self.packages.contains_key(&c.name) && self.types.get(&c.name).is_some_and(|t| t.class.is_some() || t.param.is_some()))
-            }
-            [c, d] => {
-                (c.params.is_none() && d.params.is_none() && self.classes.get(&c.name).is_some_and(|cn| cn.types.get(&d.name).is_some_and(|t| t.class.is_some())))
-                    // `P::C #(..)::m(..)`: a specialization of package P's class C
-                    || (c.params.is_none() && d.params.is_some() && self.packages.get(&c.name).is_some_and(|k| k.classes.contains_key(&d.name)))
-            }
-            _ => false,
+            [c] => c.params.is_some() || !(self.packages.contains_key(&c.name) || self.pkg_ctx.as_ref().is_some_and(|k| k.name == c.name)),
+            _ => true,
         }
     }
 
@@ -667,7 +660,7 @@ impl Lower {
                     return Ok(path.join("."));
                 }
                 // `C::v.m(..)`: a method of class C's static property v (its variable)
-                if self.classes.get(&p.name).filter(|_| p.params.is_none()).is_some_and(|c| c.statics.contains(&n.name)) {
+                if p.params.is_none() && !self.packages.contains_key(&p.name) {
                     let mut path = vec![p.name.clone(), n.name.clone()];
                     path.extend(members.into_iter().rev());
                     return Ok(path.join("."));

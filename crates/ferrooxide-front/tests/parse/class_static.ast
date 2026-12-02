@@ -2,9 +2,9 @@ module m ();
   // imports $unit
   var C c;
   initial begin
-    C.n = 5;
+    C::n = 5;
     c = new();
-    $display(c.n, C.n);
+    $display(c.n, C::n);
   end
 endmodule
 package $unit ();

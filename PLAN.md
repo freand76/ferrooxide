@@ -261,8 +261,15 @@ machinery must not assume static targets only (A3).
       prefix); the compiler binds those the object has to it (`this::bind_with`), for any
       object (also of a type parameter's class, with an identifier list), and a method
       marks its own members there as `local::this.n` until then. `with_obj`, `bound` and
-      `open_base` are gone. Left: the lowering's `ClassNames` (`C::f` / `C::x` of static
-      members, types, constants), `in_class`, `extern_bodies`.
+      `open_base` are gone.
+      `C::x` DONE 2026-12-02: every `X::y` whose X is not a package (a class, a typedef or
+      type parameter naming one, `C::T`) is `ExprKind::ClassMember` / `StaticCall` as
+      written; the compiler decides between static property, static method and constant
+      (`class_member_ro`), checks 8.25.1 (a parameterized class's name needs parameter
+      values outside it; inside, it is the own specialization: `own_class`), and names
+      static properties used as variables (`C::q.size()`, `foreach (C::a[i])`) by their
+      variables (`statics_stmt`). Left: the lowering's `ClassNames` (types, constants,
+      interface class conflicts, pure constraints), `in_class`, `extern_bodies`.
       Nested classes DONE 2026-12-02 (`ClassDecl::classes`, declared in the outer class's
       scope; sv-test class_member_test_10).
    8. **Specializations.** `C #(args)` is resolved where it is used, in the compiler

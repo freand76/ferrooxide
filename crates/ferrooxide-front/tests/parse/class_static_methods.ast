@@ -5,7 +5,7 @@ module m ();
   initial begin
     r = C::twice(4);
     C::bump(2);
-    r = (c.twice(r) + C.count);
+    r = (c.twice(r) + C::count);
   end
 endmodule
 package $unit ();

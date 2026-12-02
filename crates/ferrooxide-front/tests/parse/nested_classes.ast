@@ -13,10 +13,10 @@ module t ();
   initial begin
     var Outer o = new();
     var Outer::Inner i = new(3);
-    check(41, Outer.count, 2);
+    check(41, Outer::count, 2);
     check(42, o.get(), 5);
     check(43, i.v, 3);
-    check(44, Outer.count, 12);
+    check(44, Outer::count, 12);
     if ((errors == 0))
       $display("PASSED");
   end

@@ -12,15 +12,11 @@ use crate::Result;
 use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 
-/// The names of a class (with those of its base classes) the lowering needs: `C::x` of a
-/// static property or method, types and constants.
+/// The names of a class (with those of its base classes) the lowering needs for its own
+/// tables: types, constants, name conflicts of interface classes and pure constraints
+/// (`C::x` of a member is the compiler's, `ExprKind::ClassMember`).
 #[derive(Debug, Default, Clone)]
 pub(crate) struct ClassNames {
-    /// the methods (`C::f(..)`)
-    pub methods: HashSet<String>,
-    /// static properties (variables of the class's scope: `C::x`, one per specialization
-    /// of a parameterized class)
-    pub statics: HashSet<String>,
     /// typedefs declared in the class (`C::T`)
     pub types: HashMap<String, Rc<SvType>>,
     /// parameters and enum constants declared in the class (`C::P`, `obj.P`)
@@ -203,17 +199,6 @@ impl Lower {
         spec
     }
 
-    /// `n` with leading scopes `C::T` (T a typedef in class C that names a class D) replaced
-    /// by D, as often as they occur.
-    pub(crate) fn class_typedef_scopes(&self, n: &t::Name) -> t::Name {
-        let mut n = n.clone();
-        while n.scopes.len() > 1 && n.scopes[..2].iter().all(|s| s.params.is_none()) {
-            let Some(d) = self.classes.get(&n.scopes[0].name).and_then(|c| c.types.get(&n.scopes[1].name)).and_then(|t| t.class.clone()) else { break };
-            n.scopes.splice(0..2, [t::NamePart { name: d, params: None }]);
-        }
-        n
-    }
-
     /// Parameter value `e` of a specialization, as written (a type is resolved where it is
     /// used).
     fn spec_arg(&mut self, e: &t::Expr) -> Result<Expr> {
@@ -246,15 +231,6 @@ impl Lower {
         let r = self.class_decl_body(c);
         self.in_class = saved;
         r
-    }
-
-    /// `C::x` of a parameterized class C needs parameter values outside C (IEEE 1800-2017
-    /// 8.25.1).
-    pub(crate) fn check_unspecialized(&self, class: &str, loc: t::Loc) -> Result<()> {
-        if self.classes.get(class).is_some_and(|c| c.parameterized) && self.in_class.as_deref() != Some(class) {
-            return self.err(loc, format!("'{class}' is a parameterized class: '{class}::' needs parameter values here ('{class} #(...)::')"));
-        }
-        Ok(())
     }
 
     fn class_decl_body(&mut self, c: &t::ClassDecl) -> Result<ClassDecl> {
@@ -326,7 +302,6 @@ impl Lower {
                 return self.err(c.loc, format!("class '{name}' {what} '{}', which is not an interface class", n.name));
             }
             if c.interface {
-                names.methods.extend(b.methods.iter().cloned());
                 for (k, o) in &b.origins {
                     match inherited.get(k) {
                         Some((o2, from)) if o2 != o => conflicts.push((k.clone(), from.clone(), bname.clone())),
@@ -337,9 +312,6 @@ impl Lower {
                 }
                 names.types.extend(b.types.iter().map(|(k, v)| (k.clone(), v.clone())));
                 names.consts.extend(b.consts.iter().cloned());
-            } else {
-                // (an abstract class may leave methods to a derived class)
-                names.methods.extend(b.methods.iter().cloned());
             }
             interfaces.push((bname, params));
         }
@@ -366,8 +338,6 @@ impl Lower {
                 }
                 names.origins.extend(b.origins.iter().map(|(k, v)| (k.clone(), v.clone())));
                 names.pure_constraints.extend(b.pure_constraints.iter().cloned());
-                names.methods.extend(b.methods.iter().cloned());
-                names.statics.extend(b.statics.iter().cloned());
                 names.types.extend(b.types.iter().map(|(k, v)| (k.clone(), v.clone())));
                 names.consts.extend(b.consts.iter().cloned());
                 // (the base's type parameters, unless the class has its own of that name)
@@ -513,7 +483,6 @@ impl Lower {
                 rands.extend(d.names.iter().map(|n| (n.name.clone(), cyclic)));
             }
             if is_static {
-                names.statics.extend(d.names.iter().map(|n| n.name.clone()));
                 static_props.push(Item::Decl(d));
                 continue;
             }
@@ -541,7 +510,6 @@ impl Lower {
                     pures.push(n.clone());
                 }
                 self.own_name(&mut own, n, m.loc, &name)?;
-                names.methods.insert(n.clone());
                 if let Some(l) = vis(&m.quals) {
                     hidden.push((n.clone(), l));
                 }

@@ -413,23 +413,9 @@ impl Lower {
             Base::Other(t::Expr { kind: t::ExprKind::New { size: None, args: None, copy: None }, loc }) if self.vars.contains_key("new") => {
                 self.chain(Base::Name("new", *loc), &ops, true)
             }
-            // `C::p = ...`: a static property
-            Base::Other(t::Expr { kind: t::ExprKind::Scoped(n), loc }) if n.scopes.len() == 1 && n.params.is_none() && n.scopes[0].params.is_none() => {
-                let c = &n.scopes[0].name;
-                match self.classes.get(c).filter(|k| k.statics.contains(&n.name)).map(|_| Expr::from(ExprKind::Hier(vec![c.clone(), n.name.clone()]))) {
-                    Some(v) if ops.iter().any(|o| matches!(o, Op::Member(..))) => self.class_chain(v, &ops, true),
-                    Some(v) => self.selects(v, &ops),
-                    // `P::v = ...`: a variable of a package
-                    None if self.packages.contains_key(&n.scopes[0].name) => self.chain(b, &ops, true),
-                    // `P::v = ...` inside package P
-                    None if self.pkg_ctx.as_ref().is_some_and(|c| c.name == n.scopes[0].name) => self.chain(Base::Name(&n.name, *loc), &ops, true),
-                    // of a class declared later (`typedef class C;`)
-                    None if self.types.get(&n.scopes[0].name).is_some_and(|t| t.class.is_some()) => self.chain(b, &ops, true),
-                    None => self.unsupported(*loc, "this assignment target"),
-                }
-            }
-            // `C #(..)::p = ...`: a static property of a specialization
-            Base::Other(t::Expr { kind: t::ExprKind::Scoped(n), .. }) if n.params.is_some() || n.scopes.iter().any(|s| s.params.is_some()) => self.chain(b, &ops, true),
+            // `C::p = ...`, `C #(..)::p = ...`: a static property (found by the compiler);
+            // `P::v = ...`: a variable of a package
+            Base::Other(t::Expr { kind: t::ExprKind::Scoped(_), .. }) => self.chain(b, &ops, true),
             Base::Other(x) => self.unsupported(x.loc, "this assignment target"),
         }
     }
@@ -795,86 +781,22 @@ impl Lower {
                     class.path = more.iter().map(|m| m.name.clone()).collect();
                     return self.class_member(class, &n.name, ops, lvalue, e.loc);
                 }
-                // `C::T::f(args)`, T a typedef of class C naming a class (also of a class C
-                // declared later, `typedef class C;`, or given by a type parameter): a static
-                // method of that class, which the compiler finds in C's scope
-                if let ([c, td], Some((Op::Call(a, _), rest))) = (n.scopes.as_slice(), ops.split_first()) {
-                    let class = match self.classes.get(&c.name) {
-                        Some(cn) => (cn.later || cn.types.get(&td.name).is_some_and(|t| t.class.is_some())).then(|| c.name.clone()),
-                        // (C a type parameter: its class per specialization)
-                        None => self.types.get(&c.name).and_then(|t| t.class.clone().or_else(|| t.param.as_ref().map(|_| c.name.clone()))),
-                    };
-                    if let Some(class) = class.filter(|_| c.params.is_none() && td.params.is_none() && n.params.is_none()) {
-                        let args = self.call_args(a)?;
-                        return self.call_rest(ExprKind::StaticCall(ClassRef::named(format!("{class}::{}", td.name)), n.name.clone(), args).into(), rest, lvalue, e.loc);
-                    }
-                }
-                // `C::T::x`, T a typedef of class C naming a specialization: found by the
-                // compiler
-                if let [c, td] = n.scopes.as_slice() {
-                    if c.params.is_none() && td.params.is_none() && self.classes.get(&c.name).and_then(|cn| cn.types.get(&td.name)).and_then(|t| t.class.as_deref()).is_some_and(|d| d.ends_with("#()")) {
-                        return self.class_member(ClassRef::named(format!("{}::{}", c.name, td.name)), &n.name, ops, lvalue, e.loc);
-                    }
-                }
-                // `C::T::x`, T a typedef of class C naming class D: `D::x`
-                let collapsed;
-                let n = if n.scopes.len() > 1 {
-                    collapsed = self.class_typedef_scopes(n);
-                    &collapsed
-                } else {
-                    n
-                };
-                if n.scopes.len() != 1 || n.params.is_some() || n.scopes[0].params.is_some() || n.scopes[0].name == "$unit" {
+                // `X::y` where X is not a package: a member of class X, or of the class X
+                // names (a typedef, a type parameter, a class declared later, `C::T`): a
+                // static property or method, a parameter or constant, found by the compiler
+                if n.params.is_some() || n.scopes.iter().any(|s| s.params.is_some()) || n.scopes[0].name == "$unit" {
                     return self.unsupported(e.loc, "this scoped name");
                 }
-                let mut p = n.scopes[0].name.clone();
-                // `T::x`, T a typedef of a known class (`typedef C #(..) T;`): `C::x`
-                if !self.classes.contains_key(&p) && !self.packages.contains_key(&p) {
-                    if let Some(c) = self.types.get(&p).and_then(|t| t.class.clone()).filter(|c| self.classes.contains_key(c)) {
-                        // (of a specialization: the compiler finds it through T)
-                        if c.ends_with("#()") {
-                            return self.class_member(ClassRef::named(p), &n.name, ops, lvalue, e.loc);
-                        }
-                        p = c;
-                    }
+                let p0 = &n.scopes[0].name;
+                let own_pkg = self.pkg_ctx.as_ref().is_some_and(|c| c.name == *p0);
+                if n.scopes.len() > 1 || (!self.packages.contains_key(p0) && !own_pkg) {
+                    let class = n.scopes.iter().map(|s| s.name.as_str()).collect::<Vec<_>>().join("::");
+                    return self.class_member(ClassRef::named(class), &n.name, ops, lvalue, e.loc);
                 }
+                let mut p = p0.clone();
                 // `P::x` inside package P: its own name x
-                if self.pkg_ctx.as_ref().is_some_and(|c| c.name == p) && !self.classes.contains_key(&p) {
+                if own_pkg {
                     return self.chain(Base::Name(&n.name, e.loc), ops, lvalue);
-                }
-                // through a type parameter (a class per specialization): resolved by the
-                // compiler
-                if !self.classes.contains_key(&p) && !self.packages.contains_key(&p) && self.types.get(&p).is_some_and(|t| t.param.is_some()) {
-                    return self.class_member(ClassRef::named(p), &n.name, ops, lvalue, e.loc);
-                }
-                // a class declared later (`typedef class C;`, its body in the same scope, IEEE
-                // 1800-2017 8.27): `C::f(args)` a static method, `C::x` a static property
-                if !self.classes.contains_key(&p) && !self.packages.contains_key(&p) {
-                    if let Some(c) = self.types.get(&p).and_then(|t| t.class.clone()) {
-                        if let Some((Op::Call(a, _), rest)) = ops.split_first() {
-                            let args = self.call_args(a)?;
-                            return self.call_rest(ExprKind::StaticCall(ClassRef::named(c), n.name.clone(), args).into(), rest, lvalue, e.loc);
-                        }
-                        let v: Expr = ExprKind::Hier(vec![c, n.name.clone()]).into();
-                        return if ops.iter().any(|o| matches!(o, Op::Member(..))) { self.class_chain(v, ops, lvalue) } else { self.selects(v, ops) };
-                    }
-                }
-                // `C #(..)::f(args)`, `C #(..)::x` of a class whose names are not known yet
-                // (declared later, or the class being declared): a static method or property,
-                // found by the compiler
-                if self.classes.get(&p).is_some_and(|c| c.later) && n.name != "new" {
-                    if let Some((Op::Call(a, _), rest)) = ops.split_first() {
-                        let args = self.call_args(a)?;
-                        return self.call_rest(ExprKind::StaticCall(ClassRef::named(p), n.name.clone(), args).into(), rest, lvalue, e.loc);
-                    }
-                    let m: Expr = ExprKind::Hier(vec![p, n.name.clone()]).into();
-                    return if ops.iter().any(|o| matches!(o, Op::Member(..))) { self.class_chain(m, ops, lvalue) } else { self.selects(m, ops) };
-                }
-                // `C::x`, `C #(..)::x`: a static property, in the class's scope (reached like
-                // a package's variable)
-                if self.classes.get(&p).is_some_and(|c| c.statics.contains(&n.name)) && !matches!(ops.first(), Some(Op::Call(..))) {
-                    let m: Expr = ExprKind::Hier(vec![p, n.name.clone()]).into();
-                    return if ops.iter().any(|o| matches!(o, Op::Member(..))) { self.class_chain(m, ops, lvalue) } else { self.selects(m, ops) };
                 }
                 // `P::v = x`, `P::v[i] = x`, `P::s.m = x`: a variable of package P
                 if lvalue {
@@ -895,19 +817,6 @@ impl Lower {
                     self.use_package(&p);
                     let base = ExprKind::Hier(vec![p, n.name.clone()]);
                     return if has_struct { self.members(base.into(), ops) } else { self.selects(base.into(), ops) };
-                }
-                self.check_unspecialized(&p, e.loc)?;
-                // `C::f(args)`: a static method of class C
-                if self.classes.get(&p).is_some_and(|c| c.methods.contains(&n.name)) && n.name != "new" {
-                    let (args, rest) = match ops.split_first() {
-                        Some((Op::Call(a, _), rest)) => (self.call_args(a)?, rest),
-                        _ => (vec![], ops),
-                    };
-                    return self.call_rest(ExprKind::StaticCall(ClassRef::named(p), n.name.clone(), args).into(), rest, lvalue, e.loc);
-                }
-                // `C::P`: a parameter or enum constant of class C (in its scope)
-                if self.classes.get(&p).is_some_and(|c| c.consts.contains(&n.name)) && !matches!(ops.first(), Some(Op::Call(..))) {
-                    return self.selects(ExprKind::Ident(format!("{p}::{}", n.name)).into(), ops);
                 }
                 let Some(mut pk) = self.packages.get(&p).cloned() else {
                     return self.err(e.loc, format!("unknown package '{p}'"));
