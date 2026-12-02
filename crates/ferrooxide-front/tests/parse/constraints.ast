@@ -3,7 +3,7 @@ module m ();
   var B b;
   var int a, ok;
   initial begin
-    ok = b.randomize(b.x) with { (b.x > a); };
+    ok = b.randomize(x) with { (x > local::a); };
     void'(b.randomize());
     ok = std::randomize(a) with { a inside {[1:3]}; };
     begin

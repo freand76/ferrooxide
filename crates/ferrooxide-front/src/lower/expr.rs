@@ -719,15 +719,6 @@ impl Lower {
 
     fn chain(&mut self, b: Base, ops: &[Op], lvalue: bool) -> Result<Expr> {
         // the iterator of an array method's `with` expression: `item`, `item.index`
-        // in `obj.randomize() with {...}`: a property of obj (unless a local name hides it)
-        if let (Base::Name(n, nloc), Some((o, names))) = (b, &self.with_obj) {
-            if (names.props.contains(n) || names.methods.contains(n) || names.statics.contains(n)) && !self.wild.locals.iter().any(|l| l == n) {
-                let o = o.clone();
-                let mut v = vec![Op::Member(n, nloc)];
-                v.extend(ops.iter().cloned());
-                return self.class_chain(o, &v, lvalue);
-            }
-        }
         // a formal argument of a named sequence or property: the actual one, lowered where
         // the instance is
         if let Base::Name(n, _) = b {
@@ -736,13 +727,13 @@ impl Lower {
                 return if ops.iter().any(|o| matches!(o, Op::Member(..))) { self.members(base, ops) } else { self.selects(base, ops) };
             }
         }
-        // `local::x` there: the caller's x
+        // `local::x` in `obj.randomize() with`: the caller's x (`local::x` at the root, for
+        // the compiler, which binds the other names to the object)
         if let Base::Other(t::Expr { kind: t::ExprKind::Scoped(n), loc: sloc }) = b {
             if n.scopes.len() == 1 && n.scopes[0].name == "local" && n.scopes[0].params.is_none() && n.params.is_none() {
-                let saved = self.with_obj.take();
-                let r = self.chain(Base::Name(&n.name, *sloc), ops, lvalue);
-                self.with_obj = saved;
-                return r;
+                let mut e = self.chain(Base::Name(&n.name, *sloc), ops, lvalue)?;
+                local_root(&mut e);
+                return Ok(e);
             }
         }
         // (the element is a variable `$it<k>` of the element's type, see `ArrayWith`)
@@ -1038,11 +1029,6 @@ impl Lower {
             }
             return Ok(call);
         }
-        // `m.f()` in a class whose base is a type parameter: m may be a property of the base
-        // (resolved in the compiler, as a name without a select is)
-        if self.open_base && var.is_none() && matches!(ops, [Op::Member(..), Op::Call(..), ..]) && !self.classes.contains_key(&name) && !self.packages.contains_key(&name) {
-            return self.class_chain(ExprKind::Ident(name).into(), ops, lvalue);
-        }
         let (parts, k) = self.hier_tail(&name, ops)?;
         if parts.len() > 1 {
             if let Some((Op::Call(a, l), rest)) = ops[k..].split_first() {
@@ -1066,3 +1052,14 @@ impl Lower {
 
 /// The global clocking sampled value functions, without their `_gclk`.
 const GCLK: [&str; 10] = ["$past", "$rose", "$fell", "$stable", "$changed", "$future", "$rising", "$falling", "$steady", "$changing"];
+
+/// `local::` before the name a select or member chain starts with.
+fn local_root(e: &mut Expr) {
+    match &mut e.kind {
+        ExprKind::Ident(n) => *n = format!("local::{n}"),
+        ExprKind::Hier(p) => p[0] = format!("local::{}", p[0]),
+        ExprKind::Index(a, _) | ExprKind::Range(a, ..) | ExprKind::IndexedRange(a, ..) | ExprKind::Member(a, _) | ExprKind::MethodCall(a, ..) => local_root(a),
+        ExprKind::Call(n, _) => *n = format!("local::{n}"),
+        _ => {}
+    }
+}

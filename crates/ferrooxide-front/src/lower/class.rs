@@ -12,15 +12,12 @@ use crate::Result;
 use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 
-/// The names a class's methods reach through `this` (with those of its base classes).
+/// The names of a class (with those of its base classes) the lowering needs: `C::x` of a
+/// static property or method, types and constants.
 #[derive(Debug, Default, Clone)]
 pub(crate) struct ClassNames {
-    /// the class
-    pub name: String,
-    pub props: HashSet<String>,
+    /// the methods (`C::f(..)`)
     pub methods: HashSet<String>,
-    /// static methods (also of the base classes): called without `this`
-    pub static_methods: HashSet<String>,
     /// static properties (variables of the class's scope: `C::x`, one per specialization
     /// of a parameterized class)
     pub statics: HashSet<String>,
@@ -38,9 +35,6 @@ pub(crate) struct ClassNames {
     pub parameterized: bool,
     /// an interface class
     pub interface: bool,
-    /// a base class (or one of its bases) is a type parameter's or declared later: names of
-    /// its members are not known here
-    pub open_base: bool,
     /// the pure constraints (IEEE 1800-2017 18.5.2) of the class and its base classes that
     /// no class overrides yet
     pub pure_constraints: HashSet<String>,
@@ -240,10 +234,8 @@ impl Lower {
 
     fn class_decl_inner(&mut self, c: &t::ClassDecl) -> Result<ClassDecl> {
         let saved = self.in_class.replace(c.name.clone());
-        let saved_open = std::mem::replace(&mut self.open_base, false);
         let r = self.class_decl_body(c);
         self.in_class = saved;
-        self.open_base = saved_open;
         r
     }
 
@@ -259,7 +251,7 @@ impl Lower {
     fn class_decl_body(&mut self, c: &t::ClassDecl) -> Result<ClassDecl> {
         let line = c.loc;
         let name = self.name(&c.name, c.loc);
-        let mut names = ClassNames { name: name.clone(), interface: c.interface, ..Default::default() };
+        let mut names = ClassNames { interface: c.interface, ..Default::default() };
         // the class is a type from here on (also inside itself)
         self.types.insert(name.clone(), Self::class_type(&name));
         // (the class's parameters and typedefs, and those of its base class, stay inside)
@@ -344,13 +336,9 @@ impl Lower {
                 if b.interface {
                     return self.err(c.loc, format!("class '{name}' extends interface class '{}' (a class implements it)", n.name));
                 }
-                names.open_base = b.later || b.open_base;
-                self.open_base = names.open_base;
                 names.origins.extend(b.origins.iter().map(|(k, v)| (k.clone(), v.clone())));
                 names.pure_constraints.extend(b.pure_constraints.iter().cloned());
-                names.props.extend(b.props.iter().cloned());
                 names.methods.extend(b.methods.iter().cloned());
-                names.static_methods.extend(b.static_methods.iter().cloned());
                 names.statics.extend(b.statics.iter().cloned());
                 names.types.extend(b.types.iter().map(|(k, v)| (k.clone(), v.clone())));
                 names.consts.extend(b.consts.iter().cloned());
@@ -491,7 +479,6 @@ impl Lower {
                 continue;
             }
             for n in &d.names {
-                names.props.insert(n.name.clone());
                 if let Some(l) = vis(quals) {
                     hidden.push((n.name.clone(), l));
                 }
@@ -519,8 +506,6 @@ impl Lower {
                 if let Some(l) = vis(&m.quals) {
                     hidden.push((n.clone(), l));
                 }
-                // (a method of this class hides a static one of a base class)
-                names.static_methods.remove(n);
                 if m.quals.contains(&Kw::Virtual) {
                     virtuals.push(n.clone());
                 }
@@ -528,7 +513,6 @@ impl Lower {
                     if m.quals.contains(&Kw::Virtual) || n == "new" {
                         return self.err(m.loc, format!("method '{n}' cannot be static"));
                     }
-                    names.static_methods.insert(n.clone());
                     static_methods.push(n.clone());
                 }
             }

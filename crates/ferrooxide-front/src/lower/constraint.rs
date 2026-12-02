@@ -38,67 +38,25 @@ impl Lower {
             t::ExprKind::Member(o, _) => Some(Box::new(self.expr(o)?)),
             _ => None,
         };
-        // names in the arguments and constraints are the object's properties first
-        // (IEEE 1800-2017 18.7); `local::x` is the caller's
-        let names = match &obj {
-            Some(o) => self.class_of_expr(o),
-            None => None,
-        };
-        let known = names.is_some();
-        let saved = std::mem::replace(&mut self.with_obj, names.map(|n| (obj.as_deref().unwrap().clone(), n)));
-        let r = (|| -> Result<(Vec<Expr>, Option<Vec<CItem>>)> {
-            let mut vars = Vec::new();
-            for a in args {
-                match a {
-                    t::Arg::Pos(Some(e)) => vars.push(self.expr(e)?),
-                    // `randomize(null)`: checks the constraints only
-                    t::Arg::Pos(None) | t::Arg::Named(..) => return self.unsupported(loc, "these arguments of randomize()"),
-                }
+        // (names in the arguments and constraints stay as written: the compiler binds the
+        // object's, IEEE 1800-2017 18.7)
+        let mut vars = Vec::new();
+        for a in args {
+            match a {
+                t::Arg::Pos(Some(e)) => vars.push(self.expr(e)?),
+                // `randomize(null)`: checks the constraints only
+                t::Arg::Pos(None) | t::Arg::Named(..) => return self.unsupported(loc, "these arguments of randomize()"),
             }
-            let with = match with_ {
-                None => None,
-                Some(t::With::Constraint(None, items)) => Some(self.constraint_items(items)?),
-                // `with (a, b) {...}`: only the names listed are the object's, the others the
-                // caller's (IEEE 1800-2017 18.7.1)
-                Some(t::With::Constraint(Some(_), _)) if obj.is_some() && !known => {
-                    return self.unsupported(loc, "an identifier list of randomize() with an object whose class is a type parameter");
-                }
-                Some(t::With::Constraint(Some(list), items)) => {
-                    if let Some((o, names)) = self.with_obj.clone() {
-                        if let Some(n) = list.iter().find(|n| !names.props.contains(*n) && !names.methods.contains(*n) && !names.statics.contains(*n)) {
-                            return self.err(loc, format!("'{n}' in the identifier list of randomize() is not a member of class '{}'", names.name));
-                        }
-                        let mut only = (*names).clone();
-                        only.props.retain(|n| list.contains(n));
-                        only.methods.retain(|n| list.contains(n));
-                        only.statics.retain(|n| list.contains(n));
-                        self.with_obj = Some((o, std::rc::Rc::new(only)));
-                    }
-                    Some(self.constraint_items(items)?)
-                }
-                Some(t::With::Expr(_)) => return self.err(loc, "randomize() takes constraints with `with { ... }`"),
-            };
-            Ok((vars, with))
-        })();
-        self.with_obj = saved;
-        let (vars, with) = r?;
+        }
+        let (with, only) = match with_ {
+            None => (None, None),
+            Some(t::With::Constraint(list, items)) => (Some(self.constraint_items(items)?), list.clone()),
+            Some(t::With::Expr(_)) => return self.err(loc, "randomize() takes constraints with `with { ... }`"),
+        };
         if vars.iter().any(|v| matches!(&v.kind, ExprKind::Null)) {
             return self.unsupported(loc, "randomize(null)");
         }
-        // (names of an object whose class the lowering does not know, a handle of a type
-        // parameter's type: the compiler finds its members)
-        let bound = known || obj.is_none();
-        Ok(ExprKind::Randomize { obj, vars, with, std, bound }.into())
-    }
-
-    /// The names of the class of a class handle expression (a variable, `this`).
-    fn class_of_expr(&self, e: &Expr) -> Option<std::rc::Rc<super::class::ClassNames>> {
-        let c = match &e.kind {
-            ExprKind::Ident(n) if n == "this" => self.in_class.clone()?,
-            ExprKind::Ident(n) => self.vars.get(n)?.0.class.clone()?,
-            _ => return None,
-        };
-        self.classes.get(&c).cloned()
+        Ok(ExprKind::Randomize { obj, vars, with, std, only }.into())
     }
 
     /// Constraint items.

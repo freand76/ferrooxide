@@ -203,13 +203,14 @@ pub fn expr(e: &Expr) -> String {
         ExprKind::NewTyped(c, args) => format!("{c}::new({})", list(args)),
         ExprKind::NewCopy(x) => format!("new {}", expr(x)),
         ExprKind::MethodCall(o, m, args) => format!("{}.{m}({})", expr(o), list(args)),
-        ExprKind::Randomize { obj, vars, with, std, .. } => {
+        ExprKind::Randomize { obj, vars, with, std, only } => {
             let f = match (obj, std) {
                 (Some(o), _) => format!("{}.randomize", expr(o)),
                 (None, true) => "std::randomize".to_string(),
                 (None, false) => "this.randomize".to_string(),
             };
-            let w = with.as_ref().map(|v| format!(" with {{ {}}}", citems(v))).unwrap_or_default();
+            let l = only.as_ref().map(|l| format!(" ({})", l.join(", "))).unwrap_or_default();
+            let w = with.as_ref().map(|v| format!(" with{l} {{ {}}}", citems(v))).unwrap_or_default();
             format!("{f}({}){w}", list(vars))
         }
         ExprKind::ArrayWith { arr, method, depth, with } => format!("{}.{method}($it{depth}) with ({})", expr(arr), expr(with)),

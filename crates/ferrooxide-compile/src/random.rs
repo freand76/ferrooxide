@@ -179,7 +179,7 @@ fn map_item(it: &CItem, f: &dyn Fn(&Expr) -> Expr) -> CItem {
 impl<'a> Compiler<'a> {
     /// `randomize()` (`ExprKind::Randomize`): the slot of its 32-bit result.
     pub(crate) fn randomize(&mut self, e: &Expr, sid: usize) -> R<u32> {
-        let ExprKind::Randomize { obj, vars, with, std, bound } = &e.kind else { unreachable!() };
+        let ExprKind::Randomize { obj, vars, with, std, only } = &e.kind else { unreachable!() };
         let res = self.tmp(32);
         if *std {
             let items: Vec<Item> = with.iter().flatten().map(|it| Item { it: it.clone(), sid }).collect();
@@ -206,28 +206,30 @@ impl<'a> Compiler<'a> {
                 (self.handle_value(&Expr::from(ExprKind::Ident("this".into())), sid)?, c)
             }
         };
-        // (IEEE 1800-2017 18.7: names in the constraints are the object's members first)
-        let bound_with;
-        let with = match (with, obj) {
-            (Some(items), Some(o)) if !*bound => {
-                let names: Vec<String> = self.classes.list[c as usize].props.iter().map(|p| p.name.clone()).collect();
-                fn bind(e: &mut Expr, o: &Expr, names: &[String]) {
-                    if let ExprKind::Ident(n) = &e.kind {
-                        if names.contains(n) {
-                            *e = Expr::new(ExprKind::Member(Box::new(o.clone()), n.clone()), e.line);
-                            return;
-                        }
+        // (IEEE 1800-2017 18.7: names in the arguments and constraints are the object's
+        // members first)
+        let (bound_vars, bound_with);
+        let (vars, with) = match obj {
+            Some(o) => {
+                let mut names = crate::this::ClassNames::default();
+                if let Some(n) = self.classes.names.get(&c) {
+                    names.props = n.props.clone();
+                    names.methods = n.methods.clone();
+                }
+                names.props.extend(self.base_static_props(c).into_iter().map(String::from));
+                if let Some(l) = only {
+                    if let Some(n) = l.iter().find(|n| !names.props.contains(*n) && !names.methods.contains(*n)) {
+                        return self.err(format!("'{n}' in the identifier list of randomize() is not a member of class '{}'", self.classes.list[c as usize].name));
                     }
-                    e.for_each_child_mut(&mut |x| bind(x, o, &names));
                 }
-                let mut items = items.clone();
-                for it in &mut items {
-                    it.for_each_expr_mut(&mut |x| bind(x, o, &names));
-                }
-                bound_with = Some(items);
-                &bound_with
+                let mut v = vars.clone();
+                let mut w = with.clone().unwrap_or_default();
+                crate::this::bind_with(&mut v, &mut w, o, &names, only.as_deref());
+                bound_vars = v;
+                bound_with = with.as_ref().map(|_| w);
+                (&bound_vars, &bound_with)
             }
-            _ => with,
+            None => (vars, with),
         };
         let plain = vars.is_empty() && with.is_none();
         // the body of class c's randomize function: its own variables and constraints
@@ -281,7 +283,7 @@ impl<'a> Compiler<'a> {
             return f;
         }
         let line = self.line;
-        let call = Expr::from(ExprKind::Randomize { obj: None, vars: vec![], with: None, std: false, bound: true });
+        let call = Expr::from(ExprKind::Randomize { obj: None, vars: vec![], with: None, std: false, only: None });
         let f: &'a SubroutineDecl = Box::leak(Box::new(SubroutineDecl {
             name: RAND_FN.into(),
             is_task: false,
@@ -526,7 +528,7 @@ impl<'a> Compiler<'a> {
                     let nn = self.tmp(1);
                     self.emit(Instr::Red { op: rt::RedOp::Bool, d: nn, s: sh, w: 64 });
                     let null = self.emit(Instr::Jz { c: nn, w: 1, to: 0 });
-                    let call = Expr::from(ExprKind::Randomize { obj: Some(Box::new(m)), vars: vec![], with: None, std: false, bound: true });
+                    let call = Expr::from(ExprKind::Randomize { obj: Some(Box::new(m)), vars: vec![], with: None, std: false, only: None });
                     let r2 = self.randomize(&call, *psid)?;
                     self.emit(Instr::Copy { d: res, s: r2, w: 32 });
                     self.patch_all(vec![skip, null]);
@@ -612,7 +614,7 @@ impl<'a> Compiler<'a> {
                 let zero = self.const_slot(&Const::zero(32));
                 let fslot = self.sig(fs).slot;
                 self.emit(Instr::Store { t: Target::Whole { sig: fs }, s: zero, mode: rt::StoreMode::Blocking });
-                let call = Expr::from(ExprKind::Randomize { obj: Some(Box::new(el.clone())), vars: vec![], with: None, std: false, bound: true });
+                let call = Expr::from(ExprKind::Randomize { obj: Some(Box::new(el.clone())), vars: vec![], with: None, std: false, only: None });
                 let bad = bin(BinOp::LAnd, bin(BinOp::Ne, el.clone(), ExprKind::Null.into()), ExprKind::Unary(UnOp::LNot, Box::new(call)).into());
                 let set = Stmt::Assign { lhs: ExprKind::Ident(fname).into(), rhs: num(1), nonblocking: false, timing: None, line };
                 let st = Stmt::If { cond: bad, then_s: Box::new(set), else_s: None, line };
@@ -628,7 +630,7 @@ impl<'a> Compiler<'a> {
                 continue;
             } else {
                 // (from the object's random generator)
-                Stmt::Discard { e: ExprKind::Randomize { obj: None, vars: vec![el], with: None, std: true, bound: true }.into(), line }
+                Stmt::Discard { e: ExprKind::Randomize { obj: None, vars: vec![el], with: None, std: true, only: None }.into(), line }
             };
             self.stmt(&Stmt::Foreach { array: a, vars: vec![Some(iv)], body: Box::new(body), line }, dy.sid)?;
         }

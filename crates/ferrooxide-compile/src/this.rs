@@ -24,6 +24,8 @@ pub(crate) struct ClassNames {
 
 /// A class declaration with its members' names made explicit (`this.p`).
 pub(crate) fn class_decl(c: &ClassDecl, names: &ClassNames) -> ClassDecl {
+    let ctx = Ctx { names, obj: ExprKind::Ident("this".into()).into(), only: None };
+    let names = &ctx;
     let mut c = c.clone();
     for d in c.props.iter_mut().chain(c.static_props.iter_mut().filter_map(|i| if let Item::Decl(d) = i { Some(d) } else { None })) {
         for n in &mut d.names {
@@ -54,21 +56,83 @@ pub(crate) fn class_decl(c: &ClassDecl, names: &ClassNames) -> ClassDecl {
     c
 }
 
-/// A name of the class reached through `this`, unless a local hides it.
-fn this_name(n: &str, c: &ClassNames, locals: &[String]) -> bool {
-    c.props.contains(n) && !locals.iter().any(|l| l == n)
+/// The constraints of `obj.randomize() with [(only)] {items}` with the names of the
+/// object's members (`names`, the static properties among `props`) bound to the object
+/// (IEEE 1800-2017 18.7); `local::x` names the caller's `x`.
+pub(crate) fn bind_with(vars: &mut [Expr], items: &mut [CItem], obj: &Expr, names: &ClassNames, only: Option<&[String]>) {
+    let ctx = Ctx { names, obj: obj.clone(), only };
+    for v in vars.iter_mut() {
+        this_expr(v, &ctx, &[]);
+        strip_local(v);
+    }
+    for it in items.iter_mut() {
+        this_citem(it, &ctx, &mut Vec::new());
+        it.for_each_expr_mut(&mut strip_local);
+    }
 }
 
-fn this() -> Box<Expr> {
-    Box::new(ExprKind::Ident("this".into()).into())
+/// `local::x` as `x`.
+fn strip_local(e: &mut Expr) {
+    let name = match &mut e.kind {
+        ExprKind::Ident(n) | ExprKind::Call(n, _) => Some(n),
+        ExprKind::Hier(p) => p.first_mut(),
+        _ => None,
+    };
+    if let Some(n) = name {
+        if let Some(x) = n.strip_prefix("local::") {
+            *n = x.to_string();
+        }
+    }
+    e.for_each_child_mut(&mut strip_local);
 }
+
+/// A name of the class reached through `this`, unless a local hides it.
+fn this_name(n: &str, c: &Ctx, locals: &[String]) -> bool {
+    c.has(&c.names.props, n) && !locals.iter().any(|l| l == n)
+}
+
+/// What the names are made explicit with: the class's names and the object (`this`, or
+/// the object of `obj.randomize() with`).
+struct Ctx<'c> {
+    names: &'c ClassNames,
+    obj: Expr,
+    /// `obj.randomize() with (list)`: only these names are the object's
+    only: Option<&'c [String]>,
+}
+
+impl Ctx<'_> {
+    fn obj(&self) -> Box<Expr> {
+        Box::new(self.obj.clone())
+    }
+
+    /// `n` is a name the object has.
+    fn has(&self, set: &HashSet<String>, n: &str) -> bool {
+        set.contains(n) && self.only.is_none_or(|l| l.iter().any(|x| x == n))
+    }
+}
+
+/// `this` of the caller in `obj.randomize() with`: `local::this`.
+const CALLER: &str = "local::this";
 
 /// `this.` before the class's names in an expression.
-fn this_expr(e: &mut Expr, c: &ClassNames, locals: &[String]) {
+fn this_expr(e: &mut Expr, c: &Ctx, locals: &[String]) {
+    // (`bind_with`: the caller's `this.n` of a name the object has: the object's)
+    let caller = |o: &Expr| matches!(&o.kind, ExprKind::Ident(t) if t == CALLER);
     match &mut e.kind {
-        ExprKind::Ident(n) if this_name(n, c, locals) => *e = ExprKind::Member(this(), n.clone()).into(),
+        ExprKind::Member(o, n) if caller(o) && this_name(n, c, locals) => *o = c.obj(),
+        ExprKind::MethodCall(o, n, args) if caller(o) && c.has(&c.names.methods, n) && !locals.iter().any(|l| l == n) => {
+            *o = c.obj();
+            args.iter_mut().for_each(|a| this_expr(a, c, locals));
+        }
+        _ => this_expr_here(e, c, locals),
+    }
+}
+
+fn this_expr_here(e: &mut Expr, c: &Ctx, locals: &[String]) {
+    match &mut e.kind {
+        ExprKind::Ident(n) if this_name(n, c, locals) => *e = ExprKind::Member(c.obj(), n.clone()).into(),
         ExprKind::Hier(p) if this_name(&p[0], c, locals) => {
-            let mut x = ExprKind::Member(this(), p[0].clone());
+            let mut x = ExprKind::Member(c.obj(), p[0].clone());
             for m in &p[1..] {
                 x = ExprKind::Member(Box::new(x.into()), m.clone());
             }
@@ -77,7 +141,7 @@ fn this_expr(e: &mut Expr, c: &ClassNames, locals: &[String]) {
         ExprKind::Call(n, args) => {
             args.iter_mut().for_each(|a| this_expr(a, c, locals));
             if static_call(n, c, locals) {
-                *e = ExprKind::StaticCall(c.name.clone(), n.clone(), std::mem::take(args)).into();
+                *e = ExprKind::StaticCall(c.names.name.clone(), n.clone(), std::mem::take(args)).into();
             } else if let Some(x) = this_call(n, c, locals) {
                 *e = ExprKind::MethodCall(Box::new(x.0), x.1, std::mem::take(args)).into();
             }
@@ -136,9 +200,17 @@ fn this_expr(e: &mut Expr, c: &ClassNames, locals: &[String]) {
             this_expr(with, c, locals);
         }
         ExprKind::Randomize { obj, vars, with, .. } => {
-            if let Some(o) = obj {
-                this_expr(o, c, locals);
-            }
+            // (of another object: its members come first, `bind_with`; the class's are
+            // `local::this.n` until then)
+            let other;
+            let c = match obj {
+                Some(o) => {
+                    this_expr(o, c, locals);
+                    other = Ctx { names: c.names, obj: ExprKind::Ident(CALLER.into()).into(), only: None };
+                    &other
+                }
+                None => c,
+            };
             vars.iter_mut().for_each(|a| this_expr(a, c, locals));
             let mut l = locals.to_vec();
             for it in with.iter_mut().flatten() {
@@ -171,16 +243,16 @@ fn this_expr(e: &mut Expr, c: &ClassNames, locals: &[String]) {
 }
 
 /// A call `m(...)` of a static method of the class.
-fn static_call(n: &str, c: &ClassNames, locals: &[String]) -> bool {
-    c.static_methods.contains(n) && !locals.iter().any(|l| l == n)
+fn static_call(n: &str, c: &Ctx, locals: &[String]) -> bool {
+    c.has(&c.names.static_methods, n) && !locals.iter().any(|l| l == n)
 }
 
 /// A call `m(...)` / `p.m(...)` of a method through `this`: (object, method).
-fn this_call(n: &str, c: &ClassNames, locals: &[String]) -> Option<(Expr, String)> {
+fn this_call(n: &str, c: &Ctx, locals: &[String]) -> Option<(Expr, String)> {
     match n.rsplit_once('.') {
         // (a local of the same name, e.g. a function's own result variable, is no
         // subroutine: a call names the method)
-        None if c.methods.contains(n) => Some((ExprKind::Ident("this".into()).into(), n.to_string())),
+        None if c.has(&c.names.methods, n) => Some((c.obj.clone(), n.to_string())),
         Some((obj, m)) => {
             let parts: Vec<&str> = obj.split('.').collect();
             if !this_name(seg_name(parts[0]), c, locals) {
@@ -188,7 +260,7 @@ fn this_call(n: &str, c: &ClassNames, locals: &[String]) -> Option<(Expr, String
             }
             let mut x: Option<Expr> = None;
             for p in &parts {
-                let base = x.map_or_else(this, Box::new);
+                let base = x.map_or_else(|| c.obj(), Box::new);
                 let mut e: Expr = ExprKind::Member(base, seg_name(p).to_string()).into();
                 // `q[i].m()`: an element of an array property (`name[@N]` / `name[N]`)
                 if let Some(i) = p.strip_suffix(']').and_then(|q| q.split_once('[')).map(|x| x.1) {
@@ -222,7 +294,7 @@ fn seg_name(p: &str) -> &str {
 
 /// `this.` before the class's names in a statement; `locals` grows with block declarations.
 /// `this_expr` of a constraint item (the variables of `foreach` are locals).
-fn this_citem(it: &mut CItem, c: &ClassNames, locals: &mut Vec<String>) {
+fn this_citem(it: &mut CItem, c: &Ctx, locals: &mut Vec<String>) {
     match it {
         CItem::Expr { e, .. } | CItem::DisableSoft(e) => this_expr(e, c, locals),
         CItem::Inside { e, set, .. } => {
@@ -266,7 +338,7 @@ fn this_citem(it: &mut CItem, c: &ClassNames, locals: &mut Vec<String>) {
 
 /// `this_expr` of the parts of a condition with patterns, each seeing the pattern variables
 /// of those before it; `locals` gets all of them.
-fn this_cond_parts(parts: &mut [CondPart], c: &ClassNames, locals: &mut Vec<String>) {
+fn this_cond_parts(parts: &mut [CondPart], c: &Ctx, locals: &mut Vec<String>) {
     for p in parts {
         match p {
             CondPart::Expr(e) => this_expr(e, c, locals),
@@ -279,7 +351,7 @@ fn this_cond_parts(parts: &mut [CondPart], c: &ClassNames, locals: &mut Vec<Stri
     }
 }
 
-fn this_stmt(s: &mut Stmt, c: &ClassNames, locals: &mut Vec<String>) {
+fn this_stmt(s: &mut Stmt, c: &Ctx, locals: &mut Vec<String>) {
     let ex = |e: &mut Expr, l: &[String]| this_expr(e, c, l);
     match s {
         Stmt::Block { decls, stmts, .. } => {
@@ -374,7 +446,7 @@ fn this_stmt(s: &mut Stmt, c: &ClassNames, locals: &mut Vec<String>) {
         Stmt::TaskCall { name, args, line } => {
             args.iter_mut().for_each(|a| ex(a, locals));
             if static_call(name, c, locals) {
-                *s = Stmt::StaticCall { class: c.name.clone(), name: name.clone(), args: std::mem::take(args), line: *line };
+                *s = Stmt::StaticCall { class: c.names.name.clone(), name: name.clone(), args: std::mem::take(args), line: *line };
             } else if let Some((obj, m)) = this_call(name, c, locals) {
                 *s = Stmt::MethodCall { obj, name: m, args: std::mem::take(args), line: *line };
             }
@@ -395,7 +467,7 @@ fn this_stmt(s: &mut Stmt, c: &ClassNames, locals: &mut Vec<String>) {
     }
 }
 
-fn this_timing(t: &mut Timing, c: &ClassNames, locals: &[String]) {
+fn this_timing(t: &mut Timing, c: &Ctx, locals: &[String]) {
     let ctl = |ec: &mut EventCtl| {
         if let EventCtl::List(v) = ec {
             v.iter_mut().for_each(|(_, e)| this_expr(e, c, locals));

@@ -257,9 +257,14 @@ machinery must not assume static targets only (A3).
       static calls, unless a local hides the name), from the members it knows, also those
       of a base given by a type parameter, and class scopes hide the enclosing scopes'
       names of members in `lookup` (`Scope::members`). The rewritten declaration is shared
-      by specializations whose members have the same names (`Classes::explicit`). Left:
-      `ClassNames` of the lowering (`with_obj` of `randomize() with`, the identifier list,
-      `C::f` static calls, `open_base`, `in_class`), `extern_bodies`, nested classes.
+      by specializations whose members have the same names (`Classes::explicit`).
+      `randomize() with` DONE 2026-12-02: names in its arguments and constraints stay as
+      written (`ExprKind::Randomize::only`: the identifier list; `local::x` keeps its
+      prefix); the compiler binds those the object has to it (`this::bind_with`), for any
+      object (also of a type parameter's class, with an identifier list), and a method
+      marks its own members there as `local::this.n` until then. `with_obj`, `bound` and
+      `open_base` are gone. Left: the lowering's `ClassNames` (`C::f` / `C::x` of static
+      members, types, constants), `in_class`, `extern_bodies`, nested classes.
    8. **Specializations.** `C #(args)` is resolved where it is used, in the compiler
       (one class instance per distinct parameter values); `despec`, `new_spec`,
       `Item::ClassSpec`, `ClassDecl::specs` go.
