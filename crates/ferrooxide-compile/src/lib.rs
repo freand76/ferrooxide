@@ -576,9 +576,6 @@ pub fn compile_dialect(
     for m in &c.diag.elab_msgs {
         eprintln!("{m}");
     }
-    if c.r4.check {
-        eprintln!("R4CHECK: {} declarations compared, {} differ", c.r4.compared, c.r4.differ);
-    }
     if let Some((file, line)) = c.diag.elab_errors.first() {
         let n = c.diag.elab_errors.len();
         return Err(Error::at(format!("{n} error(s) during elaboration ($error / $fatal)"), *line, file));
@@ -604,6 +601,9 @@ pub fn compile_dialect(
     }
     if let Some(e) = c.sigs.mem_error.take() {
         return Err(e);
+    }
+    if c.r4.check {
+        eprintln!("R4CHECK: {} types compared, {} differ", c.r4.compared, c.r4.differ);
     }
     c.prog.scratch_words = SCRATCH_WORDS;
     c.prog.precision = c.gprec;
@@ -1148,7 +1148,7 @@ impl<'a> Compiler<'a> {
         match &e.kind {
             ExprKind::Ident(n) => !matches!(self.lookup(n, sid), Some(Sym::Sig(s)) if !self.sigs.const_arrays.contains(&s)),
             ExprKind::Hier(p) => !matches!(self.lookup_hier(p, sid), Some(Sym::Sig(s)) if !self.sigs.const_arrays.contains(&s)),
-            ExprKind::Unary(_, a) | ExprKind::Member(a, _) => self.is_const_expr(a, sid),
+            ExprKind::Unary(_, a) | ExprKind::Cast(_, a) | ExprKind::Member(a, _) => self.is_const_expr(a, sid),
             ExprKind::Binary(_, a, b) | ExprKind::Index(a, b) => self.is_const_expr(a, sid) && self.is_const_expr(b, sid),
             ExprKind::Cond(a, b, c) | ExprKind::Range(a, b, c) | ExprKind::IndexedRange(a, b, c, _) => {
                 self.is_const_expr(a, sid) && self.is_const_expr(b, sid) && self.is_const_expr(c, sid)

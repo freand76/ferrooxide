@@ -701,7 +701,7 @@ impl<'a> Compiler<'a> {
             }
             ExprKind::Index(a, b) | ExprKind::Binary(_, a, b) => Self::reads_rand(a, rv) || Self::reads_rand(b, rv),
             ExprKind::Range(a, b, c) | ExprKind::IndexedRange(a, b, c, _) | ExprKind::Cond(a, b, c) => Self::reads_rand(a, rv) || Self::reads_rand(b, rv) || Self::reads_rand(c, rv),
-            ExprKind::Unary(_, a) => Self::reads_rand(a, rv),
+            ExprKind::Unary(_, a) | ExprKind::Cast(_, a) => Self::reads_rand(a, rv),
             ExprKind::Concat(v) | ExprKind::Call(_, v) | ExprKind::SysCall(_, v) | ExprKind::StaticCall(_, _, v) => v.iter().any(|x| Self::reads_rand(x, rv)),
             ExprKind::MethodCall(o, _, v) => Self::reads_rand(o, rv) || v.iter().any(|x| Self::reads_rand(x, rv)),
             ExprKind::Repl(n, v) => Self::reads_rand(n, rv) || v.iter().any(|x| Self::reads_rand(x, rv)),
@@ -716,7 +716,7 @@ impl<'a> Compiler<'a> {
         }
         let a = |x: &Expr| Self::any_expr(x, f);
         match &e.kind {
-            ExprKind::Member(x, _) | ExprKind::Unary(_, x) => a(x),
+            ExprKind::Member(x, _) | ExprKind::Unary(_, x) | ExprKind::Cast(_, x) => a(x),
             ExprKind::Index(x, y) | ExprKind::Binary(_, x, y) => a(x) || a(y),
             ExprKind::Range(x, y, z) | ExprKind::IndexedRange(x, y, z, _) | ExprKind::Cond(x, y, z) => a(x) || a(y) || a(z),
             ExprKind::Concat(v) | ExprKind::Call(_, v) | ExprKind::SysCall(_, v) | ExprKind::StaticCall(_, _, v) => v.iter().any(a),

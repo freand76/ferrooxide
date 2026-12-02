@@ -860,7 +860,7 @@ impl Expr {
                 f(b);
                 f(c);
             }
-            K::Unary(_, a) | K::Member(a, _) | K::NamedArg(_, a) | K::NewCopy(a) | K::IncDec { e: a, .. } | K::TagIs(a, _) | K::Unchecked(a) => f(a),
+            K::Unary(_, a) | K::Cast(_, a) | K::Member(a, _) | K::NamedArg(_, a) | K::NewCopy(a) | K::IncDec { e: a, .. } | K::TagIs(a, _) | K::Unchecked(a) => f(a),
             K::Tagged(_, a) => {
                 if let Some(a) = a {
                     f(a);
@@ -999,6 +999,9 @@ pub enum ExprKind {
     SysCall(String, Vec<Expr>),
     /// a data type where a value can be a type (a type parameter's value)
     Type(std::rc::Rc<crate::lower::SvType>),
+    /// `T'(e)` (IEEE 1800-2017 6.24.1): `e` converted to type T (the compiler resolves T
+    /// from its form as written)
+    Cast(std::rc::Rc<crate::lower::SvType>, Box<Expr>),
     /// a member of a struct value: `v.f`
     Member(Box<Expr>, String),
     /// an assignment pattern `'{...}` / `T'{...}`: resolved against its type, or without one

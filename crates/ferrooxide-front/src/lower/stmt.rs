@@ -34,7 +34,7 @@ pub(crate) fn side_effects(e: &Expr) -> bool {
         ExprKind::IncDec { .. } | ExprKind::AssignExpr { .. } => true,
         ExprKind::Index(a, b) | ExprKind::Binary(_, a, b) => side_effects(a) || side_effects(b),
         ExprKind::Range(a, b, c) | ExprKind::IndexedRange(a, b, c, _) | ExprKind::Cond(a, b, c) => side_effects(a) || side_effects(b) || side_effects(c),
-        ExprKind::Unary(_, a) | ExprKind::Member(a, _) => side_effects(a),
+        ExprKind::Unary(_, a) | ExprKind::Cast(_, a) | ExprKind::Member(a, _) => side_effects(a),
         ExprKind::Concat(v) | ExprKind::Call(_, v) | ExprKind::SysCall(_, v) | ExprKind::StaticCall(_, _, v) => v.iter().any(side_effects),
         _ => false,
     }

@@ -4,7 +4,7 @@ module m ();
   var C c;
   var C::Q q;
   initial
-    x = ((((C::W + c.W) + C::B1) + ((((C.W - 1) >= 0) ? (C.W - 1) : (0 - (C.W - 1))) + 1)) + $size(type(int(8) signed), 1));
+    x = ((((C::W + c.W) + C::B1) + $bits(type(reg [(C.W - 1):0]))) + $size(type(int(8) signed), 1));
 endmodule
 package $unit ();
   class C;

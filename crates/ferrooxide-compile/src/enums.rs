@@ -5,9 +5,9 @@
 //!
 //! An enum type is its list of constants as the lowering made it (one shared list per
 //! declared enum) together with the scope that declares the constants, so an enum declared in
-//! a module is a different type in each instance. Explicit casts are lowered to `$__cast`
-//! without their target type: every cast is taken as one to the target's enum (this lets
-//! `E2'(x)` into a variable of type E1 pass, never rejects valid code).
+//! a module is a different type in each instance. Every explicit cast (`T'(x)`, `N'(x)`) is
+//! taken as one to the target's enum, whatever its type (this lets `E2'(x)` into a variable
+//! of type E1 pass, never rejects valid code).
 
 use crate::*;
 use std::collections::HashMap;
@@ -224,6 +224,7 @@ impl<'a> Compiler<'a> {
                 }
             }
             ExprKind::SysCall(n, _) if n == "$__cast" => EnumOf::Cast,
+            ExprKind::Cast(..) => EnumOf::Cast,
             ExprKind::Call(n, _) => match self.lookup_func(n, sid) {
                 Some((f, fs)) => self.ret_enum(f, fs),
                 None => EnumOf::No,

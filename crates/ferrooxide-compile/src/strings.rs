@@ -166,6 +166,9 @@ impl<'a> Compiler<'a> {
     }
 
     fn str_expr_here(&mut self, e: &Expr, sid: usize) -> R<u32> {
+        if let Some(x) = self.type_cast(e, sid)? {
+            return self.str_expr(&x, sid);
+        }
         if let Some((n, s)) = self.class_member(e, sid)? {
             return self.str_expr(&n, s);
         }

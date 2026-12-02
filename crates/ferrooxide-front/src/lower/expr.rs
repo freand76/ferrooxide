@@ -280,21 +280,8 @@ impl Lower {
                 t::CastTarget::Unsigned => ExprKind::SysCall("$unsigned".into(), vec![self.expr(x)?]).into(),
                 t::CastTarget::Const => return self.unsupported(loc, "a const cast"),
                 t::CastTarget::Type(dt) => {
-                    let string = match &dt.kind {
-                        t::TypeKind::String => true,
-                        t::TypeKind::Named(n) if n.scopes.is_empty() => self.types.get(&n.name).is_some_and(|t| t.kind == NetKind::String && t.unpacked.is_empty()),
-                        _ => false,
-                    };
-                    if string {
-                        return Ok(ExprKind::SysCall("$__tostring".into(), vec![self.expr(x)?]).into());
-                    }
                     let t = Rc::new(self.data_type_req(dt)?);
-                    // (IEEE 1800-2017 6.24.1: an integral value converted as by an assignment)
-                    if t.kind == NetKind::Real && t.unpacked.is_empty() {
-                        return Ok(ExprKind::SysCall("$__toreal".into(), vec![self.expr(x)?]).into());
-                    }
-                    let x = typed_patterns(self.expr(x)?, &t);
-                    cast(t.width(), x, if t.signed { 1 } else { 0 })
+                    ExprKind::Cast(t, Box::new(self.expr(x)?)).into()
                 }
             },
             t::ExprKind::Type(dt) => ExprKind::Type(Rc::new(self.data_type_req(dt)?)).into(),
@@ -621,10 +608,15 @@ impl Lower {
                     let mut u = unpacked;
                     u.extend(t.unpacked);
                     t.unpacked = u;
+                    // (the variable's dimensions are not in the type as written)
+                    *t.dt = None;
                     t
                 }
                 _ => match self.expr_type(a)? {
-                    Some(t) => t,
+                    Some(mut t) => {
+                        *t.dt = None;
+                        t
+                    }
                     None => return self.unsupported(loc, "$typename of this expression"),
                 },
             };
@@ -657,13 +649,10 @@ impl Lower {
             });
         }
         if name == "$bits" {
+            // (of a type: in the compiler)
             if let Some(t::Arg::Pos(Some(t::Expr { kind: t::ExprKind::Type(dt), .. }))) = args.first() {
                 let ty = self.data_type_req(dt)?;
-                // (IEEE 1800-2017 20.6.2: of a bit-stream type, 6.24.3)
-                if matches!(ty.kind, NetKind::Real | NetKind::Event) {
-                    return self.err(loc, "$bits of a real or event type (not a bit-stream type)");
-                }
-                return Ok(ty.bits());
+                return Ok(ExprKind::SysCall("$bits".into(), vec![ExprKind::Type(Rc::new(ty)).into()]).into());
             }
             // a member of a struct variable: its type's width, a constant (also where the
             // variable is not declared yet for the compiler: a port in a parameter value)
@@ -1156,17 +1145,6 @@ impl Lower {
         }
         self.selects(ExprKind::Ident(name).into(), &ops[k..])
     }
-}
-
-/// `T'(e)` of an assignment pattern: the pattern gets type `T` (also in a conditional's
-/// branches).
-fn typed_patterns(e: Expr, t: &Rc<super::SvType>) -> Expr {
-    let kind = match e.kind {
-        ExprKind::Pattern(None, items) => ExprKind::Pattern(Some(t.clone()), items),
-        ExprKind::Cond(c, a, b) => ExprKind::Cond(c, Box::new(typed_patterns(*a, t)), Box::new(typed_patterns(*b, t))),
-        k => k,
-    };
-    Expr::new(kind, e.line)
 }
 
 /// The global clocking sampled value functions, without their `_gclk`.

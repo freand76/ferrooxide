@@ -401,7 +401,7 @@ impl<'a> Compiler<'a> {
                 sub(b);
                 sub(c);
             }
-            ExprKind::Unary(_, a) | ExprKind::Member(a, _) => sub(a),
+            ExprKind::Unary(_, a) | ExprKind::Cast(_, a) | ExprKind::Member(a, _) => sub(a),
             ExprKind::Binary(_, a, b) => {
                 sub(a);
                 sub(b);

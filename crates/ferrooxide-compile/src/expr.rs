@@ -12,7 +12,7 @@ pub(crate) fn has_call(e: &Expr) -> bool {
         ExprKind::Call(..) | ExprKind::MethodCall(..) | ExprKind::StaticCall(..) | ExprKind::IncDec { .. } | ExprKind::AssignExpr { .. } => true,
         ExprKind::Index(a, b) | ExprKind::Binary(_, a, b) => has_call(a) || has_call(b),
         ExprKind::Range(a, b, c) | ExprKind::Cond(a, b, c) | ExprKind::IndexedRange(a, b, c, _) => has_call(a) || has_call(b) || has_call(c),
-        ExprKind::Unary(_, a) => has_call(a),
+        ExprKind::Unary(_, a) | ExprKind::Cast(_, a) => has_call(a),
         ExprKind::Concat(v) | ExprKind::SysCall(_, v) => v.iter().any(has_call),
         ExprKind::Repl(n, v) => has_call(n) || v.iter().any(has_call),
         _ => false,
@@ -26,7 +26,7 @@ pub(crate) fn may_read_objects(e: &Expr) -> bool {
         ExprKind::Member(..) | ExprKind::Call(..) | ExprKind::MethodCall(..) | ExprKind::StaticCall(..) | ExprKind::ArrayWith { .. } => true,
         ExprKind::Index(a, b) | ExprKind::Binary(_, a, b) => may_read_objects(a) || may_read_objects(b),
         ExprKind::Range(a, b, c) | ExprKind::Cond(a, b, c) | ExprKind::IndexedRange(a, b, c, _) => may_read_objects(a) || may_read_objects(b) || may_read_objects(c),
-        ExprKind::Unary(_, a) => may_read_objects(a),
+        ExprKind::Unary(_, a) | ExprKind::Cast(_, a) => may_read_objects(a),
         ExprKind::Concat(v) | ExprKind::SysCall(_, v) => v.iter().any(may_read_objects),
         ExprKind::Repl(n, v) => may_read_objects(n) || v.iter().any(may_read_objects),
         _ => false,
@@ -437,7 +437,7 @@ impl<'a> Compiler<'a> {
                 self.is_const(a, sid) && self.is_const(b, sid) && self.is_const(c, sid)
             }
             ExprKind::IndexedRange(a, b, c, _) => self.is_const(a, sid) && self.is_const(b, sid) && self.is_const(c, sid),
-            ExprKind::Unary(_, a) => self.is_const(a, sid),
+            ExprKind::Unary(_, a) | ExprKind::Cast(_, a) => self.is_const(a, sid),
             ExprKind::Binary(_, a, b) if matches!((&a.kind, &b.kind), (ExprKind::Type(_), ExprKind::Type(_))) => true,
             ExprKind::Binary(_, a, b) => self.is_const(a, sid) && self.is_const(b, sid),
             ExprKind::Concat(v) => v.iter().all(|x| self.is_const(x, sid)),
@@ -445,8 +445,9 @@ impl<'a> Compiler<'a> {
             ExprKind::Repl(n, v) => self.is_const(n, sid) && v.iter().all(|x| self.is_const(x, sid)),
             ExprKind::Call(..) => false,
             ExprKind::SysCall(n, args) => {
-                matches!(n.as_str(), "$clog2" | "$signed" | "$unsigned" | "$bits" | "$__cast" | "$__str" | "$isunbounded")
-                    && args.iter().all(|x| self.is_const(x, sid))
+                (n == "$bits" && matches!(args.first().map(|a| &a.kind), Some(ExprKind::Type(_))))
+                    || matches!(n.as_str(), "$clog2" | "$signed" | "$unsigned" | "$bits" | "$__cast" | "$__str" | "$isunbounded")
+                        && args.iter().all(|x| self.is_const(x, sid))
             }
         }
     }
@@ -634,6 +635,9 @@ impl<'a> Compiler<'a> {
     }
 
     fn expr_here(&mut self, e: &Expr, sid: usize, w: u32, s: bool) -> R<u32> {
+        if let Some(x) = self.type_cast(e, sid)? {
+            return self.expr(&x, sid, w, s);
+        }
         if let Some((n, sc)) = self.class_member(e, sid)? {
             return self.expr(&n, sc, w, s);
         }
@@ -730,6 +734,7 @@ impl<'a> Compiler<'a> {
         }
         match &e.kind {
             ExprKind::Type(_) => self.err("a data type is not a value"),
+            ExprKind::Cast(..) => unreachable!("converted first (type_cast)"),
             ExprKind::ClassMember { class, name } => self.err(format!("'{class}::{name}' is not a value here")),
             ExprKind::Randomize { .. } => {
                 let r = self.randomize(e, sid)?;
@@ -1111,10 +1116,7 @@ impl<'a> Compiler<'a> {
     pub(crate) fn stream_slice(&mut self, slice: Option<&Expr>, sid: usize) -> R<i64> {
         let k = match slice {
             None => 1,
-            Some(Expr { kind: ExprKind::Type(t), .. }) => {
-                let t = self.resolve_type(t, sid)?;
-                self.const_int(&t.width(), sid)?
-            }
+            Some(Expr { kind: ExprKind::Type(t), .. }) => self.expr_dt(t, sid)?.packed.width(),
             Some(e) => self.const_int(e, sid)?,
         };
         if k <= 0 {
@@ -1697,6 +1699,15 @@ impl<'a> Compiler<'a> {
                 Ok(self.resize(d, 32, w, false))
             }
             "$bits" => {
+                // a type (IEEE 1800-2017 20.6.2: a bit-stream type, 6.24.3)
+                if let Some(ExprKind::Type(t)) = args.first().map(|a| &a.kind) {
+                    let r = self.expr_dt(t, sid)?;
+                    if matches!(r.ty, Type::Real | Type::Event) {
+                        return self.err("$bits of a real or event type (not a bit-stream type)");
+                    }
+                    let n: i64 = r.unpacked.iter().map(|(a, b)| (a - b).abs() + 1).product();
+                    return Ok(self.const_slot(&Const::from_i64(n * r.packed.width(), w, false)));
+                }
                 // a type parameter
                 if let Some(ExprKind::Ident(n)) = args.first().map(|a| &a.kind) {
                     if let Some(Sym::Type(t)) = self.lookup(n, sid) {
@@ -2870,7 +2881,7 @@ impl<'a> Compiler<'a> {
                 self.reads_expr(b, sid, out);
                 self.reads_expr(c, sid, out);
             }
-            ExprKind::Unary(_, a) => self.reads_expr(a, sid, out),
+            ExprKind::Unary(_, a) | ExprKind::Cast(_, a) => self.reads_expr(a, sid, out),
             ExprKind::Binary(_, a, b) => {
                 self.reads_expr(a, sid, out);
                 self.reads_expr(b, sid, out);
@@ -2969,6 +2980,9 @@ impl<'a> Compiler<'a> {
     }
 
     fn rexpr_here(&mut self, e: &Expr, sid: usize) -> R<u32> {
+        if let Some(x) = self.type_cast(e, sid)? {
+            return self.rexpr(&x, sid);
+        }
         if let Some(n) = self.md_norm(e, sid) {
             return self.rexpr(&n, sid);
         }

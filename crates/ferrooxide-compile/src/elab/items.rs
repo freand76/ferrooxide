@@ -119,7 +119,7 @@ impl<'a> Compiler<'a> {
             match &e.kind {
                 ExprKind::Ident(n) => out.push(n),
                 ExprKind::Concat(v) => v.iter().for_each(|x| names_in(x, out)),
-                ExprKind::Unary(_, a) => names_in(a, out),
+                ExprKind::Unary(_, a) | ExprKind::Cast(_, a) => names_in(a, out),
                 ExprKind::Binary(_, a, b) => {
                     names_in(a, out);
                     names_in(b, out);

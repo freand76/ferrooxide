@@ -138,6 +138,9 @@ impl<'a> Compiler<'a> {
     }
 
     fn type_of_here(&mut self, e: &Expr, sid: usize) -> R<Type> {
+        if let Some(x) = self.type_cast(e, sid)? {
+            return self.type_of(&x, sid);
+        }
         if let Some((n, s)) = self.class_member(e, sid)? {
             return self.type_of(&n, s);
         }
@@ -169,6 +172,7 @@ impl<'a> Compiler<'a> {
         let v = Type::vec;
         Ok(match &e.kind {
             ExprKind::Type(_) => return self.err("a data type is not a value"),
+            ExprKind::Cast(..) => unreachable!("converted first (type_cast)"),
             ExprKind::Binary(_, a, b) if matches!((&a.kind, &b.kind), (ExprKind::Type(_), ExprKind::Type(_))) => v(1, false),
             ExprKind::ClassMember { class, name } => return self.err(format!("'{class}::{name}' is not a value here")),
             ExprKind::Randomize { .. } => Type::vec(32, true),
@@ -1154,7 +1158,7 @@ impl<'a> Compiler<'a> {
     pub(crate) fn with_target(&mut self, e: &Expr, t: Option<&Packed>, sid: usize) -> R<Option<Expr>> {
         match &e.kind {
             ExprKind::Pattern(Some(pt), items) => {
-                let pt = self.packed(pt, sid)?;
+                let pt = self.expr_dt(pt, sid)?.packed;
                 Ok(Some(self.build_pattern(items, &pt, sid)?))
             }
             ExprKind::Pattern(None, items) => match t {
@@ -1200,7 +1204,7 @@ impl<'a> Compiler<'a> {
                 PatItem::Index(i, v) if array => indexed.push((self.pattern_index(i, t.dims[0], sid)?, v)),
                 PatItem::Index(..) => return self.err("an index key in an assignment pattern of a struct"),
                 PatItem::Type(kt, v) => {
-                    let p = self.packed(kt, sid)?;
+                    let p = self.expr_dt(kt, sid)?.packed;
                     typed.push((p, v));
                 }
                 PatItem::Repl(..) => unreachable!("expanded"),
@@ -1435,11 +1439,12 @@ impl<'a> Compiler<'a> {
     pub(crate) fn typename_str(&mut self, e: &Expr, sid: usize) -> R<Option<Expr>> {
         let ExprKind::SysCall(n, args) = &e.kind else { return Ok(None) };
         let (true, [Expr { kind: ExprKind::Type(t), .. }]) = (n == "$typename", args.as_slice()) else { return Ok(None) };
-        let r = self.resolve_type(t, sid)?;
+        let r = self.expr_dt(t, sid)?;
+        let p = &r.packed;
+        let array = !r.unpacked.is_empty() || !r.heap.is_empty();
         // a class: its name after that of the package or module declaring it (20.6.1 f)
-        if let (Some(cn), None, None) = (&r.class, &r.heap, &r.inner_heap) {
-            if r.unpacked.is_empty() {
-                let Some(c) = self.find_class(cn, sid) else { return self.err(format!("unknown class '{cn}'")) };
+        if let Type::Class(c) = r.ty {
+            if !array {
                 // a virtual interface: the type's keywords and the interface
                 if let Some(i) = self.vif_iface(c) {
                     return Ok(Some(Expr::new(ExprKind::Str(format!("virtual interface {i}")), e.line)));
@@ -1461,7 +1466,7 @@ impl<'a> Compiler<'a> {
         }
         // an enum: its constants with their values, then its name after that of the package
         // or module declaring it (20.6.1 e, f)
-        if let (Some(names), None, None, true) = (&r.enum_names, &r.heap, &r.inner_heap, r.unpacked.is_empty()) {
+        if let (Some(names), false) = (&p.enum_names, array) {
             let Some(tn) = ferrooxide_front::lower::enum_type_name(names) else {
                 return self.err("$typename of an anonymous enum is not supported");
             };
@@ -1480,23 +1485,23 @@ impl<'a> Compiler<'a> {
             for (k, v) in self.enum_values(id).iter().enumerate() {
                 let val = if !v.is_known() || v.w > 64 {
                     None
-                } else if r.signed {
+                } else if p.signed {
                     v.to_i64().filter(|&x| x >= 0).map(|x| x as u64)
                 } else {
                     Some(v.a[0])
                 };
                 let Some(val) = val else { return self.err("$typename of an enum with negative, wide or unknown values is not supported") };
-                items.push(format!("{}={}'{}d{val}", names[k], v.w, if r.signed { "s" } else { "" }));
+                items.push(format!("{}={}'{}d{val}", names[k], v.w, if p.signed { "s" } else { "" }));
             }
             return Ok(Some(Expr::new(ExprKind::Str(format!("enum{{{}}}{ns}::{tn}", items.join(","))), e.line)));
         }
-        let kind = if r.heap.is_some() || r.inner_heap.is_some() {
+        let kind = if !r.heap.is_empty() {
             Some("a queue, dynamic or associative array")
-        } else if r.enum_names.is_some() {
+        } else if p.enum_names.is_some() {
             Some("an enum")
-        } else if r.fields.is_some() {
+        } else if p.fields.is_some() {
             Some("a struct or union")
-        } else if r.class.is_some() {
+        } else if matches!(r.ty, Type::Class(_)) {
             Some("an array of class handles")
         } else {
             None
@@ -1504,35 +1509,38 @@ impl<'a> Compiler<'a> {
         if let Some(k) = kind {
             return self.err(format!("$typename of {k} is not supported"));
         }
-        let (name, dflt_signed) = match r.kind {
-            NetKind::Int(32) => ("int", true),
-            NetKind::Int(8) => ("byte", true),
-            NetKind::Int(16) => ("shortint", true),
-            NetKind::Int(64) => ("longint", true),
-            NetKind::Integer => ("integer", true),
-            NetKind::Time => ("time", false),
-            NetKind::Reg | NetKind::Wire => ("logic", false),
-            NetKind::Bit => ("bit", false),
-            NetKind::Real => ("real", true),
-            NetKind::String => ("string", false),
-            NetKind::Event => ("event", false),
+        let int = p.int_kind && p.dims.len() == 1;
+        let (name, dflt_signed) = match r.ty {
+            Type::Real => ("real", true),
+            Type::Str => ("string", false),
+            Type::Event => ("event", false),
+            Type::Vec { w, .. } if int => match (p.two_state, w) {
+                (true, 32) => ("int", true),
+                (true, 8) => ("byte", true),
+                (true, 16) => ("shortint", true),
+                (true, 64) => ("longint", true),
+                (false, 32) => ("integer", true),
+                (false, 64) => ("time", false),
+                _ => return self.err("$typename of this type is not supported"),
+            },
+            Type::Vec { .. } if p.two_state => ("bit", false),
+            Type::Vec { .. } => ("logic", false),
             _ => return self.err("$typename of this type is not supported"),
         };
         let mut s = name.to_string();
-        let atom = matches!(r.kind, NetKind::Real | NetKind::String | NetKind::Event);
-        if !atom && r.signed != dflt_signed {
-            s.push_str(if r.signed { " signed" } else { " unsigned" });
+        let atom = matches!(r.ty, Type::Real | Type::Str | Type::Event);
+        if !atom && p.signed != dflt_signed {
+            s.push_str(if p.signed { " signed" } else { " unsigned" });
         }
-        let range = |c: &mut Self, (a, b): &(Expr, Expr)| -> R<String> { Ok(format!("[{}:{}]", c.const_int(a, sid)?, c.const_int(b, sid)?)) };
-        if !(r.int_kind || atom) {
-            for d in &r.dims {
-                s.push_str(&range(self, d)?);
+        if !(int || atom) {
+            for (a, b) in &p.dims {
+                s.push_str(&format!("[{a}:{b}]"));
             }
         }
         if !r.unpacked.is_empty() {
             s.push('$');
-            for d in &r.unpacked {
-                s.push_str(&range(self, d)?);
+            for (a, b) in &r.unpacked {
+                s.push_str(&format!("[{a}:{b}]"));
             }
         }
         Ok(Some(Expr::new(ExprKind::Str(s), e.line)))

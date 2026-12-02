@@ -8,6 +8,7 @@
 //! comparison is in place at the moment.
 
 use crate::types::{Fields, Leaf, Packed, Type};
+use ferrooxide_front::lower::SvType;
 use crate::{Compiler, Sym, R};
 use ferrooxide_front::ast::*;
 use std::rc::Rc;
@@ -490,4 +491,97 @@ impl DeclTy {
             _ => Some(self.r.packed.clone()),
         }
     }
+}
+
+impl<'a> Compiler<'a> {
+    /// Type `t` of an expression (of a cast, a typed pattern, a type key, `$bits(T)`, ...)
+    /// resolved from its form as written in scope `sid`.
+    pub(crate) fn expr_dt(&mut self, t: &Rc<SvType>, sid: usize) -> R<Resolved> {
+        let r = self.resolve_dt(&DataType::of_sv(t, Loc::NONE), sid)?;
+        if self.r4.check {
+            self.r4check_expr(t, &r, sid);
+        }
+        Ok(r)
+    }
+
+    /// `FX_R4CHECK`: compares `r` with the lowering's type `t` (layout, unpacked dimensions,
+    /// queue kinds).
+    fn r4check_expr(&mut self, t: &SvType, r: &Resolved, sid: usize) {
+        self.r4.compared += 1;
+        let saved_line = self.line;
+        let diff = (|| -> Option<String> {
+            let old = match self.resolve_type(t, sid) {
+                Ok(o) => o,
+                Err(e) => return Some(format!("old not resolved: {}", e.msg)),
+            };
+            let mut el = old.clone();
+            el.unpacked.clear();
+            el.heap = None;
+            el.inner_heap = None;
+            let norm = |p: &Packed| {
+                let mut p = p.clone();
+                p.two_state = false;
+                format!("{p:?}")
+            };
+            let (po, pn) = (norm(&crate::types::packed_of(&el)), norm(&r.packed));
+            // (a real or string: no layout of its own outside a struct)
+            let atom = |k: NetKind| matches!(k, NetKind::Real | NetKind::String);
+            if atom(el.kind) || matches!(r.ty, Type::Real | Type::Str) {
+                if atom(el.kind) != matches!(r.ty, Type::Real | Type::Str) {
+                    return Some(format!("kind {:?}, now {:?}", el.kind, r.ty));
+                }
+            } else if po != pn {
+                return Some(format!("layout {po}, now {pn}"));
+            }
+            let mut uo = Vec::new();
+            for (a, b) in &old.unpacked {
+                uo.push((self.const_int(a, sid).ok()?, self.const_int(b, sid).ok()?));
+            }
+            if uo != r.unpacked {
+                return Some(format!("unpacked {uo:?}, now {:?}", r.unpacked));
+            }
+            let ho = old.heap.iter().chain(&old.inner_heap).count();
+            if ho != r.heap.len() {
+                return Some(format!("{ho} queue dimensions, now {}", r.heap.len()));
+            }
+            None
+        })();
+        self.line = saved_line;
+        if let Some(diff) = diff {
+            self.r4.differ += 1;
+            eprintln!("R4CHECK {}: type {}: {diff} (in {})", self.loc(), ferrooxide_front::dump::sv_type(t), self.scopes[sid].name);
+        }
+    }
+
+    /// `T'(x)` (IEEE 1800-2017 6.24.1) as the conversion it is: to a string, to a real, else
+    /// `$__cast(width, sign, x)` with the assignment patterns of `x` of type T. None if `e`
+    /// is no cast to a type.
+    pub(crate) fn type_cast(&mut self, e: &Expr, sid: usize) -> R<Option<Expr>> {
+        let ExprKind::Cast(t, x) = &e.kind else { return Ok(None) };
+        let r = self.expr_dt(t, sid)?;
+        let plain = r.unpacked.is_empty() && r.heap.is_empty();
+        let call = |n: &str, args: Vec<Expr>| Expr::new(ExprKind::SysCall(n.into(), args), e.line);
+        Ok(Some(match r.ty {
+            Type::Str if plain => call("$__tostring", vec![(**x).clone()]),
+            Type::Real if plain => call("$__toreal", vec![(**x).clone()]),
+            _ => {
+                let signed = match r.ty {
+                    Type::Vec { signed, .. } => signed,
+                    _ => r.packed.signed,
+                };
+                let num = |v: i64| Expr::from(ExprKind::Num(dec(v as u64)));
+                call("$__cast", vec![num(r.packed.width()), num(signed as i64), typed_patterns(x, t)])
+            }
+        }))
+    }
+}
+
+/// `x` with its assignment patterns of type `t` (also in a conditional's branches).
+fn typed_patterns(x: &Expr, t: &Rc<SvType>) -> Expr {
+    let kind = match &x.kind {
+        ExprKind::Pattern(None, items) => ExprKind::Pattern(Some(t.clone()), items.clone()),
+        ExprKind::Cond(c, a, b) => ExprKind::Cond(c.clone(), Box::new(typed_patterns(a, t)), Box::new(typed_patterns(b, t))),
+        k => k.clone(),
+    };
+    Expr::new(kind, x.line)
 }

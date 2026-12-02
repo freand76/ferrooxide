@@ -172,6 +172,15 @@ machinery must not assume static targets only (A3).
       `typedef`, `qualify_type`/`qualify_expr`, `respec_type`, `decl_type`,
       `later_typedefs`, `early`. Wins sv-test typedef_test_25 (undefined names in an
       unused typedef are now reported).
+      IN PROGRESS 2026-12-02. Done: `T'(e)` is `ExprKind::Cast` (string, real and other
+      conversions chosen in the compiler, `type_cast`), `$bits(T)`, typed patterns, type
+      keys, stream slices and `$typename` take their type from `Compiler::expr_dt` (the
+      type as written, resolved in the compiler; `FX_R4CHECK` found no differences in 73k
+      expression types of sv-tests). The AST still carries `Rc<SvType>` there (its `dt`).
+      Left: type parameters (`Sym::Type` holds an `SvType`, also the specialization key),
+      `types_match` (type compares, case on types), parameter types, `ret_ty`,
+      `HeapKind::Assoc`, `ClassDecl::types`; then the payloads become `ast::DataType` and
+      `SvType` goes.
    5. **Enums in the compiler.** The constants are declared by the compiler when the
       typedef or declaration with the enum type is elaborated (in that scope; `p::C`,
       inherited ones in classes); the lowering's generated `localparam`s and `pending`

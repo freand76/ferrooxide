@@ -5,7 +5,8 @@
 //! containing a struct is declared as one flat vector `[W-1:0]`. Declarations keep their type
 //! (`Decl::ty`): struct members (`ExprKind::Member`) and assignment patterns (`ExprKind::Pattern`)
 //! are resolved against it in elaboration. Enum constants become `localparam`s of the base
-//! type; `T'(e)`, `N'(e)` are `$__cast(width, sign, e)` (sign 0, 1 or 2: keep).
+//! type; `N'(e)` is `$__cast(N, 2, e)` (sign 0, 1 or 2: keep), `T'(e)` an `ExprKind::Cast`
+//! the compiler resolves.
 
 use super::Lower;
 use crate::ast::*;
@@ -316,7 +317,7 @@ pub(crate) fn respec_type(t: &mut SvType, from: &str, to: &str) {
                 ex(b, from, to);
                 ex(c, from, to);
             }
-            ExprKind::Unary(_, a) => ex(a, from, to),
+            ExprKind::Unary(_, a) | ExprKind::Cast(_, a) => ex(a, from, to),
             ExprKind::Concat(v) | ExprKind::Call(_, v) | ExprKind::SysCall(_, v) => v.iter_mut().for_each(|x| ex(x, from, to)),
             ExprKind::Repl(a, v) => {
                 ex(a, from, to);
@@ -349,7 +350,7 @@ pub(crate) fn qualify_expr(e: &mut Expr, names: &std::collections::HashMap<Strin
             qualify_expr(b, names);
             qualify_expr(c, names);
         }
-        ExprKind::Unary(_, a) | ExprKind::IncDec { e: a, .. } => qualify_expr(a, names),
+        ExprKind::Unary(_, a) | ExprKind::Cast(_, a) | ExprKind::IncDec { e: a, .. } => qualify_expr(a, names),
         ExprKind::AssignExpr { lhs, rhs } => {
             qualify_expr(lhs, names);
             qualify_expr(rhs, names);

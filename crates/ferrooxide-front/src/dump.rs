@@ -147,6 +147,7 @@ pub fn expr(e: &Expr) -> String {
         ExprKind::Call(n, args) => format!("{n}({})", list(args)),
         ExprKind::SysCall(n, args) => format!("{n}({})", list(args)),
         ExprKind::Type(t) => format!("type({})", sv_type(t)),
+        ExprKind::Cast(t, x) => format!("{}'({})", data_type(&DataType::of_sv(t, Loc::default())), expr(x)),
         ExprKind::Member(a, m) => format!("{}.{m}", expr(a)),
         ExprKind::Tagged(m, None) => format!("tagged {m}"),
         ExprKind::Tagged(m, Some(v)) => format!("tagged {m} ({})", expr(v)),

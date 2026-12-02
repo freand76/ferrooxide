@@ -5,14 +5,14 @@ the own suite (tests/suite) and sv-tests, and list the differences.
   tests/r4check.py [--suite | --svtests] [-j N]
 
 Each test is compiled once with `--elab-only` and FX_R4CHECK=1: the compiler then resolves
-every declaration's type as written (`compiler::resolve`) next to the lowering's resolved
-type and prints a line `R4CHECK file:line: 'name': difference` for each one that differs,
-and `R4CHECK: N declarations compared, M differ` at the end. This script prints the
-difference lines (prefixed with the test) and the totals; the goal is 0 differences before
-a slice switches a computation from the lowering to the compiler.
+the types the slice in progress moves (`compiler::resolve`) from their form as written next
+to the lowering's resolved type and prints a line `R4CHECK file:line: ...: difference` for
+each one that differs, and `R4CHECK: N types compared, M differ` at the end. This script
+prints the difference lines (prefixed with the test) and the totals; the goal is 0
+differences before a slice switches a computation from the lowering to the compiler.
 
 The sv-tests commands are those of tests/svtests.py (its `jobs()`), with --elab-only;
-parsing-only tests are skipped. The totals count only the main compiler's declarations
+parsing-only tests are skipped. The totals count only the main compiler's types
 (constant functions are compiled by compilers of their own, whose differences are listed
 but not counted).
 """
@@ -78,13 +78,13 @@ def main():
     with ThreadPoolExecutor(a.j) as ex:
         for name, lines in ex.map(lambda j: run(*j), jobs):
             for l in lines:
-                m = re.match(r"R4CHECK: (\d+) declarations compared, (\d+) differ", l)
+                m = re.match(r"R4CHECK: (\d+) types compared, (\d+) differ", l)
                 if m:
                     compared += int(m.group(1))
                     differ += int(m.group(2))
                 else:
                     print(f"{name}: {l}", flush=True)
-    print(f"r4check: {len(jobs)} tests, {compared} declarations compared, {differ} differ")
+    print(f"r4check: {len(jobs)} tests, {compared} types compared, {differ} differ")
     return 1 if differ else 0
 
 
