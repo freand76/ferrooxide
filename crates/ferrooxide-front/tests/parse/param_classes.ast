@@ -1,6 +1,6 @@
 module m ();
   // imports $unit
-  var ext_cls#2 inst;
+  var ext_cls #(15, type(int)) inst;
   var ext_cls d;
   initial begin
     inst = ext_cls#3::new();

@@ -243,6 +243,7 @@ impl<'a> Compiler<'a> {
             }
             _ => Ok(()),
         });
+        let r = r.and_then(|_| self.spec_typedefs(items.iter().filter_map(|it| if let Item::Typedef(t) = it { Some(&**t) } else { None }), sid));
         self.classes.declaring.pop();
         r?;
         let mut k = 0;

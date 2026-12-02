@@ -324,6 +324,17 @@ impl<'a> Compiler<'a> {
                 }
                 r
             }
+            TypeKind::Spec { scope, name, args } => {
+                let full = match scope {
+                    Some(p) => format!("{p}::{name}"),
+                    None => name.clone(),
+                };
+                let c = self.specialize(&full, args, sid)?;
+                if !packed.is_empty() {
+                    return self.err("packed dimensions after a class type");
+                }
+                plain(Type::Class(c), leaf64(Leaf::Bits, false, Some(format!("$class#{c}"))))
+            }
             TypeKind::VirtualInterface(n) => {
                 let full = format!("virtual {n}");
                 match self.find_class(&full, sid) {

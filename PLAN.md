@@ -270,6 +270,12 @@ machinery must not assume static targets only (A3).
    8. **Specializations.** `C #(args)` is resolved where it is used, in the compiler
       (one class instance per distinct parameter values); `despec`, `new_spec`,
       `Item::ClassSpec`, `ClassDecl::specs` go.
+      Types DONE 2026-12-02: `C #(args)` written as a type is `TypeKind::Spec` (the
+      arguments as written) and the compiler specializes it where it resolves the type
+      (`Compiler::specialize`); a typedef of one is specialized with its scope's
+      specializations (`spec_typedefs`, for `T::f()` / `D::T::x`). Left: the
+      specializations in expressions (`C #(..)::x`, `C #(..)::f()`, typed `new`), base and
+      interface classes, `C #(..)::T`, then `despec` and the lowering's names `C#n` go.
    9. **Packages and `$unit`.** Packages are compiler scopes read from `Item::Package`
       (no `pkg_modules`), `$unit` is one scope that modules import (no copies of
       `unit_items` into each module); imports, exports and the 26.3 wildcard rule

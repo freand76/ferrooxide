@@ -676,12 +676,23 @@ impl Lower {
                 if n.name == "mailbox" && n.params.is_none() && n.scopes.is_empty() && self.in_class.as_deref() != Some("mailbox") && self.classes.get("mailbox").is_some_and(|c| c.parameterized) {
                     return self.unsupported(ty.loc, "an untyped mailbox (give its type: `mailbox #(T)`)");
                 }
+                // (`C #(args)` as written: the compiler makes the specialization)
+                let spec = match (&n.params, n.scopes.as_slice()) {
+                    (Some(args), [] | [t::NamePart { params: None, .. }]) => {
+                        let mut v = Vec::new();
+                        for a in args {
+                            v.push(self.spec_conn(a, true)?);
+                        }
+                        Some(TypeKind::Spec { scope: n.scopes.first().map(|s| s.name.clone()), name: n.name.clone(), args: Rc::new(v) })
+                    }
+                    _ => None,
+                };
                 let n = &self.despec(n, ty.loc)?;
                 if n.scopes.len() > 1 {
                     return self.unsupported(ty.loc, "a type name with more than one scope");
                 }
                 let named = |packed: Vec<Range>| {
-                    let kind = TypeKind::Named { scope: n.scopes.first().map(|s| s.name.clone()), name: n.name.clone() };
+                    let kind = spec.clone().unwrap_or_else(|| TypeKind::Named { scope: n.scopes.first().map(|s| s.name.clone()), name: n.name.clone() });
                     Some(Rc::new(DataType { kind, signed: ty.signed, packed, line: ty.loc }))
                 };
                 if let Some(s) = n.scopes.first() {

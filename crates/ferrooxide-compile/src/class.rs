@@ -89,6 +89,8 @@ pub(crate) struct Classes<'a> {
     pub owners: HashMap<u32, Vec<u32>>,
     /// unused parameterized classes left out of virtual calls
     pub skipped: std::cell::RefCell<HashSet<u32>>,
+    /// typedefs of specializations (`typedef C #(..) T;`): (scope, name) -> the class
+    pub typedef_specs: HashMap<(usize, String), u32>,
     /// the names of each class's members (`this.rs`)
     pub names: HashMap<u32, Rc<crate::this::ClassNames>>,
     /// a class declaration (by address) -> its forms with members made explicit, by the
@@ -284,6 +286,7 @@ impl<'a> Compiler<'a> {
                 self.class_spec(name, class, args, scope)?;
             }
         }
+        self.spec_typedefs(c.typedefs.iter().map(|t| &**t), scope)?;
         self.line = c.line;
         let base = match &c.base {
             Some(b) => match self.find_class(b, scope) {
@@ -486,6 +489,24 @@ impl<'a> Compiler<'a> {
         Ok(())
     }
 
+    /// The specializations typedefs `tds` of scope `sid` name (`typedef C #(..) T;`): made
+    /// now, for `T::f()` and `D::T::x` (`named_type_class`).
+    pub(crate) fn spec_typedefs<'t>(&mut self, tds: impl Iterator<Item = &'t Typedef>, sid: usize) -> R<()> {
+        for td in tds {
+            if let TypeKind::Spec { scope, name, args } = &td.ty.kind {
+                if td.ty.packed.is_empty() && td.dims.is_empty() && td.heap.is_empty() {
+                    let full = match scope {
+                        Some(p) => format!("{p}::{name}"),
+                        None => name.clone(),
+                    };
+                    let c = self.specialize(&full, args, sid)?;
+                    self.classes.typedef_specs.insert((sid, td.name.clone()), c);
+                }
+            }
+        }
+        Ok(())
+    }
+
     /// The names of the static properties that class `c` (and its base classes) declare in
     /// their scopes.
     pub(crate) fn base_static_props(&self, mut c: u32) -> HashSet<&'a str> {
@@ -507,6 +528,20 @@ impl<'a> Compiler<'a> {
     /// `C #(args)` used in scope `sid` as class `name` (`Item::ClassSpec`): the class with
     /// these parameter values, declared where C is (once for equal values).
     pub(crate) fn class_spec(&mut self, name: &str, class: &str, args: &'a [Conn], sid: usize) -> R<()> {
+        let id = self.specialize(class, args, sid)?;
+        self.classes.by_name.insert((sid, name.to_string()), id);
+        let cs = self.classes.list[id as usize].scope;
+        if cs == UNDECLARED {
+            self.classes.pending_names.push((name.to_string(), id));
+        } else {
+            self.hier.pkg_scopes.insert(name.to_string(), cs);
+        }
+        Ok(())
+    }
+
+    /// `C #(args)` used in scope `sid`: the class with these parameter values, declared
+    /// where C is (once for equal values).
+    pub(crate) fn specialize(&mut self, class: &str, args: &[Conn], sid: usize) -> R<u32> {
         self.classes.quiet.set(true);
         let g = self.find_class(class, sid);
         self.classes.quiet.set(false);
@@ -565,14 +600,7 @@ impl<'a> Compiler<'a> {
                 self.classes.used.borrow_mut().insert(id);
             }
         }
-        self.classes.by_name.insert((sid, name.to_string()), id);
-        let cs = self.classes.list[id as usize].scope;
-        if cs == UNDECLARED {
-            self.classes.pending_names.push((name.to_string(), id));
-        } else {
-            self.hier.pkg_scopes.insert(name.to_string(), cs);
-        }
-        Ok(())
+        Ok(id)
     }
 
     /// A parameter value as text, for the key of a specialization.
@@ -758,6 +786,10 @@ impl<'a> Compiler<'a> {
                 _ => None,
             },
             crate::resolve::Named::Typedef(td, ts) => {
+                // (`typedef C #(..) T;`: the specialization made with the scope's, `spec_typedefs`)
+                if let TypeKind::Spec { .. } = &td.ty.kind {
+                    return self.classes.typedef_specs.get(&(ts, td.name.clone())).copied();
+                }
                 let TypeKind::Named { scope, name } = &td.ty.kind else { return None };
                 if !td.ty.packed.is_empty() || !td.dims.is_empty() || !td.heap.is_empty() || depth > 32 {
                     return None;

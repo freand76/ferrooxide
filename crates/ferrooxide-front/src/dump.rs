@@ -311,6 +311,9 @@ pub fn data_type(t: &DataType) -> String {
         }
         TypeKind::Named { scope: Some(p), name } => format!("{p}::{name}"),
         TypeKind::Named { scope: None, name } => name.clone(),
+        TypeKind::Spec { scope, name, args } => {
+            format!("{}{name} #({})", scope.as_ref().map(|p| format!("{p}::")).unwrap_or_default(), args.iter().map(conn).collect::<Vec<_>>().join(", "))
+        }
         TypeKind::VirtualInterface(n) => format!("virtual {n}"),
         TypeKind::TypeOf(e) => format!("type({})", expr(e)),
         TypeKind::Resolved(t) => sv_type(t),

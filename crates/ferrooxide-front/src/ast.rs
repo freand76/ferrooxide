@@ -199,6 +199,9 @@ pub enum TypeKind {
     /// a type name: a typedef, type parameter or class (`scope`: `p::T`, `C::T`; a
     /// specialization of a parameterized class has its name `C#n`)
     Named { scope: Option<String>, name: String },
+    /// `C #(args)`, `p::C #(args)`: the specialization of parameterized class C with these
+    /// parameter values (a type in `args` as written), made where the type is resolved
+    Spec { scope: Option<String>, name: String, args: std::rc::Rc<Vec<Conn>> },
     /// `virtual interface X` (a modport only restricts access)
     VirtualInterface(String),
     /// `type(e)` of an expression (`type(data_type)` is that type)
