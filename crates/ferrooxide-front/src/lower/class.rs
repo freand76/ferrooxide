@@ -378,7 +378,18 @@ impl Lower {
             }
         };
         let items: Vec<&t::Item> = c.items.iter().filter_map(|i| if let t::ClassItem::Item(x) = i { Some(x) } else { None }).collect();
+        let mut nested = Vec::new();
         for it in &c.items {
+            // the classes declared in the class (IEEE 1800-2017 8.23): types in it, and `C::D`
+            if let t::ClassItem::Item(t::Item::Class(k)) = it {
+                let d = self.class_decl(k, &[])?;
+                self.own_name(&mut own, &d.name, k.loc, &name)?;
+                let ty = Self::class_type(&d.name);
+                self.types.insert(d.name.clone(), ty.clone());
+                names.types.insert(d.name.clone(), ty);
+                nested.push(Item::Class(Rc::new(d)));
+                continue;
+            }
             // parameters and typedefs (enum constants are parameters) in source order with
             // the properties that may use them
             if let t::ClassItem::Item(i @ (t::Item::Param(_) | t::Item::Typedef(_))) = it {
@@ -636,7 +647,7 @@ impl Lower {
                     self.own_name(&mut own_c, &k.name, k.line, &name)?;
                     constraints.push(k);
                 }
-                t::ClassItem::Item(t::Item::Empty(_) | t::Item::Param(_) | t::Item::Typedef(_)) => {}
+                t::ClassItem::Item(t::Item::Empty(_) | t::Item::Param(_) | t::Item::Typedef(_) | t::Item::Class(_)) => {}
                 t::ClassItem::Item(i) => return self.unsupported(super::item_loc(i), &format!("{} in a class", super::item_what(i))),
             }
         }
@@ -652,6 +663,7 @@ impl Lower {
             interfaces,
             props,
             static_props,
+            classes: nested,
             typedefs,
             consts,
             methods,

@@ -216,8 +216,14 @@ impl<'a> Compiler<'a> {
             }
         }
         self.register_defparams(items, sid)?;
-        // (after the parameters, which property types may use; the ids first, so that a
-        // property can be a handle of a class declared after it)
+        // (after the parameters, which property types may use)
+        self.declare_classes(items, sid)
+    }
+
+    /// Declare the classes among `items` in scope `sid` (and the specializations the scope
+    /// uses): the ids first, so that a property can be a handle of a class declared after
+    /// it.
+    pub(crate) fn declare_classes(&mut self, items: &'a [Item], sid: usize) -> R<()> {
         let mut ids = Vec::new();
         for it in items {
             if let Item::Class(c) = it {

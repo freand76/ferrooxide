@@ -1,0 +1,56 @@
+module t ();
+  // imports $unit
+  var integer errors = 0;
+  task check;
+    input var integer line;
+    input var(implicit) [63:0] got;
+    input var(implicit) [63:0] want;
+    if ((got !== want)) begin
+      $display("FAILED line %0d: got %0d want %0d", line, got, want);
+      errors = (errors + 1);
+    end
+  endtask
+  initial begin
+    var Outer o = new();
+    var Outer::Inner i = new(3);
+    check(41, Outer.count, 2);
+    check(42, o.get(), 5);
+    check(43, i.v, 3);
+    check(44, Outer.count, 12);
+    if ((errors == 0))
+      $display("PASSED");
+  end
+endmodule
+package $unit ();
+  class Outer;
+    typedef int word;
+    var Inner in1;
+    // static
+    var int count = 0;
+    class Inner;
+      var word v;
+      class Deep;
+        task automatic t;
+          count = (count + 10);
+        endtask
+      endclass
+      function automatic logic new;
+        input var word x;
+        begin
+          v = x;
+          count = (count + 1);
+        end
+      endfunction
+    endclass
+    function automatic logic new;
+      in1 = new(5);
+    endfunction
+    function automatic int get;
+      var Inner::Deep d = new();
+      begin
+        d.t();
+        return in1.v;
+      end
+    endfunction
+  endclass
+endpackage

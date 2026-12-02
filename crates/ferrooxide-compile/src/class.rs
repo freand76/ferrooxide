@@ -376,6 +376,11 @@ impl<'a> Compiler<'a> {
             }
         }
         self.local_params(&c.consts, scope)?;
+        // the classes declared in the class (IEEE 1800-2017 8.23)
+        if !c.classes.is_empty() {
+            self.declare_classes(&c.classes, scope)?;
+            self.line = c.line;
+        }
         self.hier.pkg_scopes.entry(name.to_string()).or_insert(scope);
         self.declarations(&c.static_props, scope, false, &HashMap::new(), None)?;
         let mut props = base.map(|b| self.classes.list[b as usize].props.clone()).unwrap_or_default();

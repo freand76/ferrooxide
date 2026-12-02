@@ -264,7 +264,9 @@ machinery must not assume static targets only (A3).
       object (also of a type parameter's class, with an identifier list), and a method
       marks its own members there as `local::this.n` until then. `with_obj`, `bound` and
       `open_base` are gone. Left: the lowering's `ClassNames` (`C::f` / `C::x` of static
-      members, types, constants), `in_class`, `extern_bodies`, nested classes.
+      members, types, constants), `in_class`, `extern_bodies`.
+      Nested classes DONE 2026-12-02 (`ClassDecl::classes`, declared in the outer class's
+      scope; sv-test class_member_test_10).
    8. **Specializations.** `C #(args)` is resolved where it is used, in the compiler
       (one class instance per distinct parameter values); `despec`, `new_spec`,
       `Item::ClassSpec`, `ClassDecl::specs` go.
@@ -280,15 +282,15 @@ machinery must not assume static targets only (A3).
       Rules: "the lowering resolves no names") are rewritten for the new split; dead AST
       fields deleted. PLAN's Architecture picture updated.
 
-2. **sv-tests features, by tests won**, in this order (85 left; about 11 are not to be
+2. **sv-tests features, by tests won**, in this order (84 left; about 11 are not to be
    won: they need what the standard forbids or their files are missing):
    - invalid code accepted (3): an automatic variable in an NBA's event control in a
      subroutine never called (item 4), a non-constant attribute value (attributes are
      dropped by the lexer), undefined names in a typedef never used (typedefs do not
      reach the compiler).
    - data types: queues, dynamic and associative arrays as members of unpacked structs
-     (4; they need a deep copy on every struct copy), a class in a class, a name of a
-     block variable used before its process (`sub.i`).
+     (4; they need a deep copy on every struct copy), a name of a block variable used
+     before its process (`sub.i`).
    - interfaces: a virtual interface with parameter values, a typedef of an interface
      port's type, clocking signals with input and output skews.
    - randomization (~15): `rand_mode`, `constraint_mode`, `randomize(null)`, `disable

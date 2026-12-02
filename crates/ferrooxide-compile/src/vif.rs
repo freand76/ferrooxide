@@ -38,6 +38,7 @@ impl<'a> Compiler<'a> {
                 props: vec![],
                 static_props: vec![],
                 typedefs: vec![],
+                classes: vec![],
                 consts: vec![],
                 methods: vec![],
                 virtuals: vec![],

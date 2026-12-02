@@ -683,6 +683,9 @@ impl Printer {
                     self.line("// static");
                     self.item(d);
                 }
+                for k in &c.classes {
+                    self.item(k);
+                }
                 for (r, cyclic) in &c.rand {
                     self.line(format!("// {} {r}", if *cyclic { "randc" } else { "rand" }));
                 }
