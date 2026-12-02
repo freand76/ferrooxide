@@ -28,10 +28,10 @@ endmodule
 package P ();
   localparam N = 1;
   typedef enum {A, B, C, D} abcd_t;
-  localparam signed [31:0] A = 0;
-  localparam signed [31:0] B = (A + 1);
-  localparam signed [31:0] C = (B + 1);
-  localparam signed [31:0] D = (C + 1);
+  localparam bit signed[31:0] A = 0;
+  localparam bit signed[31:0] B = (A + 1);
+  localparam bit signed[31:0] C = (B + 1);
+  localparam bit signed[31:0] D = (C + 1);
   class K;
     localparam X = 4'b0101;
     var int v = 7;

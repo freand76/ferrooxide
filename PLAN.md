@@ -183,7 +183,9 @@ machinery must not assume static targets only (A3).
       declared on demand (`spec_on_demand`). Bridges until the rest moves: `sv_of` (an
       `SvType` of a `Resolved`, for `resolve_type` of the `SvType`s left) and the
       lowering's type for a specialization argument naming a block's typedef (specs are
-      evaluated in the class or module scope: slice 8). Left: parameter types, `ret_ty`,
+      evaluated in the class or module scope: slice 8). Value parameters carry their type
+      as written (`ParamDecl::ty`, `Compiler::param_ty`): a parameter of a type
+      parameter's type now takes that type. Left: `ret_ty`,
       `HeapKind::Assoc`, `ClassDecl::types`; then the payloads become `ast::DataType` and
       `SvType` goes.
    5. **Enums in the compiler.** The constants are declared by the compiler when the

@@ -53,11 +53,11 @@ module top (clk);
 endmodule
 package p ();
   typedef enum logic[1:0] {A, B, C} e_t;
-  localparam [1:0] A = 0;
-  localparam [1:0] B = 2;
-  localparam [1:0] C = (B + 1);
+  localparam logic[1:0] A = 0;
+  localparam logic[1:0] B = 2;
+  localparam logic[1:0] C = (B + 1);
   typedef struct packed { logic[3:0] hi; e_t lo; } s_t;
-  parameter integer signed W = 8;
+  parameter int W = 8;
   function automatic integer signed dbl;
     input var int x;
     return (2 * x);

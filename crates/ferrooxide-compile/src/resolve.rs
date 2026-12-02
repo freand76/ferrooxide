@@ -399,6 +399,52 @@ impl<'a> Compiler<'a> {
     }
 }
 
+/// A value parameter's type resolved (`parameter T P = v`, IEEE 1800-2017 6.20.2).
+pub(crate) struct ParamTy {
+    /// the declared type (None: the value's type)
+    pub(crate) r: Option<Resolved>,
+    /// `integer`, `int` (and an enum of those): 32 bits, signed, no range of its own
+    pub(crate) integer: bool,
+    pub(crate) real: bool,
+    pub(crate) string: bool,
+    /// the range of a vector value: the declared one, the whole width of a struct or of
+    /// several packed dimensions, [0:0] for a scalar `bit` or `logic`
+    pub(crate) range: Option<(i64, i64)>,
+    pub(crate) signed: bool,
+    pub(crate) two_state: bool,
+}
+
+impl ParamTy {
+    /// A struct type or one with several packed dimensions: its layout.
+    pub(crate) fn layout(&self) -> Option<&Resolved> {
+        self.r.as_ref().filter(|r| matches!(r.ty, Type::Vec { .. }) && (r.packed.fields.is_some() || r.packed.dims.len() > 1))
+    }
+}
+
+impl<'a> Compiler<'a> {
+    /// The type of value parameter `p` (declared in scope `sid`).
+    pub(crate) fn param_ty(&mut self, p: &ParamDecl, sid: usize) -> R<ParamTy> {
+        let Some(t) = &p.ty else {
+            return Ok(ParamTy { r: None, integer: false, real: false, string: false, range: None, signed: p.signed, two_state: false });
+        };
+        let r = self.resolve_dt(t, sid)?;
+        let pk = &r.packed;
+        let array = !p.unpacked.is_empty() || !r.unpacked.is_empty();
+        let integer = matches!(r.ty, Type::Vec { w: 32, .. }) && pk.int_kind && pk.fields.is_none() && pk.dims.len() == 1;
+        let range = match r.ty {
+            _ if array || integer => None,
+            Type::Vec { w, .. } if pk.fields.is_some() || pk.dims.len() > 1 => Some((w as i64 - 1, 0)),
+            Type::Vec { .. } => Some(pk.dims.first().copied().unwrap_or((0, 0))),
+            _ => None,
+        };
+        let (signed, two_state) = match r.ty {
+            Type::Vec { signed, .. } => (signed, pk.two_state),
+            _ => (false, false),
+        };
+        Ok(ParamTy { integer, real: r.ty == Type::Real, string: r.ty == Type::Str, range, signed, two_state, r: Some(r) })
+    }
+}
+
 impl<'a> Compiler<'a> {
     /// The declaration of the struct, union or enum type `t` (in scope `sid`), which tells
     /// such types apart (None: no such type).

@@ -685,7 +685,7 @@ impl Lower {
                                 None => num(0),
                             },
                         };
-                        self.pending.push(Item::Param(ParamDecl { local: true, spec: false, signed, ty: const_ty.clone(), unpacked: vec![], name: name.clone(), value: Some(value), enum_type: None, line: it.loc }));
+                        self.pending.push(Item::Param(ParamDecl { local: true, spec: false, signed, ty: const_ty.as_ref().map(|t| DataType::of_sv(t, it.loc)), unpacked: vec![], name: name.clone(), value: Some(value), enum_type: None, line: it.loc }));
                         names.push(name.clone());
                         prev = Some(name);
                     }
@@ -1087,6 +1087,7 @@ impl Lower {
     /// One `name = value` of a value parameter; `port`: in a parameter port list.
     pub(crate) fn param_assign(&mut self, local: bool, port: bool, pt: &PType, d: &t::Declarator) -> Result<ParamDecl> {
         let name = self.name(&d.name, d.loc);
+        let dt = pt.ty.as_ref().map(|t| DataType::of_sv(&Rc::new(t.clone()), d.loc));
         // a typedef's unpacked dimensions come after the declarator's
         let mut pt = pt.clone();
         let tdims = match pt.ty.as_mut() {
@@ -1105,6 +1106,7 @@ impl Lower {
                 (_, Some(_)) => return self.unsupported(d.loc, "a queue or dynamic array parameter"),
             }
         };
+        let own = unpacked.clone();
         unpacked.extend(tdims);
         // a parameter port may leave out its default (IEEE 1800 6.20.1); its instances must
         // override it
@@ -1116,8 +1118,7 @@ impl Lower {
         // (an array parameter is known with its element type, as an array variable)
         self.decl_type = if unpacked.is_empty() { pt.sv.clone() } else { pt.ty.clone() }.map(Rc::new);
         self.declare_var(&name, &unpacked);
-        let ty = pt.ty.clone().map(Rc::new);
-        Ok(ParamDecl { local, spec: false, signed: pt.signed, ty, unpacked, name, value, enum_type: None, line: d.loc })
+        Ok(ParamDecl { local, spec: false, signed: pt.signed, ty: dt, unpacked: own, name, value, enum_type: None, line: d.loc })
     }
 
     /// A module port declaration `dir [net] [var] ty`: an inout port is a net (IEEE 1800-2017

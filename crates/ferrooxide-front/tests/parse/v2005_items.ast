@@ -1,8 +1,8 @@
 module m (a, b, y, q);
   // timescale 1e-9 / 1e-12
   // imports $unit
-  parameter integer signed N = 4;
-  parameter [7:0] P = 8'ha5;
+  parameter integer N = 4;
+  parameter logic[7:0] P = 8'ha5;
   input wire(implicit) [(N - 1):0] a, b;
   output wire(implicit) y;
   output var reg[(N - 1):0] q;

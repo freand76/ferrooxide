@@ -208,12 +208,7 @@ impl<'a> Compiler<'a> {
                 }
                 if let Item::Param(p) = it {
                     self.line = p.line;
-                    let v = self.param_value(p, None, sid)?;
-                    self.insert_param(p, v, sid)?;
-                if p.range().is_some() {
-                    let r = self.range_vals(&p.range(), sid)?;
-                    self.scopes[sid].param_ranges.insert(p.name.clone(), r);
-                }
+                    self.declare_param(p, None, sid)?;
                 }
             }
         }

@@ -1,6 +1,6 @@
 package q ();
   // timescale 1e-9 / 1e-9
-  localparam integer signed N = 3;
+  localparam int N = 3;
   typedef struct packed { word_t w; logic f; } rec_t;
 endpackage
 module top ();

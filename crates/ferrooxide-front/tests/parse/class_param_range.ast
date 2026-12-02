@@ -13,7 +13,7 @@ module top ();
 endmodule
 package $unit ();
   class SFR;
-    localparam integer signed w = 8;
+    localparam int w = 8;
     typedef logic[3:0] nib_t;
   endclass
 endpackage

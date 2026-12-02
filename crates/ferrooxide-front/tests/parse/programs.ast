@@ -32,5 +32,5 @@ module outer ();
   endmodule
 endmodule
 package pk ();
-  localparam integer signed W = 4;
+  localparam int W = 4;
 endpackage

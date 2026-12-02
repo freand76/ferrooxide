@@ -16,7 +16,7 @@ endmodule
 package $unit ();
   class base_cls;
     // parameter port
-    parameter integer signed b = 20;
+    parameter int b = 20;
     var int a;
     // static
     function automatic integer signed twice;
@@ -25,7 +25,7 @@ package $unit ();
   endclass
   class ext_cls extends base_cls#1;
     // parameter port
-    parameter integer signed e = 25;
+    parameter int e = 25;
     // parameter port
     parameter type T = int(8) signed;
     // specialization base_cls#1 = base_cls #((e + 1))

@@ -2296,12 +2296,7 @@ impl<'a> Compiler<'a> {
                 }
                 true => None,
             };
-            let v = self.param_value(p, ov, b)?;
-            self.insert_param(p, v, b)?;
-            if p.range().is_some() {
-                let r = self.range_vals(&p.range(), b)?;
-                self.scopes[b].param_ranges.insert(p.name.clone(), r);
-            }
+            self.declare_param(p, ov, b)?;
         }
         Ok(())
     }

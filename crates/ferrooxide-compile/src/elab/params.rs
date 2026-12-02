@@ -85,12 +85,7 @@ impl<'a> Compiler<'a> {
                     }
                     self.hier.params_done.insert(key);
                 }
-                let v = self.param_value(p, ov, sid)?;
-                self.insert_param(p, v, sid)?;
-                if p.range().is_some() {
-                    let r = self.range_vals(&p.range(), sid)?;
-                    self.scopes[sid].param_ranges.insert(p.name.clone(), r);
-                }
+                self.declare_param(p, ov, sid)?;
             }
         }
         Ok(())
@@ -177,10 +172,24 @@ impl<'a> Compiler<'a> {
         }
     }
 
-    /// The value of a parameter (from its override if any): integer or real.
-    pub(crate) fn param_value(&mut self, p: &ParamDecl, ov: Option<PVal>, sid: usize) -> R<Sym> {
-        if !p.unpacked.is_empty() {
+    /// Declares parameter `p` in scope `sid` with its value (from override `ov` if any).
+    pub(crate) fn declare_param(&mut self, p: &ParamDecl, ov: Option<PVal>, sid: usize) -> R<()> {
+        let pt = self.param_ty(p, sid)?;
+        let v = self.param_value(p, &pt, ov, sid)?;
+        self.insert_param(p, &pt, v, sid)?;
+        if let Some(r) = pt.range {
+            self.scopes[sid].param_ranges.insert(p.name.clone(), r);
+        }
+        Ok(())
+    }
+
+    /// The value of a parameter of type `pt` (from its override if any): integer or real.
+    fn param_value(&mut self, p: &ParamDecl, pt: &crate::resolve::ParamTy, ov: Option<PVal>, sid: usize) -> R<Sym> {
+        if !p.unpacked.is_empty() || pt.r.as_ref().is_some_and(|r| !r.unpacked.is_empty()) {
             return self.array_param(p, ov, sid);
+        }
+        if pt.r.as_ref().is_some_and(|r| !r.heap.is_empty()) {
+            return self.err(format!("parameter '{}': a queue or dynamic array parameter is not supported", p.name));
         }
         if matches!(ov, Some(PVal::Array(_))) {
             return self.err(format!("parameter '{}' is not an array: its value cannot be one", p.name));
@@ -195,24 +204,21 @@ impl<'a> Compiler<'a> {
         };
         if matches!(value.kind, ExprKind::Last) && ov.is_none() {
             self.scopes[sid].unbounded_params.insert(p.name.clone());
-            let w = match p.range() {
-                Some(_) => {
-                    let (a, b) = self.range_vals(&p.range(), sid)?;
-                    ((a - b).abs() + 1) as u32
-                }
+            let w = match pt.range {
+                Some((a, b)) => ((a - b).abs() + 1) as u32,
                 None => 32,
             };
             let mut c = Const::zero(w);
             c.a.fill(!0);
             c.b.fill(!0);
-            c.signed = p.signed || p.integer();
+            c.signed = pt.signed || pt.integer;
             return Ok(Sym::Const(c.resize(w, c.signed)));
         }
         if p.value.is_none() && self.dialect.v2005 {
             return self.err(format!("parameter '{}' needs a default value in Verilog-2005 (a SystemVerilog parameter port may leave it out)", p.name));
         }
         // a `string` parameter: the text (a literal, another string, an override)
-        if p.ty.as_ref().is_some_and(|t| t.kind == NetKind::String) {
+        if pt.string {
             let c = match ov {
                 Some(PVal::Int(c) | PVal::Str(c)) => c,
                 Some(_) => return self.err(format!("string parameter '{}' needs a string value", p.name)),
@@ -224,24 +230,20 @@ impl<'a> Compiler<'a> {
             self.scopes[sid].str_params.insert(p.name.clone());
             return Ok(Sym::Const(c.with_sign(false)));
         }
-        if p.enum_type.is_some() && ov.is_none() && p.range().is_some() {
-            self.enum_in_range(p, value, sid)?;
+        if let (Some(_), None, Some(r)) = (&p.enum_type, &ov, pt.range) {
+            self.enum_in_range(p, pt.signed, r, value, sid)?;
         }
-        let untyped = !p.integer() && p.range().is_none() && !p.signed;
+        let untyped = !pt.integer && pt.range.is_none() && !pt.signed;
         // a number given for a ranged parameter: widened like in an expression (`'bx` fills)
-        if let (None, ExprKind::Num(n), Some(_), false) = (&ov, &value.kind, &p.range(), p.real()) {
-            let (a, b) = self.range_vals(&p.range(), sid)?;
+        if let (None, ExprKind::Num(n), Some((a, b)), false) = (&ov, &value.kind, pt.range, pt.real) {
             let w = ((a - b).abs() + 1) as u32;
             let c = Const::number_in(n, w, n.signed).or_else(|m| self.err(m))?;
-            return Ok(Sym::Const(self.param_type(p, c, sid)?));
+            return Ok(Sym::Const(param_type(pt, c)));
         }
         let v = match ov {
             Some(v) => v,
             None => {
-                let layout = match p.ty.as_ref().filter(|t| t.kind != NetKind::Real) {
-                    Some(t) => Some(self.packed(t, sid)?),
-                    None => None,
-                };
+                let layout = pt.r.as_ref().filter(|r| r.ty != crate::types::Type::Real).map(|r| r.packed.clone());
                 let r = self.with_target(value, layout.as_ref(), sid)?;
                 let value = r.as_ref().unwrap_or(value);
                 if self.type_of(value, sid)?.is_real() {
@@ -256,7 +258,7 @@ impl<'a> Compiler<'a> {
         if matches!(v, PVal::Type(_)) {
             return self.err(format!("parameter '{}' needs a value, not a type", p.name));
         }
-        if p.real() || (untyped && matches!(v, PVal::Real(_))) {
+        if pt.real || (untyped && matches!(v, PVal::Real(_))) {
             let r = match v {
                 PVal::Real(r) => r,
                 PVal::Int(c) | PVal::Str(c) => c.to_i64().unwrap_or(0) as f64,
@@ -272,13 +274,12 @@ impl<'a> Compiler<'a> {
             PVal::Real(r) => Const::from_i64(r.round() as i64, 32, true),
             PVal::Type(_) | PVal::Default | PVal::Array(_) => unreachable!(),
         };
-        Ok(Sym::Const(self.param_type(p, c, sid)?))
+        Ok(Sym::Const(param_type(pt, c)))
     }
 
     /// The value of enum constant `p` fits its base type (IEEE 1800-2017 6.19): a wider
     /// value loses no bits and is not negative for an unsigned base.
-    fn enum_in_range(&mut self, p: &ParamDecl, value: &Expr, sid: usize) -> R<()> {
-        let (a, b) = self.range_vals(&p.range(), sid)?;
+    fn enum_in_range(&mut self, p: &ParamDecl, signed: bool, (a, b): (i64, i64), value: &Expr, sid: usize) -> R<()> {
         let w = ((a - b).abs() + 1) as u32;
         if w >= 63 {
             return Ok(());
@@ -287,8 +288,8 @@ impl<'a> Compiler<'a> {
         // (a value of the enum's width or less is a bit pattern of it: `-4'sd1` for 4 bits)
         let Some(v) = c.to_i64().filter(|_| c.w > w) else { return Ok(()) };
         let fits = if v < 0 {
-            p.signed && v >= -(1i64 << (w - 1))
-        } else if p.signed {
+            signed && v >= -(1i64 << (w - 1))
+        } else if signed {
             v < 1i64 << (w - 1)
         } else {
             v < 1i64 << w
@@ -305,9 +306,11 @@ impl<'a> Compiler<'a> {
     /// An unpacked array parameter (IEEE 1800-2017 6.20.2): a read-only array signal named by
     /// the parameter, its elements written at elaboration (constant in constant expressions).
     fn array_param(&mut self, p: &ParamDecl, ov: Option<PVal>, sid: usize) -> R<Sym> {
-        let ty = Rc::new(self.resolve_type(p.ty.as_ref().unwrap(), sid)?);
+        let Some(ty) = p.ty.clone() else {
+            return self.err(format!("parameter '{}': an unpacked array parameter needs a data type", p.name));
+        };
         let names = vec![Declarator { name: p.name.clone(), dims: p.unpacked.clone(), heap: None, inner: vec![], init: None, line: p.line }];
-        let decl = Decl::var(DataType::of(TypeKind::Resolved(ty), p.line), names, false, p.line);
+        let decl = Decl::var(ty, names, false, p.line);
         // (the declaration lives as long as the elaboration)
         let items: &'a [Item] = Box::leak(vec![Item::Decl(decl)].into_boxed_slice());
         self.declarations(items, sid, false, &HashMap::new(), None)?;
@@ -344,25 +347,19 @@ impl<'a> Compiler<'a> {
         Ok(Sym::Sig(s))
     }
 
-    pub(crate) fn insert_param(&mut self, p: &ParamDecl, v: Sym, sid: usize) -> R<()> {
-        if !p.unpacked.is_empty() {
+    fn insert_param(&mut self, p: &ParamDecl, pt: &crate::resolve::ParamTy, v: Sym, sid: usize) -> R<()> {
+        if !p.unpacked.is_empty() || pt.r.as_ref().is_some_and(|r| !r.unpacked.is_empty()) {
             self.scopes[sid].syms.insert(p.name.clone(), v);
             return Ok(());
         }
-        self.enum_const(p, sid);
+        self.enum_const(p, pt, sid);
         self.enum_value(p, &v, sid)?;
         if p.spec {
             self.scopes[sid].specparams.insert(p.name.clone());
         }
         // (also a struct given by a type parameter)
-        let t = match p.ty.as_ref() {
-            Some(t) if t.param.is_some() => Some(Rc::new(self.resolve_type(t, sid)?)),
-            t => t.cloned(),
-        };
-        if let Some(t) = t.filter(|t| t.has_struct() || t.dims.len() > 1) {
-            let t = self.resolve_type(&t, sid)?;
-            let r = self.resolved_sv(&t, sid)?;
-            self.scopes[sid].syms.insert(format!("$type:{}", p.name), Sym::Type(Rc::new(r)));
+        if let Some(r) = pt.layout() {
+            self.scopes[sid].syms.insert(format!("$type:{}", p.name), Sym::Type(Rc::new(crate::resolve::Resolved { param: false, ..r.clone() })));
             self.scopes[sid].syms.insert(format!("$flat:{}", p.name), v.clone());
             self.sigs.has_structs = true;
         }
@@ -569,22 +566,20 @@ impl<'a> Compiler<'a> {
         }
         Ok(r)
     }
+}
 
-    /// Value `v` converted to the type of parameter `p` (IEEE 1800-2017 6.20.2): its width
-    /// and sign, no x or z bits in a 2-state type.
-    pub(crate) fn param_type(&mut self, p: &ParamDecl, v: Const, sid: usize) -> R<Const> {
-        let v = if p.integer() {
-            v.resize(32, v.signed).with_sign(p.signed)
-        } else if let Some(r) = p.range() {
-            let (a, b) = self.range_vals(&Some(r), sid)?;
-            let w = ((a - b).abs() + 1) as u32;
-            v.resize(w, v.signed).with_sign(p.signed)
-        } else if p.signed {
-            v.with_sign(true)
-        } else {
-            v
-        };
-        let two_state = p.ty.as_ref().is_some_and(|t| matches!(t.kind, NetKind::Bit | NetKind::Int(_)));
-        Ok(if two_state { v.two_state() } else { v })
-    }
+/// Value `v` converted to parameter type `pt` (IEEE 1800-2017 6.20.2): its width and sign,
+/// no x or z bits in a 2-state type.
+fn param_type(pt: &crate::resolve::ParamTy, v: Const) -> Const {
+    let v = if pt.integer {
+        v.resize(32, v.signed).with_sign(pt.signed)
+    } else if let Some((a, b)) = pt.range {
+        let w = ((a - b).abs() + 1) as u32;
+        v.resize(w, v.signed).with_sign(pt.signed)
+    } else if pt.signed {
+        v.with_sign(true)
+    } else {
+        v
+    };
+    if pt.two_state { v.two_state() } else { v }
 }

@@ -41,9 +41,10 @@ pub(crate) enum EnumOf {
 
 impl<'a> Compiler<'a> {
     /// Enum constant `p` declared in scope `sid`.
-    pub(crate) fn enum_const(&mut self, p: &ParamDecl, sid: usize) {
+    pub(crate) fn enum_const(&mut self, p: &ParamDecl, pt: &crate::resolve::ParamTy, sid: usize) {
         // a parameter of an enum type: a value of that enum
-        if let (None, Some(t)) = (&p.enum_type, &p.ty) {
+        if let (None, Some(r)) = (&p.enum_type, &pt.r) {
+            let t = &r.packed;
             if let Some(names) = t.enum_names.as_ref().filter(|_| t.dims.len() <= 1 && t.fields.is_none() && p.unpacked.is_empty()) {
                 let id = self.enum_id(&names.clone(), sid);
                 if id != NONE {

@@ -325,8 +325,7 @@ impl<'a> Compiler<'a> {
         }
         for p in &c.consts {
             self.line = p.line;
-            let v = self.param_value(p, None, scope)?;
-            self.insert_param(p, v, scope)?;
+            self.declare_param(p, None, scope)?;
         }
         self.hier.pkg_scopes.entry(name.to_string()).or_insert(scope);
         self.declarations(&c.static_props, scope, false, &HashMap::new(), None)?;
