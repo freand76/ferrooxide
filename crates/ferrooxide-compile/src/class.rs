@@ -214,18 +214,12 @@ impl<'a> Compiler<'a> {
     fn base_in_progress(&mut self, decl: &ClassDecl, scope: usize) -> bool {
         // (a specialization the class itself makes, `extends B #(T)`: the one with these
         // values, if it exists)
-        let spec = decl.base.as_deref().and_then(|b| {
-            decl.specs.iter().find_map(|s| match s {
-                Item::ClassSpec { name, class, args, .. } if name == b => Some((class.clone(), args.clone())),
-                _ => None,
-            })
-        });
-        let mut cur = match spec {
-            Some((class, args)) => {
-                let g = self.find_class(&class, scope);
-                g.and_then(|g| self.spec_written(g, &args, scope).ok()).and_then(|(_, w)| self.classes.specs.get(&w).copied())
+        let mut cur = match (decl.base.as_deref(), &decl.base_params) {
+            (Some(b), Some(args)) => {
+                let g = self.find_class(b, scope);
+                g.and_then(|g| self.spec_written(g, args, scope).ok()).and_then(|(_, w)| self.classes.specs.get(&w).copied())
             }
-            None => decl.base.as_deref().and_then(|b| self.find_class(b, scope)),
+            (b, _) => b.and_then(|b| self.find_class(b, scope)),
         };
         for _ in 0..64 {
             let Some(x) = cur else { return false };
@@ -236,7 +230,7 @@ impl<'a> Compiler<'a> {
             cur = match xi.base {
                 Some(b) => Some(b),
                 // (not declared yet: its base as written)
-                None if xi.scope == UNDECLARED => xi.decl.base.as_deref().and_then(|b| self.find_class(b, self.classes.decl_scope[&x])),
+                None if xi.scope == UNDECLARED && xi.decl.base_params.is_none() => xi.decl.base.as_deref().and_then(|b| self.find_class(b, self.classes.decl_scope[&x])),
                 None => None,
             };
         }
@@ -289,7 +283,10 @@ impl<'a> Compiler<'a> {
         self.spec_typedefs(c.typedefs.iter().map(|t| &**t), scope)?;
         self.line = c.line;
         let base = match &c.base {
-            Some(b) => match self.find_class(b, scope) {
+            Some(b) => match match &c.base_params {
+                Some(ps) => Some(self.specialize(b, ps, scope)?),
+                None => self.find_class(b, scope),
+            } {
                 None => return self.err(format!("unknown base class '{b}'")),
                 Some(x) if self.classes.list[x as usize].scope == UNDECLARED => {
                     // a class of a scope whose classes are being declared (a specialization
@@ -304,6 +301,8 @@ impl<'a> Compiler<'a> {
             },
             None => None,
         };
+        // (known while the class is declared: `type_name_in`)
+        self.classes.list[id as usize].base = base;
         let mut ifaces = Vec::new();
         for i in &c.interfaces {
             match self.find_class(i, scope) {

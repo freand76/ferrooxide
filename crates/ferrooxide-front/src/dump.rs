@@ -660,6 +660,9 @@ impl Printer {
                 let mut head = format!("{}class {}", if c.abstract_ { "virtual " } else { "" }, c.name);
                 if let Some(b) = &c.base {
                     let _ = write!(head, " extends {b}");
+                    if let Some(ps) = &c.base_params {
+                        let _ = write!(head, " #({})", ps.iter().map(conn).collect::<Vec<_>>().join(", "));
+                    }
                     if let Some(a) = &c.base_args {
                         let _ = write!(head, "({})", list(a));
                     }

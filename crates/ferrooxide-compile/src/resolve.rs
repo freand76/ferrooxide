@@ -91,6 +91,7 @@ impl<'a> Compiler<'a> {
             let ci = &self.classes.list[id as usize];
             let b = match ci.base {
                 Some(b) => b,
+                None if ci.decl.base_params.is_some() => return None,
                 None => {
                     let n = ci.decl.base.as_deref()?;
                     let quiet = self.classes.quiet.replace(true);

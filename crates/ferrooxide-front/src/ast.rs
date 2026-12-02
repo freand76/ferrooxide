@@ -647,6 +647,9 @@ pub struct ClassDecl {
     pub specs: Vec<Item>,
     /// `extends B` and the arguments of `extends B(args)` (for B's constructor)
     pub base: Option<String>,
+    /// `extends B #(params)`: B's parameter values as written (the compiler specializes B
+    /// in the class's scope)
+    pub base_params: Option<std::rc::Rc<Vec<Conn>>>,
     pub base_args: Option<Vec<Expr>>,
     /// an interface class (IEEE 1800-2017 8.26): pure virtual methods, types and parameters
     pub interface: bool,

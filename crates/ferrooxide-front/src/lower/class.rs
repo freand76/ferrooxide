@@ -335,10 +335,20 @@ impl Lower {
             names.origins.entry(k).or_insert(o);
         }
         // (after the parameter ports: `extends B #(T)` may use them)
+        let mut base_params = None;
         let (base, base_args) = match c.extends.as_ref().filter(|_| !c.interface) {
             None => (None, None),
             Some((n, args)) => {
-                let (b, bname) = self.class_ref(n, c.loc, "base class")?;
+                let (b, mut bname) = self.class_ref(n, c.loc, "base class")?;
+                // `B #(..)`: B and its parameter values as written
+                if let (Some(ps), [] | [t::NamePart { params: None, .. }]) = (&n.params, n.scopes.as_slice()) {
+                    let mut v = Vec::new();
+                    for p in ps {
+                        v.push(self.spec_conn(p, true)?);
+                    }
+                    base_params = Some(Rc::new(v));
+                    bname = n.scopes.iter().map(|s| s.name.as_str()).chain([n.name.as_str()]).collect::<Vec<_>>().join("::");
+                }
                 if b.interface {
                     return self.err(c.loc, format!("class '{name}' extends interface class '{}' (a class implements it)", n.name));
                 }
@@ -664,6 +674,7 @@ impl Lower {
             params,
             specs: vec![],
             base,
+            base_params,
             base_args,
             interface: c.interface,
             interfaces,
