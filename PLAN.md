@@ -232,11 +232,7 @@ machinery must not assume static targets only (A3).
       value made in `full_declarator` (`init_of` for subroutine locals and class
       properties). `expr_type` is gone: `type(e)` of an expression is a type the lowering
       does not know (as a type parameter's), so `type(arr[1])`, `type(s.f)` now work.
-      What is left of `vars` tells kinds of names apart, not types: class handles
-      (`is_class_var`, constraints, static properties: slice 7), package variables
-      (slice 9), struct members vs hierarchical names and arrays of queues in `chain`
-      (`members`, `nested_call`: with slice 7, where the compiler decides a dotted name's
-      meaning); it goes with those.
+      What is left of `vars` lists package variables (slice 9); it goes with them.
    7. **Class name resolution.** Inside a class, an unqualified name is looked up in the
       class scope chain (own members, then base classes, then the enclosing scopes), in
       the compiler (`lookup` gets a class step); `this_expr`/`this_stmt`, `ClassNames`,
@@ -270,15 +266,14 @@ machinery must not assume static targets only (A3).
       static properties used as variables (`C::q.size()`, `foreach (C::a[i])`) by their
       variables (`statics_stmt`). Left: the lowering's `ClassNames` (types, constants,
       interface class conflicts, pure constraints), `in_class`, `extern_bodies`.
-      Dotted names IN PROGRESS 2026-12-02: the compiler gives `a.b.c`, `a.b.f(..)` and
-      `C::x` their meaning before a statement, continuous assignment or port connection
-      is compiled (`names.rs`: members of a variable or struct parameter from the
+      Dotted names DONE 2026-12-02: the compiler gives `a.b.c`, `a.b.f(..)` and `C::x`
+      their meaning (`names.rs`: members of a variable or struct parameter from the
       longest prefix that is one, methods of handles and enum values, static properties;
-      a variable declared after the parameter that asks: `later_members`; also block
-      variable initializers, assertion leaves and constant expressions). With
-      `FX_NOVARS=1` the lowering stops using `vars` to tell them apart: the own suite and
-      sv-tests unchanged. Next: make that the only way, then `vars` and `is_class_var`
-      go.
+      a variable declared after the parameter that asks: `later_members`) before a
+      statement, continuous assignment, port connection, block variable initializer,
+      assertion leaf or constant expression is compiled. The lowering no longer uses the
+      types of variables for this (`is_class_var`, `nested_call` and the branches of
+      `chain` are gone); `vars` is left only for the package tables (slice 9).
       Nested classes DONE 2026-12-02 (`ClassDecl::classes`, declared in the outer class's
       scope; sv-test class_member_test_10).
    8. **Specializations.** `C #(args)` is resolved where it is used, in the compiler

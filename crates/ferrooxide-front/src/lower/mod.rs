@@ -1399,9 +1399,3 @@ pub(crate) fn merge_port_types(decls: Vec<Decl>) -> (Vec<Decl>, Vec<(String, cra
     (out, scalar_vec)
 }
 
-/// `FX_NOVARS=1`: the lowering does not use the types of variables to tell kinds of dotted
-/// names apart (the compiler does; R4 slice 7, side by side until it is the only way).
-pub(crate) fn novars() -> bool {
-    thread_local!(static ON: bool = std::env::var_os("FX_NOVARS").is_some());
-    ON.with(|x| *x)
-}

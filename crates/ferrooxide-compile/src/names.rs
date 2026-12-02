@@ -58,6 +58,7 @@ impl<'a> Compiler<'a> {
             ExprKind::ClassMember { .. } => !self.classes.list.is_empty(),
             ExprKind::Hier(p) => self.lookup_hier(p, sid).is_none(),
             ExprKind::Call(n, _) => self.var_call(n, sid).is_some(),
+            ExprKind::Member(b, m) => self.enum_member(b, m, sid),
             _ => false,
         }
     }
@@ -87,6 +88,8 @@ impl<'a> Compiler<'a> {
             ExprKind::ClassMember { .. } if !self.classes.list.is_empty() => self.static_lhs(e, sid).ok().flatten(),
             ExprKind::Hier(p) => self.hier_member(e, sid).or_else(|| self.enum_method_call(p, &[], sid)),
             ExprKind::Call(n, args) => self.var_call(n, sid).map(|(obj, m)| ExprKind::MethodCall(Box::new(obj), m, args.clone()).into()),
+            // `v.next` of an enum variable named by a path (`P::e.next`): a method call
+            ExprKind::Member(b, m) if self.enum_member(b, m, sid) => Some(ExprKind::MethodCall(b.clone(), m.clone(), vec![]).into()),
             _ => None,
         };
         if let Some(mut n) = new {
@@ -208,6 +211,21 @@ impl<'a> Compiler<'a> {
         }
         let v = self.path_expr(base, sid, &|c, s, _| matches!(s, Sym::Sig(x) if c.enums.sigs.contains_key(x) || c.enums.dyn_sigs.contains_key(x)))?;
         Some(ExprKind::MethodCall(Box::new(v), m.clone(), args.to_vec()).into())
+    }
+}
+
+impl Compiler<'_> {
+    /// `b.m` is an enum method `m` without parentheses of enum variable `b` (a name).
+    fn enum_member(&self, b: &Expr, m: &str, sid: usize) -> bool {
+        if !ENUM_METHODS.contains(&m) {
+            return false;
+        }
+        let sym = match &b.kind {
+            ExprKind::Ident(n) => self.lookup(n, sid),
+            ExprKind::Hier(p) => self.lookup_hier(p, sid),
+            _ => None,
+        };
+        matches!(sym, Some(Sym::Sig(s)) if self.enums.sigs.contains_key(&s))
     }
 }
 

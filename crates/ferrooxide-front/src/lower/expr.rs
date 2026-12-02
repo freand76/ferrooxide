@@ -111,7 +111,6 @@ fn unop(op: t::UnOp) -> UnOp {
     }
 }
 
-const ENUM_METHODS: &[&str] = &["first", "last", "num", "next", "prev", "name"];
 
 /// The value of a literal index (no x/z), possibly negated.
 pub(crate) fn lit_index(e: &Expr) -> Option<i64> {
@@ -827,33 +826,12 @@ impl Lower {
                     pk = self.packages[&p].clone();
                 }
                 let call = matches!(ops.first(), Some(Op::Call(..)));
-                if let Some(v) = pk.vars.get(&n.name).filter(|_| !call) {
-                    let t = &v.0;
-                    // `P::q.size()`: a method of a queue or an array (as `q.size()` here)
-                    if let [Op::Member(m, _), Op::Call(a, _), rest @ ..] = ops {
-                        if (t.heap.is_some() || !v.1.is_empty()) && rest.is_empty() {
-                            let args = self.call_args(a)?;
-                            self.use_package(&p);
-                            return Ok(ExprKind::Call(format!("{p}.{}.{m}", n.name), args).into());
-                        }
-                    }
-                    if !matches!(ops.first(), Some(Op::Member(..))) || !(t.has_struct() || t.enum_names.is_some() || t.class.is_some()) {
-                        return self.selects(ExprKind::Hier(vec![p, n.name.clone()]).into(), ops);
-                    }
-                    if t.has_struct() {
-                        return self.members(ExprKind::Hier(vec![p, n.name.clone()]).into(), ops);
-                    }
-                    // `P::v.m`: members and methods as for a variable of this scope, under the
-                    // name `P::v` (its enum constants are the package's)
-                    let mut v = v.clone();
-                    if let Some(names) = &t.enum_names {
-                        let q = names.iter().map(|c| if c.contains("::") { c.clone() } else { format!("{p}::{c}") }).collect();
-                        Rc::make_mut(&mut v.0).enum_names = Some(Rc::new(q));
-                    }
+                // `P::v`, `P::v[i]`, `P::v.m`, `P::q.size()`: a variable of the package, its
+                // members and methods (as the compiler finds them)
+                if pk.vars.contains_key(&n.name) && !call {
                     self.use_package(&p);
-                    let name = format!("{p}::{}", n.name);
-                    self.vars.insert(name.clone(), v);
-                    return self.chain(Base::Name(&name, e.loc), ops, lvalue);
+                    let base: Expr = ExprKind::Hier(vec![p, n.name.clone()]).into();
+                    return if ops.iter().any(|o| matches!(o, Op::Member(..))) { self.members(base, ops) } else { self.selects(base, ops) };
                 }
                 if pk.funcs.contains(&n.name) {
                     self.use_package(&p);
@@ -884,76 +862,21 @@ impl Lower {
             }
         };
         let _ = loc;
-        let novars = super::novars();
-        if self.is_class_var(&name) {
-            // `f()` of a function returning a class handle: a call (`f().m` a member of it)
-            if let Some((Op::Call(a, _), rest)) = ops.split_first() {
-                let args = self.call_args(a)?;
-                return self.class_chain(ExprKind::Call(name, args).into(), rest, lvalue);
-            }
+        // `this.m`, `super.m`: members and methods of the object
+        if name == "this" || name == "super" {
             return self.class_chain(ExprKind::Ident(name).into(), ops, lvalue);
         }
-        let var = if novars { None } else { self.vars.get(&name).map(|v| v.0.clone()) };
-        // `a[k].m(args)`, `a[k][i]`: an element of an array of queues, dynamic or associative
-        // arrays is one itself
-        if let (Some(t), Some(Op::Index(_))) = (&var, ops.first()) {
-            if t.inner_heap.is_some() {
-                let mut e: Expr = ExprKind::Ident(name).into();
-                let mut n = 0;
-                while let Some(Op::Index(k)) = ops.get(n) {
-                    e = ExprKind::Index(Box::new(e), Box::new(self.expr(k)?)).into();
-                    n += 1;
-                }
-                return match &ops[n..] {
-                    [Op::Member(m, _), Op::Call(a, l), rest @ ..] => {
-                        if lvalue {
-                            return self.unsupported(*l, "a method call as an assignment target");
-                        }
-                        if !rest.is_empty() {
-                            return self.unsupported(*l, "a select of a call");
-                        }
-                        let args = self.call_args(a)?;
-                        Ok(ExprKind::MethodCall(Box::new(e), m.to_string(), args).into())
-                    }
-                    rest => self.members(e, rest),
-                };
-            }
-        }
-        // a variable whose type has members (a struct, or a type parameter): members are
-        // resolved in elaboration
-        // (a queue's method call, `q.size()`, is not a member)
-        let queue_call = var.as_ref().is_some_and(|t| t.heap.is_some()) && ops.iter().any(|o| matches!(o, Op::Call(..)));
-        if var.as_ref().is_some_and(|t| t.has_struct() || t.param.is_some()) && !matches!(ops.first(), Some(Op::Call(..))) && !queue_call {
-            // (of a type parameter: also method calls, of a class or an enum)
-            if var.as_ref().is_some_and(|t| t.param.is_some() && !t.has_struct()) && ops.iter().any(|o| matches!(o, Op::Call(..))) {
-                return self.class_chain(ExprKind::Ident(name).into(), ops, lvalue);
-            }
-            return self.members(ExprKind::Ident(name).into(), ops);
-        }
+        // (what a dotted name means, a hierarchical name or members of a variable, and
+        // whether `a.f()` is a task of a scope or a method, the compiler decides:
+        // `ferrooxide-compile/src/names.rs`)
         if lvalue {
             let (parts, k) = self.hier_tail(&name, ops)?;
             let base = if parts.len() == 1 { ExprKind::Ident(name) } else { ExprKind::Hier(parts) };
-            // (members after a select: of a variable, which the compiler finds)
-            if novars && ops[k..].iter().any(|o| matches!(o, Op::Member(..))) {
+            // (members after a select: of a variable)
+            if ops[k..].iter().any(|o| matches!(o, Op::Member(..))) {
                 return self.members(base.into(), &ops[k..]);
             }
             return self.selects(base.into(), &ops[k..]);
-        }
-        if let Some(t) = &var {
-            // an enum method of the variable or of an element of an array of an enum (not of
-            // the array: `num`, `first`, ... are its methods); compiled from the value's type
-            let nidx = usize::from(t.heap.is_some()) + self.vars.get(&name).map_or(0, |v| v.1.len());
-            if let (true, Some(Op::Member(m, _))) = (t.enum_names.is_some() && ops[..nidx.min(ops.len())].iter().all(|o| matches!(o, Op::Index(_))), ops.get(nidx)) {
-                if ENUM_METHODS.contains(m) {
-                    let base = self.selects(ExprKind::Ident(name).into(), &ops[..nidx])?;
-                    let (args, used) = match ops.get(nidx + 1) {
-                        Some(Op::Call(a, _)) => (self.call_args(a)?, nidx + 2),
-                        _ => (vec![], nidx + 1),
-                    };
-                    let call: Expr = ExprKind::MethodCall(Box::new(base), m.to_string(), args).into();
-                    return self.call_rest(call, &ops[used..], lvalue, loc);
-                }
-            }
         }
         if let Some((Op::Call(a, l), rest)) = ops.split_first() {
             let args = self.call_args(a)?;
@@ -970,7 +893,7 @@ impl Lower {
         let (parts, k) = self.hier_tail(&name, ops)?;
         if parts.len() > 1 {
             if let Some((Op::Call(a, l), rest)) = ops[k..].split_first() {
-                // hierarchical function call: inst.f(args) (`v.next().name()`: a method of
+                // hierarchical function call: inst.f(args), or a method `h.f(args)` (`v.next().name()`: a method of
                 // its result, whose type the compiler knows)
                 let args = self.call_args(a)?;
                 let call: Expr = ExprKind::Call(parts.join("."), args).into();
@@ -983,13 +906,13 @@ impl Lower {
                 return Ok(call);
             }
             let base: Expr = ExprKind::Hier(parts).into();
-            // (members after a select: of a variable, which the compiler finds)
-            if novars && ops[k..].iter().any(|o| matches!(o, Op::Member(..))) {
+            // (members after a select: of a variable)
+            if ops[k..].iter().any(|o| matches!(o, Op::Member(..))) {
                 return self.members(base, &ops[k..]);
             }
             return self.selects(base, &ops[k..]);
         }
-        if novars && ops[k..].iter().any(|o| matches!(o, Op::Member(..) | Op::Call(..))) {
+        if ops[k..].iter().any(|o| matches!(o, Op::Member(..) | Op::Call(..))) {
             return self.members(ExprKind::Ident(name).into(), &ops[k..]);
         }
         self.selects(ExprKind::Ident(name).into(), &ops[k..])

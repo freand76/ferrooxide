@@ -306,7 +306,7 @@ impl Lower {
             t::StmtKind::Trigger { nonblocking, timing: None, target } => {
                 let target = match self.dotted(target)? {
                     // `-> obj.e`: an event property of a handle
-                    Some(p) if p.contains('.') && self.is_class_var(p.split('.').next().unwrap()) => self.expr(target)?,
+                    Some(p) if p.contains('.') && matches!(p.split('.').next(), Some("this" | "super")) => self.expr(target)?,
                     Some(p) if p.contains('.') => Expr::new(ExprKind::Hier(p.split('.').map(String::from).collect()), line),
                     Some(p) => Expr::new(ExprKind::Ident(p), line),
                     // `-> P::e`: an event of a package; `-> a.g[1].e`: through an indexed
@@ -543,7 +543,7 @@ impl Lower {
             }
             // `obj.randomize();`: its value is not used
             t::ExprKind::Call { func, .. } if Self::randomize_form(func).is_some() => Ok(Stmt::Discard { e: self.expr(e)?, line }),
-            t::ExprKind::Call { with_: None, .. } | t::ExprKind::Member(..) if self.class_call(e) || self.nested_call(e) => match self.expr(e)?.kind {
+            t::ExprKind::Call { with_: None, .. } | t::ExprKind::Member(..) if self.class_call(e) => match self.expr(e)?.kind {
                 ExprKind::MethodCall(obj, name, args) => Ok(Stmt::MethodCall { obj: *obj, name, args, line }),
                 ExprKind::Member(obj, name) => Ok(Stmt::MethodCall { obj: *obj, name, args: vec![], line }),
                 _ => self.unsupported(loc, "this expression as a statement"),
@@ -589,20 +589,8 @@ impl Lower {
         }
     }
 
-    /// A method call of an element of an array of queues, dynamic or associative arrays
-    /// (`a[k].push_back(x)`).
-    fn nested_call(&self, e: &t::Expr) -> bool {
-        let t::ExprKind::Call { func, .. } = &e.kind else { return false };
-        let t::ExprKind::Member(a, _) = &func.kind else { return false };
-        let t::ExprKind::Index(b, _) = &a.kind else { return false };
-        let mut b: &t::Expr = b;
-        while let t::ExprKind::Index(x, _) = &b.kind {
-            b = x;
-        }
-        !super::novars() && matches!(&b.kind, t::ExprKind::Ident(n) if self.vars.get(n).is_some_and(|v| v.0.inner_heap.is_some()))
-    }
-
-    /// A call through a class handle (`obj.m(..)`, `this.m`, `super.new(..)`).
+    /// A call through `this` or `super` (`this.m`, `this.h.m(..)`, `super.new(..)`; calls
+    /// through other handles are task calls to the compiler, `names.rs`).
     fn class_call(&self, e: &t::Expr) -> bool {
         let mut cur = e;
         loop {
@@ -610,7 +598,6 @@ impl Lower {
                 t::ExprKind::Call { func, .. } => cur = func,
                 t::ExprKind::Member(a, _) | t::ExprKind::Index(a, _) => cur = a,
                 t::ExprKind::This | t::ExprKind::Super => return true,
-                t::ExprKind::Ident(n) => return !std::ptr::eq(cur, e) && self.is_class_var(n),
                 _ => return false,
             }
         }

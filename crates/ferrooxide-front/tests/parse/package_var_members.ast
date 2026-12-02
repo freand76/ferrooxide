@@ -8,17 +8,17 @@ module test ();
       $display("FAILED struct %h %b", P.s.x, P.s.y);
       fails = (fails + 1);
     end
-    if ((((((((P::e.next() !== P::C) || (P::e.next(N) !== P::D)) || (P::e.prev(N) !== P::D)) || (P::e.next(k3) !== P::A)) || (P::e.first() !== P::A)) || (P::e.num() != 4)) || (P::e.name() != "B"))) begin
-      $display("FAILED enum %0d %0d %s", P::e.next(N), P::e.prev(N), P::e.name());
+    if ((((((((P.e.next !== P::C) || (P.e.next(N) !== P::D)) || (P.e.prev(N) !== P::D)) || (P.e.next(k3) !== P::A)) || (P.e.first !== P::A)) || (P.e.num != 4)) || (P.e.name != "B"))) begin
+      $display("FAILED enum %0d %0d %s", P.e.next(N), P.e.prev(N), P.e.name);
       fails = (fails + 1);
     end
     k3 = 6;
-    if (((P::e.next(k3) !== P::D) || (P::e.prev(k3) !== P::D))) begin
+    if (((P.e.next(k3) !== P::D) || (P.e.prev(k3) !== P::D))) begin
       $display("FAILED enum run-time count");
       fails = (fails + 1);
     end
-    if (((((P::k.X[N] !== 1'b1) || (P::k.v != 7)) || (P::k.f(N) != 9)) || ($bits(P::k.f(1)) != 32))) begin
-      $display("FAILED class %0d %0d", P::k.v, P::k.f(N));
+    if (((((P.k.X[N] !== 1'b1) || (P.k.v != 7)) || (P.k.f(N) != 9)) || ($bits(P.k.f(1)) != 32))) begin
+      $display("FAILED class %0d %0d", P.k.v, P.k.f(N));
       fails = (fails + 1);
     end
     if ((fails == 0))
