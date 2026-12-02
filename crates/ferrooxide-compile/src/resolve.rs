@@ -367,8 +367,12 @@ impl<'a> Compiler<'a> {
             Some(&cs) if self.classes.of_scope.contains_key(&cs) => cs,
             _ => sid,
         };
+        self.dt_decl_ty(dt, d.is_net, sid)
+    }
+
+    /// The declaration type of data type `dt` (of a net: `net`) in scope `sid`.
+    pub(crate) fn dt_decl_ty(&mut self, dt: &DataType, net: bool, sid: usize) -> R<DeclTy> {
         let r = self.resolve_dt(dt, sid)?;
-        let net = d.is_net;
         let p = &r.packed;
         let kind = match r.ty {
             Type::Real => NetKind::Real,
@@ -442,6 +446,43 @@ impl<'a> Compiler<'a> {
             _ => (false, false),
         };
         Ok(ParamTy { integer, real: r.ty == Type::Real, string: r.ty == Type::Str, range, signed, two_state, r: Some(r) })
+    }
+}
+
+impl<'a> Compiler<'a> {
+    /// The type of the result of function `f` declared in scope `def_scope` (None: a task or
+    /// a void function).
+    pub(crate) fn ret_ty(&mut self, f: &SubroutineDecl, def_scope: usize) -> R<Option<Rc<DeclTy>>> {
+        let key = (f as *const SubroutineDecl, def_scope);
+        if let Some(t) = self.subr.ret_tys.get(&key) {
+            return Ok(t.clone());
+        }
+        let t = match &f.ret {
+            None => None,
+            Some(dt) => {
+                let t = self.dt_decl_ty(dt, false, def_scope)?;
+                if t.kind == NetKind::Event {
+                    return self.err("a function returning an event is not supported");
+                }
+                Some(Rc::new(t))
+            }
+        };
+        self.subr.ret_tys.insert(key, t.clone());
+        Ok(t)
+    }
+
+    /// Function `f` (declared in scope `def_scope`) returns an unpacked array (through its
+    /// result variable).
+    pub(crate) fn ret_array(&mut self, f: &SubroutineDecl, def_scope: usize) -> bool {
+        let Some(dt) = &f.ret else { return false };
+        // (a type name may name an array type: else no need to resolve)
+        if !matches!(dt.kind, TypeKind::Named { .. } | TypeKind::Resolved(_)) {
+            return false;
+        }
+        let line = self.line;
+        let r = self.resolve_dt(dt, def_scope);
+        self.line = line;
+        r.is_ok_and(|r| !r.unpacked.is_empty() && r.heap.is_empty())
     }
 }
 
@@ -685,10 +726,15 @@ impl<'a> Compiler<'a> {
     /// enum, struct or class.
     pub(crate) fn types_match(&mut self, x: &Rc<SvType>, sx: usize, y: &Rc<SvType>, sy: usize) -> R<bool> {
         let (dx, dy) = (DataType::of_sv(x, Loc::NONE), DataType::of_sv(y, Loc::NONE));
-        if self.type_origin(&dx, sx) != self.type_origin(&dy, sy) {
+        self.dt_types_match(&dx, sx, &dy, sy)
+    }
+
+    /// `types_match` of types as written.
+    pub(crate) fn dt_types_match(&mut self, dx: &DataType, sx: usize, dy: &DataType, sy: usize) -> R<bool> {
+        if self.type_origin(dx, sx) != self.type_origin(dy, sy) {
             return Ok(false);
         }
-        let (rx, ry) = (self.expr_dt(x, sx)?, self.expr_dt(y, sy)?);
+        let (rx, ry) = (self.resolve_dt(dx, sx)?, self.resolve_dt(dy, sy)?);
         if !rx.heap.is_empty() || !ry.heap.is_empty() {
             return self.err("matching of queue, dynamic or associative array types is not supported");
         }

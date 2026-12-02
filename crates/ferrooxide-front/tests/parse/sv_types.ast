@@ -58,7 +58,7 @@ package p ();
   localparam logic[1:0] C = (B + 1);
   typedef struct packed { logic[3:0] hi; e_t lo; } s_t;
   parameter int W = 8;
-  function automatic integer signed dbl;
+  function automatic int dbl;
     input var int x;
     return (2 * x);
   endfunction

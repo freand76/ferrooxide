@@ -15,12 +15,12 @@ endmodule
 package $unit ();
   class Base;
     var int n = 1;
-    function automatic reg new;
+    function automatic logic new;
       input var int k = 2;
       this.n = k;
     endfunction
     // virtual
-    function automatic integer signed get;
+    function automatic int get;
       return this.n;
     endfunction
   endclass
@@ -35,7 +35,7 @@ package $unit ();
         this.void_call();
       end
     endtask
-    function automatic int(0) void_call;
+    function automatic void void_call;
       begin
       end
     endfunction

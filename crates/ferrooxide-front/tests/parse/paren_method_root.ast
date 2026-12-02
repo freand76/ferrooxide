@@ -11,7 +11,7 @@ endmodule
 package $unit ();
   class A;
     var int v;
-    function automatic integer signed f;
+    function automatic int f;
       return this.v;
     endfunction
   endclass

@@ -2,7 +2,7 @@ module top ();
   // imports $unit
   class C;
     var int v = 7;
-    function automatic integer signed get;
+    function automatic int get;
       return this.v;
     endfunction
   endclass

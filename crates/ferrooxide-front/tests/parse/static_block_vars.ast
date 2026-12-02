@@ -1,6 +1,6 @@
 module m ();
   // imports $unit
-  function automatic integer signed acc;
+  function automatic integer acc;
     input var integer value;
     begin : blk
       static var int a = 1;

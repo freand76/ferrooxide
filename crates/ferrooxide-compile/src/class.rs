@@ -1090,7 +1090,7 @@ impl<'a> Compiler<'a> {
                 let c = self.named_class(cn, sid)?;
                 self.ensure_declared(c)?;
                 let (f, owner) = self.static_method(cn, m, sid)?;
-                if f.is_task || f.ret_kind() == NetKind::Int(0) {
+                if f.ret.is_none() {
                     return self.err(format!("'{m}' gives no value"));
                 }
                 let scope = self.class_scope(owner);
@@ -1138,7 +1138,7 @@ impl<'a> Compiler<'a> {
                     }
                     return self.err(format!("class '{}' has no method '{m}'", self.classes.list[c as usize].name));
                 };
-                if f.is_task || f.ret_kind() == NetKind::Int(0) {
+                if f.ret.is_none() {
                     return self.err(format!("'{m}' gives no value"));
                 }
                 let scope = self.class_scope(owner);
@@ -1380,9 +1380,10 @@ impl<'a> Compiler<'a> {
         if f.is_task != g.is_task {
             return Ok(false);
         }
-        let void = |h: &SubroutineDecl| h.ret_kind() == NetKind::Int(0);
-        if void(f) != void(g) || (!f.is_task && !void(f) && !self.types_match(&f.ret_ty, fs, &g.ret_ty, gs)?) {
-            return Ok(false);
+        match (&f.ret, &g.ret) {
+            (None, None) => {}
+            (Some(a), Some(b)) if self.dt_types_match(a, fs, b, gs)? => {}
+            _ => return Ok(false),
         }
         fn ports(h: &SubroutineDecl) -> Vec<&Decl> {
             h.decls.iter().filter(|d| d.dir.is_some()).flat_map(|d| std::iter::repeat_n(d, d.names.len())).collect()
@@ -1786,7 +1787,7 @@ impl<'a> Compiler<'a> {
         }
         let cls = self.tmp(32);
         self.emit(Instr::Obj { op: ObjOp::Class, d: cls, a: h, b: NONE, off: 0, w: 0 });
-        let ret_t = if dflt.0.is_task || dflt.0.ret_kind() == NetKind::Int(0) {
+        let ret_t = if dflt.0.ret.is_none() {
             None
         } else {
             Some(self.func_ret_type(dflt.0, self.class_scope(dflt.1))?)

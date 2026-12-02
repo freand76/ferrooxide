@@ -729,22 +729,8 @@ impl Printer {
         if f.is_task {
             self.line(format!("task{auto} {};", f.name));
         } else {
-            let mut ret = format!("{:?}", f.ret_kind()).to_lowercase();
-            if f.signed() {
-                ret.push_str(" signed");
-            }
-            if let Some(r) = &f.range() {
-                let _ = write!(ret, " {}", range(r));
-            }
-            let heap = match f.ret_ty.heap.as_ref() {
-                None => String::new(),
-                Some(HeapKind::Dynamic) => "[]".into(),
-                Some(HeapKind::Queue(None)) => "[$]".into(),
-                Some(HeapKind::Queue(Some(m))) => format!("[$:{}]", expr(m)),
-                Some(HeapKind::Assoc(None)) => "[*]".into(),
-                Some(HeapKind::Assoc(Some(k))) => format!("[{}]", sv_type(k)),
-            };
-            self.line(format!("function{auto} {ret} {}{heap};", f.name));
+            let ret = f.ret.as_ref().map_or("void".to_string(), data_type);
+            self.line(format!("function{auto} {ret} {};", f.name));
         }
         self.ind += 1;
         for p in &f.params {

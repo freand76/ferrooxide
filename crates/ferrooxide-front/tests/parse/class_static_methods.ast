@@ -11,7 +11,7 @@ endmodule
 package $unit ();
   class C;
     // static
-    function automatic integer signed twice;
+    function automatic int twice;
       input var int x;
       return (2 * x);
     endfunction
@@ -20,7 +20,7 @@ package $unit ();
       input var int n;
       C$count = (C$count + n);
     endtask
-    function automatic integer signed both;
+    function automatic int both;
       input var int v;
       begin
         C::bump(1);

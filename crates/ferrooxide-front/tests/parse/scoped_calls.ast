@@ -16,7 +16,7 @@ package P ();
     parameter type T = int(32) signed;
     typedef int I;
     // static
-    function automatic int(0) set;
+    function automatic void set;
       input var T a;
       begin
       end
@@ -26,7 +26,7 @@ endpackage
 package $unit ();
   class R;
     // static
-    function automatic int(0) bump;
+    function automatic void bump;
       input var int a;
       begin
       end

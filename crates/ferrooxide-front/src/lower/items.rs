@@ -691,7 +691,8 @@ impl Lower {
         let written = decls.clone();
         let (decls, scalar_vec_ports) = super::merge_port_types(decls);
         let decls_written = if decls.len() != written.len() || decls.iter().zip(&written).any(|(a, b)| a.names.len() != b.names.len()) { written } else { Vec::new() };
-        Ok(SubroutineDecl { name, is_task, automatic, ret_ty: std::rc::Rc::new(ret_ty), decls, refs, scalar_vec_ports, decls_written, params, typedefs, body, line })
+        let ret = (ret_ty.kind != NetKind::Int(0)).then(|| DataType::of_sv(&std::rc::Rc::new(ret_ty), line));
+        Ok(SubroutineDecl { name, is_task, automatic, ret, decls, refs, scalar_vec_ports, decls_written, params, typedefs, body, line })
     }
 }
 

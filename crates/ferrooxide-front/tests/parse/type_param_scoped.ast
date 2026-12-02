@@ -1,7 +1,7 @@
 package $unit ();
   class B;
     // static
-    function automatic integer signed f;
+    function automatic int f;
       return 1;
     endfunction
   endclass
@@ -10,7 +10,7 @@ package $unit ();
     // parameter port
     parameter type T = class;
     // static
-    function automatic integer signed g;
+    function automatic int g;
       begin
         T::f();
         return (T::k + T::f());

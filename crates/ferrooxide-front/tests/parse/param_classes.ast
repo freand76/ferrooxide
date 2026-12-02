@@ -19,7 +19,7 @@ package $unit ();
     parameter int b = 20;
     var int a;
     // static
-    function automatic integer signed twice;
+    function automatic int twice;
       return (2 * b);
     endfunction
   endclass
@@ -30,7 +30,7 @@ package $unit ();
     parameter type T = int(8) signed;
     // specialization base_cls#1 = base_cls #((e + 1))
     var T v;
-    function automatic reg get;
+    function automatic T get;
       return this.v;
     endfunction
   endclass

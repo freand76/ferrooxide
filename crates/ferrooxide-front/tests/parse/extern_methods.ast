@@ -3,7 +3,7 @@ package $unit ();
     // parameter port
     parameter type T = int(32) signed;
     // static
-    function automatic int(0) f;
+    function automatic void f;
       input var int a;
       begin
       end
@@ -12,7 +12,7 @@ package $unit ();
   virtual class C;
     typedef logic[7:0] byte_t;
     var int m[0:(3 - 1)];
-    function automatic reg [7:0] g;
+    function automatic C::byte_t g;
       input var int x = 3;
       var byte_t r = x;
       return r;
@@ -22,7 +22,7 @@ package $unit ();
       end
     endtask
     // virtual
-    function automatic integer signed h;
+    function automatic int h;
       begin
       end
     endfunction

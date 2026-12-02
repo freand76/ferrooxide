@@ -251,16 +251,12 @@ impl<'a> Compiler<'a> {
 
     /// The enum type of the result of `f` (declared in scope `fs`).
     fn ret_enum(&mut self, f: &SubroutineDecl, fs: usize) -> EnumOf {
-        // (a type given by a type parameter: the type it has there)
-        let resolved = match f.ret_ty.param.is_some() {
-            true => match self.resolve_type(&f.ret_ty, fs) {
-                Ok(t) => Some(t),
-                Err(_) => return EnumOf::No,
-            },
-            false => None,
-        };
-        let t = resolved.as_ref().unwrap_or(&f.ret_ty);
-        match t.enum_names.clone().filter(|_| t.dims.len() <= 1 && t.unpacked.is_empty()) {
+        let line = self.line;
+        let rt = self.ret_ty(f, fs);
+        self.line = line;
+        let Ok(Some(rt)) = rt else { return EnumOf::No };
+        let t = &rt.r.packed;
+        match t.enum_names.clone().filter(|_| t.dims.len() <= 1 && rt.r.unpacked.is_empty()) {
             Some(names) => match self.enum_id(&names, fs) {
                 NONE => EnumOf::No,
                 id => EnumOf::Id(id),

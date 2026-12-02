@@ -1,7 +1,7 @@
 module m ();
   // imports $unit
   var int q[$];
-  function integer signed f;
+  function int f;
     input var int x;
     return x;
   endfunction

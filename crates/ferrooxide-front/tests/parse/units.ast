@@ -20,7 +20,7 @@ package $unit ();
   // default_nettype none
   typedef logic[(6 - 1):0] word_t;
   var int counter;
-  function automatic integer signed inc;
+  function automatic int inc;
     input var int x;
     return (x + 1);
   endfunction

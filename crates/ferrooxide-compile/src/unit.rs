@@ -36,7 +36,7 @@ impl<'a> Compiler<'a> {
         }
         let base = self.subr.proc_base.last().copied().unwrap_or(0).min(self.subr.inline_stack.len());
         let recursive = self.subr.inline_stack[base..].iter().any(|x| x.0 == fs_def && x.1 == f.name);
-        if !(method || recursive || self.subr.call_depth >= SUB_DEPTH) || !self.unit_ok(f) {
+        if !(method || recursive || self.subr.call_depth >= SUB_DEPTH) || !self.unit_ok(f, fs_def) {
             return Ok(None);
         }
         let key = (fs_def, if f.automatic { format!("{}#unit", f.name) } else { f.name.clone() });
@@ -51,13 +51,13 @@ impl<'a> Compiler<'a> {
     }
 
     /// Whether `f`'s body can be a shared subroutine (cached).
-    fn unit_ok(&mut self, f: &SubroutineDecl) -> bool {
-        let k = f as *const SubroutineDecl;
+    fn unit_ok(&mut self, f: &SubroutineDecl, fs: usize) -> bool {
+        let k = (f as *const SubroutineDecl, fs);
         if let Some(&ok) = self.subr.unit_ok.get(&k) {
             return ok;
         }
         // (an unpacked array result is returned through its variable: inlined)
-        let ok = (f.ret_ty.unpacked.is_empty() || f.ret_ty.heap.is_some()) && unit_stmt(&f.body, f.is_task);
+        let ok = !self.ret_array(f, fs) && unit_stmt(&f.body, f.is_task);
         self.subr.unit_ok.insert(k, ok);
         ok
     }
@@ -99,7 +99,7 @@ impl<'a> Compiler<'a> {
                     pd.frame.clear();
                 }
                 if matches!(r, Ok(_)) {
-                    self.subr.unit_ok.insert(f as *const SubroutineDecl, false);
+                    self.subr.unit_ok.insert((f as *const SubroutineDecl, key.0), false);
                 }
                 return r.map(|_| None);
             }

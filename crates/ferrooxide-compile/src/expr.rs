@@ -1992,7 +1992,6 @@ impl<'a> Compiler<'a> {
         if self.subr.func_inst.contains_key(&key) {
             return Ok(());
         }
-        let f = self.subr_resolved(f, def_scope)?;
         let path = format!("{}.{}", self.scopes[def_scope].name, f.name);
         let file = self.file.clone();
         let fs = self.new_scope(path.clone(), Some(def_scope), file);
@@ -2021,53 +2020,52 @@ impl<'a> Compiler<'a> {
             }
             None => None,
         };
-        let ret = if f.is_task || f.ret_kind() == NetKind::Int(0) {
-            None
-        } else if !f.ret_ty.unpacked.is_empty() && f.ret_ty.heap.is_none() {
+        let rt = self.ret_ty(f, def_scope)?;
+        let ret = if let Some(rt) = rt.as_ref().filter(|t| !t.r.unpacked.is_empty() && t.r.heap.is_empty()) {
             // an unpacked array result: an array variable named by the function
-            let mut ty = (*f.ret_ty).clone();
-            let dims = std::mem::take(&mut ty.unpacked);
-            if dims.len() > 1 {
+            if rt.r.unpacked.len() > 1 {
                 return self.err(format!("function '{}': a multi-dimensional array result is not supported", f.name));
             }
-            let names = vec![Declarator { name: f.name.clone(), dims, heap: None, inner: vec![], init: None, line: self.line }];
-            // (the declaration lives as long as the elaboration)
-            let ty = DataType::of(TypeKind::Resolved(Rc::new(self.resolve_type(&ty, fs)?)), self.line);
+            let names = vec![Declarator { name: f.name.clone(), dims: vec![], heap: None, inner: vec![], init: None, line: self.line }];
+            // (the declaration lives as long as the elaboration; the type resolves in the
+            // scope that declares the function)
+            let ty = f.ret.clone().unwrap();
             let items: &'a [Item] = Box::leak(vec![Item::Decl(Decl::var(ty, names, false, self.line))].into_boxed_slice());
             self.declarations(items, fs, false, &HashMap::new(), None)?;
             let Some(Sym::Sig(sg)) = self.scopes[fs].syms.get(&f.name).cloned() else {
                 return self.err(format!("function '{}': this array result type is not supported", f.name));
             };
             Some(sg)
-        } else if let Type::Dyn { kind, elem } = self.func_ret_type(f, def_scope)? {
-            // a function returning a queue, dynamic or associative array
-            Some(self.new_dyn_kind(path.clone(), &f.name, elem, kind, fs))
+        } else if let Some(rt) = rt {
+            let t = self.func_ret_type(f, def_scope)?;
+            if let Type::Dyn { kind, elem } = t {
+                // a function returning a queue, dynamic or associative array
+                Some(self.new_dyn_kind(path.clone(), &f.name, elem, kind, fs))
+            } else {
+                let (m, l, s, _) = rt.var_vector();
+                let w = ((m - l).abs() + 1) as u32;
+                let layout = rt.layout();
+                let sg = self.new_signal(path.clone(), w, s, 0, m, l, 0, SigKind::Reg);
+                // several packed dimensions: kept for selects of the result variable
+                if let Some(p) = layout.as_ref().filter(|p| p.fields.is_none() && p.dims.len() > 1) {
+                    self.sigs.packed_dims.insert(sg, p.dims.clone());
+                    self.scopes[fs].syms.insert(format!("$flat:{}", f.name), Sym::Sig(sg));
+                }
+                if let Type::Class(_) = t {
+                    self.sigs.types[sg as usize] = t;
+                }
+                if rt.kind == NetKind::Real {
+                    self.mark_real(sg);
+                }
+                if rt.kind == NetKind::String {
+                    self.mark_string(sg);
+                }
+                self.scopes[fs].syms.insert(f.name.clone(), Sym::Sig(sg));
+                self.set_layout(sg, &f.name, layout, fs)?;
+                Some(sg)
+            }
         } else {
-            let (w, s) = self.func_ret_type(f, def_scope)?.ws();
-            let (m, l) = match f.ret_kind() {
-                NetKind::Integer => (31, 0),
-                NetKind::Real | NetKind::String | NetKind::Class => (63, 0),
-                _ => self.range_vals(&f.range(), def_scope)?,
-            };
-            let layout = self.layout_for(Some(&f.ret_ty), fs)?;
-            let sg = self.new_signal(path.clone(), w, s, 0, m, l, 0, SigKind::Reg);
-            // several packed dimensions: kept for selects of the result variable
-            if let Some(p) = layout.as_ref().filter(|p| p.fields.is_none() && p.dims.len() > 1) {
-                self.sigs.packed_dims.insert(sg, p.dims.clone());
-                self.scopes[fs].syms.insert(format!("$flat:{}", f.name), Sym::Sig(sg));
-            }
-            if let t @ Type::Class(_) = self.func_ret_type(f, def_scope)? {
-                self.sigs.types[sg as usize] = t;
-            }
-            if f.ret_kind() == NetKind::Real {
-                self.mark_real(sg);
-            }
-            if f.ret_kind() == NetKind::String {
-                self.mark_string(sg);
-            }
-            self.scopes[fs].syms.insert(f.name.clone(), Sym::Sig(sg));
-            self.set_layout(sg, &f.name, layout, fs)?;
-            Some(sg)
+            None
         };
         let mut ports = Vec::new();
         for d in f.decls.iter().filter(|d| !shared(d)) {

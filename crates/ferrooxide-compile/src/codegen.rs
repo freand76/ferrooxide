@@ -459,8 +459,8 @@ impl<'a> Compiler<'a> {
     /// result variable is named by the returned expression (in scope `sid`).
     pub(crate) fn array_call(&mut self, e: &Expr, sid: usize) -> R<Option<Expr>> {
         let ExprKind::Call(name, args) = &e.kind else { return Ok(None) };
-        let Some((f, _)) = self.lookup_func(name, sid) else { return Ok(None) };
-        if f.ret_ty.unpacked.is_empty() || f.ret_ty.heap.is_some() {
+        let Some((f, fs)) = self.lookup_func(name, sid) else { return Ok(None) };
+        if !self.ret_array(f, fs) {
             return Ok(None);
         }
         self.subr.want_array = true;

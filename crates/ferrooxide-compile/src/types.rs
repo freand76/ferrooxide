@@ -403,30 +403,21 @@ impl<'a> Compiler<'a> {
 
     /// The type a function returns.
     pub(crate) fn func_ret_type(&mut self, f: &SubroutineDecl, fs: usize) -> R<Type> {
-        // a type parameter
-        if let Some(t) = Some(&f.ret_ty).filter(|t| t.param.is_some()) {
-            let r = self.resolve_type(t, fs)?;
-            return self.resolved_type(&r, fs);
-        }
-        if let Some(t) = Some(&f.ret_ty).filter(|t| t.heap.is_some()) {
-            let w = self.const_int(&t.width(), fs)? as u32;
-            let elem = self.elem_for(t.kind, w, t.signed, t.class.as_deref(), fs)?;
-            let kind = self.dyn_kind(t.heap.as_ref().unwrap(), fs)?;
+        let Some(t) = self.ret_ty(f, fs)? else {
+            return self.err(format!("function '{}' returns no value", f.name));
+        };
+        if !t.r.heap.is_empty() {
+            if !t.r.unpacked.is_empty() {
+                return self.err("a function result of a queue or dynamic array of unpacked arrays is not supported");
+            }
+            let (m, l, signed, _) = t.var_vector();
+            let w = ((m - l).abs() + 1) as u32;
+            let elem = self.elem_for(t.kind, w, signed, t.class_name(), fs)?;
+            let elem = self.nest_elem(elem, &t.r.heap[1..], fs)?;
+            let kind = self.dyn_kind(&t.r.heap[0], fs)?;
             return Ok(Type::Dyn { kind, elem });
         }
-        Ok(match f.ret_kind() {
-            NetKind::Class => match f.ret_ty.class.as_ref() {
-                Some(n) => Type::Class(self.find_class(n, fs).ok_or_else(|| self.mkerr(format!("unknown class '{n}'")))?),
-                None => return self.err("a function returning a class handle without its class"),
-            },
-            NetKind::Integer => Type::vec(32, f.signed()),
-            NetKind::Real => Type::Real,
-            NetKind::String => Type::Str,
-            _ => {
-                let (m, l) = self.range_vals(&f.range(), fs)?;
-                Type::vec(((m - l).abs() + 1) as u32, f.signed())
-            }
-        })
+        Ok(t.r.ty)
     }
 }
 
@@ -446,21 +437,6 @@ impl<'a> Compiler<'a> {
             },
             _ => Type::vec(packed_of(r).width() as u32, r.signed),
         })
-    }
-
-    /// `f` with the type its result takes from a type parameter resolved in scope `sid`;
-    /// `f` itself where it uses none (its declarations resolve their types themselves).
-    pub(crate) fn subr_resolved(&mut self, f: &'a SubroutineDecl, sid: usize) -> R<&'a SubroutineDecl> {
-        if f.ret_ty.param.is_none() {
-            return Ok(f);
-        }
-        let mut g = f.clone();
-        let r = self.resolve_type(&f.ret_ty, sid)?;
-        if r.kind == NetKind::Event {
-            return self.err("a function returning an event is not supported");
-        }
-        g.ret_ty = Rc::new(r);
-        Ok(Box::leak(Box::new(g)))
     }
 }
 
@@ -693,20 +669,6 @@ pub(crate) struct Walk {
 }
 
 impl<'a> Compiler<'a> {
-    /// The layout of a data type in scope `sid`.
-    pub(crate) fn packed(&mut self, t: &SvType, sid: usize) -> R<Packed> {
-        Ok(packed_of(&self.resolve_type(t, sid)?))
-    }
-
-    /// The layout of a declared type (none for real, string and event), evaluated in scope
-    /// `sid` before the declared name is in it (`input [w-1:0] w` uses an outer `w`).
-    pub(crate) fn layout_for(&mut self, t: Option<&Rc<SvType>>, sid: usize) -> R<Option<Packed>> {
-        match t {
-            Some(t) if !matches!(t.kind, NetKind::Real | NetKind::String | NetKind::Event | NetKind::Genvar) => Ok(Some(self.packed(t, sid)?)),
-            _ => Ok(None),
-        }
-    }
-
     /// Give signal `s` (declared as `name` in scope `sid`) the layout of its declared type.
     pub(crate) fn set_layout(&mut self, s: u32, name: &str, p: Option<Packed>, sid: usize) -> R<()> {
         let Some(p) = p else { return Ok(()) };

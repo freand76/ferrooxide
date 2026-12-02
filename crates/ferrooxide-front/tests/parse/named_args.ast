@@ -1,6 +1,6 @@
 module m ();
   // imports $unit
-  function automatic integer signed f;
+  function automatic int f;
     input var int a;
     input var int b = 1;
     return (a + b);

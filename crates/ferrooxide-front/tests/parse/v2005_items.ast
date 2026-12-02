@@ -35,7 +35,7 @@ module m (a, b, y, q);
     default: begin
     end
   endcase
-  function reg [3:0] f;
+  function logic[3:0] f;
     input var(implicit) [3:0] x;
     f = (x + 4'sd1);
   endfunction

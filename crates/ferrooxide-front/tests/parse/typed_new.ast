@@ -2,20 +2,20 @@ module test ();
   // imports $unit
   class B;
     var int x = 1;
-    function automatic integer signed get;
+    function automatic int get;
       return this.x;
     endfunction
   endclass
   class D extends B;
     var int y;
-    function automatic reg new;
+    function automatic logic new;
       input var int v = 5;
       begin
         this.x = (10 + v);
         this.y = v;
       end
     endfunction
-    function automatic integer signed get;
+    function automatic int get;
       return (this.x + this.y);
     endfunction
   endclass

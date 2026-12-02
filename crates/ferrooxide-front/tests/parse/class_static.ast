@@ -10,7 +10,7 @@ endmodule
 package $unit ();
   class C;
     var int id;
-    function automatic reg new;
+    function automatic logic new;
       begin
         C$n = (C$n + 1);
         this.id = C$n;

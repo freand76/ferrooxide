@@ -1,11 +1,11 @@
 module m ();
   // imports $unit
-  function automatic integer signed f;
+  function automatic integer f;
     input var integer v;
     var integer acc = 1;
     return (acc + v);
   endfunction
-  function integer signed g;
+  function integer g;
     input var integer v;
     static var integer acc = 1;
     begin

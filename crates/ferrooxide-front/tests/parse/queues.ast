@@ -5,7 +5,7 @@ module top ();
   var int aa[string], w[*];
   var logic[7:0] m[bit [3:0]];
   var iq_t t;
-  function automatic integer signed f[$];
+  function automatic iq_t f;
     input var int a[$];
     f = a[1:$];
   endfunction

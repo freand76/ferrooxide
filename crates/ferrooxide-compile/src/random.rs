@@ -286,7 +286,7 @@ impl<'a> Compiler<'a> {
             name: RAND_FN.into(),
             is_task: false,
             automatic: true,
-            ret_ty: std::rc::Rc::new(ferrooxide_front::lower::SvType::flat(NetKind::Integer, true, vec![])),
+            ret: Some(DataType::int(IntKw::Integer, None, vec![], Loc::NONE)),
             decls: vec![],
             refs: vec![],
             scalar_vec_ports: vec![],

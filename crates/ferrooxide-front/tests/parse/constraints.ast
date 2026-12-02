@@ -35,7 +35,7 @@ package $unit ();
     constraint c3 { (this.lim > 2) -> { (this.x == 1); } if ((this.lim == 0)) { (this.x != 2); } else { (this.x != 3); } }
     constraint c4 { foreach (this.arr[i]) { (this.arr[i] == i); } unique {this.x, this.lim}; solve ... before ...; }
     constraint c5 { soft ((!(this.lim > 2)) || (this.x == 1)); }
-    function automatic integer signed f;
+    function automatic int f;
       input var int y;
       return this.randomize() with { (this.x < y); };
     endfunction

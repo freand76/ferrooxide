@@ -35,7 +35,7 @@ package P ();
   class K;
     localparam X = 4'b0101;
     var int v = 7;
-    function automatic integer signed f;
+    function automatic int f;
       input var int a;
       return (a + this.v);
     endfunction

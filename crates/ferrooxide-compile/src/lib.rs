@@ -341,7 +341,9 @@ pub(crate) struct Subr<'a> {
     /// shared subroutines (`unit.rs`) by function instance key
     pub(crate) units: HashMap<(usize, String), u32>,
     /// per function: whether its body can be a shared subroutine
-    pub(crate) unit_ok: HashMap<*const SubroutineDecl, bool>,
+    pub(crate) unit_ok: HashMap<(*const SubroutineDecl, usize), bool>,
+    /// the result types of functions by declaring scope (`Compiler::ret_ty`)
+    pub(crate) ret_tys: HashMap<(*const SubroutineDecl, usize), Option<std::rc::Rc<crate::resolve::DeclTy>>>,
     /// no shared subroutines are made (compiling code that is dropped again)
     pub(crate) no_units: bool,
     /// memory of static variables (lo, hi): of subroutine instances and blocks, and the
@@ -1191,13 +1193,6 @@ impl<'a> Compiler<'a> {
         match c.to_i64() {
             Some(v) => Ok(v),
             None => self.err("constant expression has x/z bits"),
-        }
-    }
-
-    pub(crate) fn range_vals(&mut self, r: &Option<Range>, sid: usize) -> R<(i64, i64)> {
-        match r {
-            None => Ok((0, 0)),
-            Some((a, b)) => Ok((self.const_int(a, sid)?, self.const_int(b, sid)?)),
         }
     }
 }
