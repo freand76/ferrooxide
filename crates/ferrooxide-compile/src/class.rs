@@ -89,6 +89,11 @@ pub(crate) struct Classes<'a> {
     pub owners: HashMap<u32, Vec<u32>>,
     /// unused parameterized classes left out of virtual calls
     pub skipped: std::cell::RefCell<HashSet<u32>>,
+    /// the names of each class's members (`this.rs`)
+    pub names: HashMap<u32, Rc<crate::this::ClassNames>>,
+    /// a class declaration (by address) -> its forms with members made explicit, by the
+    /// names of the members
+    pub explicit: HashMap<usize, Vec<(Rc<crate::this::ClassNames>, &'a ClassDecl)>>,
     /// the pseudo classes whose handles are virtual interfaces (`virtual X`, `vif.rs`):
     /// interface name -> class
     pub vifs: HashMap<String, u32>,
@@ -312,6 +317,41 @@ impl<'a> Compiler<'a> {
                 Some(x) => ifaces.push(x),
             }
         }
+        // the names of the properties and methods: in its methods, through `this`
+        let mut names = crate::this::ClassNames { name: c.name.clone(), ..Default::default() };
+        for &x in base.iter().chain(ifaces.iter()) {
+            if let Some(b) = self.classes.names.get(&x) {
+                names.props.extend(b.props.iter().cloned());
+                names.methods.extend(b.methods.iter().cloned());
+                if Some(x) == base {
+                    names.static_methods.extend(b.static_methods.iter().cloned());
+                }
+            }
+        }
+        for d in &c.props {
+            names.props.extend(d.names.iter().map(|n| n.name.clone()));
+        }
+        for f in &c.methods {
+            names.methods.insert(f.name.clone());
+            names.static_methods.remove(&f.name);
+        }
+        names.static_methods.extend(c.statics.iter().cloned());
+        self.scopes[scope].members = Some(Rc::new(names.props.union(&names.methods).cloned().collect()));
+        // (and its methods, constraints and initializers with them made explicit; once for
+        // the specializations whose members have the same names)
+        let names = Rc::new(names);
+        let key = c as *const ClassDecl as usize;
+        let done = self.classes.explicit.get(&key).and_then(|v| v.iter().find(|(n, _)| **n == *names)).map(|x| x.1);
+        let c: &'a ClassDecl = match done {
+            Some(d) => d,
+            None => {
+                let d: &'a ClassDecl = Box::leak(Box::new(crate::this::class_decl(c, &names)));
+                self.classes.explicit.entry(key).or_default().push((names.clone(), d));
+                d
+            }
+        };
+        self.classes.list[id as usize].decl = c;
+        self.classes.names.insert(id, names);
         // parameters (also type parameters) and enum constants: the base class's (unless
         // the class has its own of that name), then its own (in its scope, where the methods find them first); `C::P`
         // reaches them like a package's
@@ -1702,14 +1742,31 @@ impl<'a> Compiler<'a> {
     }
 
     /// The class of the method (or property initializer) compiled in scope `sid`, when
-    /// `name` is a name of nothing else there and the class has a property (`prop`) or a
-    /// method of that name: a member of a base class given by a type parameter, which the
-    /// lowering could not know (IEEE 1800-2017 8.25).
-    fn this_class_member(&self, name: &str, prop: bool, sid: usize) -> Option<u32> {
-        if self.classes.list.is_empty() || name.contains('.') || self.lookup(name, sid).is_some() || self.lookup("this", sid).is_none() {
+    /// `name` is a property (`prop`) or a method of the class (or of a base class) that no
+    /// local name hides there: reached through `this` (IEEE 1800-2017 8.11).
+    fn this_class_member(&self, name: &str, prop: bool, mut sid: usize) -> Option<u32> {
+        if self.classes.list.is_empty() || name.contains('.') {
             return None;
         }
-        let c = self.class_of_scope(sid)?;
+        let start = sid;
+        // (the scopes inside the class's first: a local of that name hides the member; a
+        // call names a subroutine, not a function's result variable)
+        loop {
+            let sc = &self.scopes[sid];
+            if let Some(m) = &sc.members {
+                if !m.contains(name) {
+                    return None;
+                }
+                break;
+            }
+            let local = if prop { sc.syms.contains_key(name) || sc.name_imports.contains_key(name) } else { sc.funcs.contains_key(name) };
+            if local {
+                return None;
+            }
+            sid = sc.parent?;
+        }
+        let c = *self.classes.of_scope.get(&sid)?;
+        self.lookup("this", start)?;
         let found = if prop { self.classes.list[c as usize].props.iter().any(|p| p.name == name) } else { self.find_method(c, name).is_some() };
         found.then_some(c)
     }

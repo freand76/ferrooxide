@@ -31,7 +31,7 @@ package $unit ();
     // specialization base_cls#1 = base_cls #((e + 1))
     var T v;
     function automatic T get;
-      return this.v;
+      return v;
     endfunction
   endclass
 endpackage

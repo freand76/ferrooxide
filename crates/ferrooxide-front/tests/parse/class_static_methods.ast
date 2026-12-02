@@ -25,8 +25,8 @@ package $unit ();
     function automatic int both;
       input var int v;
       begin
-        C::bump(1);
-        return C::twice(v);
+        bump(1);
+        return twice(v);
       end
     endfunction
   endclass

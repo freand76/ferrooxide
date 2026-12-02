@@ -3,7 +3,7 @@ module top ();
   class C;
     var int v = 7;
     function automatic int get;
-      return this.v;
+      return v;
     endfunction
   endclass
   typedef struct { string name; C obj; } row_t;

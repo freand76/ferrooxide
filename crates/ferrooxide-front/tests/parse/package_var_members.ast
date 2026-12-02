@@ -33,7 +33,7 @@ package P ();
     var int v = 7;
     function automatic int f;
       input var int a;
-      return (a + this.v);
+      return (a + v);
     endfunction
   endclass
   var struct packed { logic[3:0] x; logic[3:0] y; } s = 8'h5a;

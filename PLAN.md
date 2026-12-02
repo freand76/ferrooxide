@@ -252,6 +252,14 @@ machinery must not assume static targets only (A3).
       scope lookup, `C::x` / `C.x` through the class's scope (`visible_class_scope`: the
       class the name means there, not the first of that name), `h.x` through any handle
       expression (`static_via_handle`, selects of it `static_root`).
+      `this.` DONE 2026-12-02: the lowering leaves member names as written; the compiler
+      makes them explicit when it declares a class (`this.rs`: `this.p`, `this.m(..)`,
+      static calls, unless a local hides the name), from the members it knows, also those
+      of a base given by a type parameter, and class scopes hide the enclosing scopes'
+      names of members in `lookup` (`Scope::members`). The rewritten declaration is shared
+      by specializations whose members have the same names (`Classes::explicit`). Left:
+      `ClassNames` of the lowering (`with_obj` of `randomize() with`, the identifier list,
+      `C::f` static calls, `open_base`, `in_class`), `extern_bodies`, nested classes.
    8. **Specializations.** `C #(args)` is resolved where it is used, in the compiler
       (one class instance per distinct parameter values); `despec`, `new_spec`,
       `Item::ClassSpec`, `ClassDecl::specs` go.

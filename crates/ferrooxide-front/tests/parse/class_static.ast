@@ -15,7 +15,7 @@ package $unit ();
     function automatic logic new;
       begin
         n = (n + 1);
-        this.id = n;
+        id = n;
       end
     endfunction
   endclass

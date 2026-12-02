@@ -17,11 +17,11 @@ package $unit ();
     var int n = 1;
     function automatic logic new;
       input var int k = 2;
-      this.n = k;
+      n = k;
     endfunction
     // virtual
     function automatic int get;
-      return this.n;
+      return n;
     endfunction
   endclass
   class Derived extends Base(5);
@@ -29,10 +29,10 @@ package $unit ();
     task automatic run;
       input var int n;
       begin
-        this.s = "x";
-        this.n = (n + this.get());
+        s = "x";
+        this.n = (n + get());
         super.n = 0;
-        this.void_call();
+        void_call();
       end
     endtask
     function automatic void void_call;

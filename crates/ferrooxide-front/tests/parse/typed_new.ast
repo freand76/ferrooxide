@@ -3,7 +3,7 @@ module test ();
   class B;
     var int x = 1;
     function automatic int get;
-      return this.x;
+      return x;
     endfunction
   endclass
   class D extends B;
@@ -11,12 +11,12 @@ module test ();
     function automatic logic new;
       input var int v = 5;
       begin
-        this.x = (10 + v);
-        this.y = v;
+        x = (10 + v);
+        y = v;
       end
     endfunction
     function automatic int get;
-      return (this.x + this.y);
+      return (x + y);
     endfunction
   endclass
   typedef D DT;

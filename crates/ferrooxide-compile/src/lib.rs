@@ -20,6 +20,7 @@ mod random;
 mod resolve;
 mod stmt;
 mod strings;
+mod this;
 mod types;
 mod unit;
 mod vif;
@@ -110,6 +111,9 @@ pub(crate) struct Scope<'a> {
     /// a module instance's scope: the scope it is instantiated in (hierarchical names are
     /// searched upwards through it, IEEE 1800 23.8; simple names are not)
     pub inst_parent: Option<usize>,
+    /// a class's scope: the names of its (and its base classes') properties and methods,
+    /// which hide the names of the enclosing scopes in its methods (reached through `this`)
+    pub members: Option<Rc<HashSet<String>>>,
 }
 
 enum Job<'a> {
@@ -859,6 +863,7 @@ impl<'a> Compiler<'a> {
             imports: Vec::new(),
             name_imports: HashMap::new(),
             inst_parent: None,
+            members: None,
         });
         self.scopes.len() - 1
     }
@@ -950,6 +955,10 @@ impl<'a> Compiler<'a> {
                     return Some(s.clone());
                 }
             }
+            // (a class member: `this.name`, `Compiler::this_member`)
+            if self.scopes[sid].members.as_ref().is_some_and(|m| m.contains(name)) {
+                return None;
+            }
             sid = self.scopes[sid].parent?;
         }
     }
@@ -973,6 +982,10 @@ impl<'a> Compiler<'a> {
                 if let Some(f) = self.scopes[p].funcs.get(name) {
                     return Some((f, p));
                 }
+            }
+            // (a method of the class: `Compiler::hier_handle`)
+            if self.scopes[sid].members.as_ref().is_some_and(|m| m.contains(name)) {
+                return None;
             }
             sid = self.scopes[sid].parent?;
         }

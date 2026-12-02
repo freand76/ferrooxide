@@ -12,7 +12,7 @@ package $unit ();
   class A;
     var int v;
     function automatic int f;
-      return this.v;
+      return v;
     endfunction
   endclass
 endpackage
