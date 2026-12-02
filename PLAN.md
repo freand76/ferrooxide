@@ -136,19 +136,16 @@ machinery must not assume static targets only (A3).
       subroutine), declared in the compiler scope like parameters (forward typedefs: a
       placeholder). `Packed` gets a 2-state flag. Behind `FX_R4CHECK` compare with the
       layout from the lowering's `SvType` for every declaration.
-      IN PROGRESS (2026-12-02). Done: the types are not `t::DataType` (its expressions are
-      the syntax tree's) but `ast::DataType`, a mirror with lowered expressions and names
-      as written (after `despec`), carried as `Decl::dt` / `SvType::dt` (`ast::Written`,
-      left out of `{:?}`: types serve as specialization keys); `Item::Typedef` and
-      `typedefs` of classes, blocks and subroutines; `compiler::resolve` (`resolve_dt`,
-      typedefs in a map of their own per scope, `Packed::two_state`); `FX_R4CHECK=1`
-      compares module, package, block, subroutine and class property declarations. The
-      own suite and the non-UVM sv-tests compare without differences. Left: in UVM, a
-      `static` variable of a method of a parameterized class (`static this_type m_inst`
-      in `uvm_registry.svh`) and package-qualified class names inside their own package
-      (`uvm_pkg::uvm_report_object`); then the sv-tests run of the check
-      (scratch script: run each test `--elab-only` with `FX_R4CHECK=1`, collect the
-      `R4CHECK` lines) at zero differences.
+      DONE 2026-12-02. The types are not `t::DataType` (its expressions are the syntax
+      tree's) but `ast::DataType`, a mirror with lowered expressions and names as written
+      (after `despec`), carried as `Decl::dt` / `SvType::dt` (`ast::Written`, left out of
+      `{:?}`: types serve as specialization keys); `Item::Typedef` and `typedefs` of
+      classes, blocks and subroutines, kept per scope in `Scope::typedefs` (not `syms`
+      yet); `compiler::resolve` (`resolve_dt`, `Packed::two_state`). `FX_R4CHECK=1`
+      compares module, package, block, subroutine and class property declarations: no
+      differences in the own suite and all of sv-tests (2.8M declarations, UVM included;
+      scratch script: each test `--elab-only` with `FX_R4CHECK=1`, collect the `R4CHECK`
+      lines). Static properties (`C$x`) are checked in their class's scope.
    3. **Declarations use it.** `Decl::ty` becomes the syntax tree type (plus the
       declarator dims); the compiler derives kind, sign, ranges, layout, heap kinds from
       `resolve_dt` (`decls.rs`, `stmt.rs` block decls, subroutine ports and returns,

@@ -245,7 +245,7 @@ impl<'a> Compiler<'a> {
         let layout = self.layout_for(mg.ty, sid)?;
         if self.r4.check {
             if let Some(t) = mg.ty {
-                self.r4check(name, t, mg.dt.map(|d| &**d), layout.as_ref(), sid);
+                self.r4check(name, t, mg.dt.map(|d| &**d), layout.as_ref(), sid, mg.heap.is_some());
             }
         }
         let mut signed = mg.signed;

@@ -3,7 +3,8 @@
 //! the compiler's scopes, type parameters, classes), virtual interfaces and `type(e)`.
 //!
 //! `FX_R4CHECK=1` compares the result with the layout the lowering's `SvType` gives, for
-//! each declaration, and reports the differences on stderr; nothing else uses it yet.
+//! each declaration, and reports the differences on stderr (`FX_R4DEBUG=1`: with the
+//! scopes searched and their typedefs); nothing else uses it yet.
 
 use crate::types::{Fields, Leaf, Packed, Type};
 use crate::{Compiler, Sym, R};
@@ -80,7 +81,7 @@ impl<'a> Compiler<'a> {
             }
         };
         if let Some(p) = scope {
-            return here(self, self.prefix_scope(p, sid)?);
+            return here(self, self.qualifier_scope(p, sid)?);
         }
         loop {
             if let Some(n) = here(self, sid) {
@@ -96,6 +97,22 @@ impl<'a> Compiler<'a> {
             }
             sid = self.scopes[sid].parent?;
         }
+    }
+
+    /// The scope that qualifier `p` of `p::T` names: a package or class, also the package
+    /// whose items are being declared (before it is known by its name).
+    fn qualifier_scope(&self, p: &str, sid: usize) -> Option<usize> {
+        if let Some(s) = self.prefix_scope(p, sid) {
+            return Some(s);
+        }
+        let mut x = Some(sid);
+        while let Some(k) = x {
+            if self.scopes[k].name == p {
+                return Some(k);
+            }
+            x = self.scopes[k].parent;
+        }
+        None
     }
 
     fn eval_dims(&mut self, dims: &[Range], sid: usize) -> R<Vec<(i64, i64)>> {
@@ -204,7 +221,13 @@ impl<'a> Compiler<'a> {
                             None => name.clone(),
                         };
                         let quiet = self.classes.quiet.replace(true);
-                        let c = self.find_class(&full, sid);
+                        let mut c = self.find_class(&full, sid);
+                        let mut full = full;
+                        // (`p::C` in package p itself)
+                        if let (None, Some(ps)) = (c, scope.as_deref().and_then(|p| self.qualifier_scope(p, sid))) {
+                            c = self.find_class(name, ps);
+                            full = name.clone();
+                        }
                         self.classes.quiet.set(quiet);
                         match c {
                             Some(c) => plain(Type::Class(c), leaf64(Leaf::Bits, false, Some(full))),
@@ -273,7 +296,9 @@ impl<'a> Compiler<'a> {
     /// `FX_R4CHECK`: compares the type of declaration `name` (the lowering's `old`, whose
     /// layout is `layout`) with the resolution of `dt`, the type as written; reports a
     /// difference on stderr.
-    pub(crate) fn r4check(&mut self, name: &str, old: &ferrooxide_front::lower::SvType, dt: Option<&DataType>, layout: Option<&Packed>, sid: usize) {
+    /// `decl_heap`: the declarator is a queue, dynamic or associative array (which may be
+    /// the typedef's, there only when the type was a type parameter's).
+    pub(crate) fn r4check(&mut self, name: &str, old: &ferrooxide_front::lower::SvType, dt: Option<&DataType>, layout: Option<&Packed>, sid: usize, decl_heap: bool) {
         use ferrooxide_front::ast::NetKind;
         let Some(dt) = dt else { return };
         self.r4.compared += 1;
@@ -288,7 +313,13 @@ impl<'a> Compiler<'a> {
         let resolved;
         let old = match old.param.is_some() {
             true => match self.resolve_type(old, sid) {
-                Ok(t) => {
+                Ok(mut t) => {
+                    // (with the declaration's own array dimensions, which a type
+                    // parameter's resolution leaves out)
+                    if old.heap.is_some() {
+                        t.heap = old.heap.clone();
+                        t.inner_heap = old.inner_heap.clone();
+                    }
                     resolved = t;
                     &resolved
                 }
@@ -315,7 +346,8 @@ impl<'a> Compiler<'a> {
                     }
                     _ => {}
                 }
-                if old.heap.is_some() as usize + old.inner_heap.is_some() as usize != new.heap.len() {
+                let old_heaps = old.heap.is_some() as usize + old.inner_heap.is_some() as usize;
+                if old_heaps != new.heap.len() && !(old_heaps == 0 && decl_heap) {
                     return Some(format!("{} heap dimensions, now {}", old.heap.is_some() as usize + old.inner_heap.is_some() as usize, new.heap.len()));
                 }
                 let mut ou = Vec::new();
@@ -335,7 +367,16 @@ impl<'a> Compiler<'a> {
         self.line = saved_line;
         if let Some(d) = diff {
             self.r4.differ += 1;
-            eprintln!("R4CHECK {}: '{name}': {d}", self.loc());
+            if std::env::var_os("FX_R4DEBUG").is_some() {
+                let mut x = Some(sid);
+                while let Some(k) = x {
+                    let mut tds: Vec<&String> = self.scopes[k].typedefs.keys().collect();
+                    tds.sort();
+                    eprintln!("  scope {} typedefs {:?} class {:?}", self.scopes[k].name, tds, self.classes.of_scope.get(&k));
+                    x = self.scopes[k].parent;
+                }
+            }
+            eprintln!("R4CHECK {}: '{name}': {d} (in {})", self.loc(), self.scopes[sid].name);
         }
     }
 
@@ -343,7 +384,8 @@ impl<'a> Compiler<'a> {
     pub(crate) fn r4check_decl(&mut self, d: &Decl, layout: Option<&Packed>, sid: usize) {
         if self.r4.check {
             let name = d.names.first().map(|n| n.name.as_str()).unwrap_or("");
-            self.r4check(name, &d.ty, d.dt.as_deref(), layout, sid);
+            let decl_heap = d.names.first().is_some_and(|n| n.heap.is_some());
+            self.r4check(name, &d.ty, d.dt.as_deref(), layout, sid, decl_heap);
         }
     }
 

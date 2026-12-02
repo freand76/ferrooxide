@@ -131,6 +131,8 @@ impl<'a> Compiler<'a> {
         let scope = self.new_scope(path, Some(sid), file);
         // (names of the class in its declarations are this class: `class_of_scope`)
         self.classes.of_scope.insert(scope, id);
+        // (resolved where they are used, also before the class's body is declared)
+        self.declare_typedefs(&c.typedefs, scope);
         self.eval_param_items(&c.params, overrides, scope)?;
         Ok(scope)
     }
@@ -316,7 +318,6 @@ impl<'a> Compiler<'a> {
                 self.scopes[scope].syms.entry(k).or_insert(s);
             }
         }
-        self.declare_typedefs(&c.typedefs, scope);
         for p in &c.consts {
             self.line = p.line;
             let v = self.param_value(p, None, scope)?;
