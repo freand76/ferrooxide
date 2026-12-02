@@ -760,9 +760,6 @@ impl Lower {
             if !syn_side_effects(x) {
                 return Ok(());
             }
-            if l.expr_type(x)?.is_none() {
-                return l.unsupported(loc, what);
-            }
             l.spec_count += 1;
             let n = format!("idx${}", l.spec_count);
             let init = std::mem::replace(x, t::Expr::new(t::ExprKind::Ident(n.clone()), x.loc));

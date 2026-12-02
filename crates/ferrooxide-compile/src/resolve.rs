@@ -339,27 +339,7 @@ impl<'a> Compiler<'a> {
                 let sv = self.resolve_type(sv, sid)?;
                 self.resolved_sv(&sv, sid)?
             }
-            TypeKind::TypeOf(e) => {
-                // a variable (also `v++`, `v = x`): its declared type
-                let mut v = &**e;
-                while let ExprKind::IncDec { e, .. } | ExprKind::AssignExpr { lhs: e, .. } = &v.kind {
-                    v = e;
-                }
-                if let ExprKind::Ident(n) = &v.kind {
-                    if let Some(Sym::Sig(s)) = self.lookup(n, sid) {
-                        if let Some(p) = self.layout(s) {
-                            let ty = self.sigs.types[s as usize];
-                            return Ok(plain(ty, (*p).clone()));
-                        }
-                    }
-                }
-                match self.type_of(e, sid)? {
-                    Type::Vec { w, signed } => vec_of(vec_packed(vec![(w as i64 - 1, 0)], signed, false)),
-                    Type::Real => plain(Type::Real, leaf64(Leaf::Real, true, None)),
-                    Type::Str => plain(Type::Str, leaf64(Leaf::Str, false, None)),
-                    other => return self.err(format!("type() of a value of type {other:?} is not supported")),
-                }
-            }
+            TypeKind::TypeOf(e) => self.typeof_resolved(e, sid)?,
         })
     }
 }

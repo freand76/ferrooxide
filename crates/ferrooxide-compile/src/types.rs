@@ -496,7 +496,7 @@ fn dim_size(d: (i64, i64)) -> i64 {
 
 impl Packed {
     /// Width of one element after the packed dimensions.
-    fn leaf_width(&self) -> i64 {
+    pub(crate) fn leaf_width(&self) -> i64 {
         match &self.fields {
             None => 1,
             Some(f) if f.tagged => f.tag_bits() + f.widest(),

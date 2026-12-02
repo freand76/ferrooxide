@@ -112,7 +112,6 @@ fn unop(op: t::UnOp) -> UnOp {
 }
 
 const ENUM_METHODS: &[&str] = &["first", "last", "num", "next", "prev", "name"];
-const ARRAY_QUERIES: &[&str] = &["$left", "$right", "$low", "$high", "$size", "$increment", "$dimensions", "$unpacked_dimensions"];
 
 /// The value of a literal index (no x/z), possibly negated.
 pub(crate) fn lit_index(e: &Expr) -> Option<i64> {
@@ -392,27 +391,6 @@ impl Lower {
         Ok(ExprKind::Range(Box::new(x), Box::new(lo), Box::new(hi)).into())
     }
 
-    /// The type of `v.m.n`, a chain of members of a struct variable without arrays (None for
-    /// anything else).
-    fn member_chain_type(&self, e: &t::Expr) -> Option<super::SvType> {
-        let plain = |t: &super::SvType| t.unpacked.is_empty() && t.heap.is_none() && t.class.is_none() && t.param.is_none() && !matches!(t.kind, NetKind::String | NetKind::Event | NetKind::Class);
-        match &e.kind {
-            t::ExprKind::Ident(n) => match self.vars.get(n) {
-                Some((t, unpacked)) if unpacked.is_empty() && plain(t) => Some((**t).clone()),
-                _ => None,
-            },
-            t::ExprKind::Member(a, m) => {
-                let t = self.member_chain_type(a)?;
-                if !t.dims.is_empty() {
-                    return None;
-                }
-                let f = t.fields.as_ref()?;
-                f.fields.iter().find(|x| x.0 == *m).map(|x| x.1.clone()).filter(plain)
-            }
-            _ => None,
-        }
-    }
-
     /// An assignment target.
     pub(crate) fn lvalue(&mut self, e: &t::Expr) -> Result<Expr> {
         let mut x = self.lvalue_at(e)?;
@@ -608,26 +586,11 @@ impl Lower {
         if name == "$typename" {
             let [t::Arg::Pos(Some(a))] = args else { return self.err(loc, "$typename takes one argument") };
             let ty = match &a.kind {
-                t::ExprKind::Type(dt) => self.data_type_req(dt)?,
-                t::ExprKind::Ident(n) if self.vars.get(n).is_some_and(|v| !v.1.is_empty()) => {
-                    let (t, unpacked) = self.vars[n].clone();
-                    let mut t = (*t).clone();
-                    let mut u = unpacked;
-                    u.extend(t.unpacked);
-                    t.unpacked = u;
-                    // (the variable's dimensions are not in the type as written)
-                    *t.dt = None;
-                    t
-                }
-                _ => match self.expr_type(a)? {
-                    Some(mut t) => {
-                        *t.dt = None;
-                        t
-                    }
-                    None => return self.unsupported(loc, "$typename of this expression"),
-                },
+                t::ExprKind::Type(dt) => Rc::new(DataType::of_sv(&Rc::new(self.data_type_req(dt)?), loc)),
+                // (of an expression: its type, `type(e)`)
+                _ => Rc::new(DataType { kind: TypeKind::TypeOf(Box::new(self.expr(a)?)), signed: None, packed: vec![], line: loc }),
             };
-            return Ok(ExprKind::SysCall("$typename".into(), vec![ExprKind::Type(Rc::new(DataType::of_sv(&Rc::new(ty), loc))).into()]).into());
+            return Ok(ExprKind::SysCall("$typename".into(), vec![ExprKind::Type(ty).into()]).into());
         }
         // the global clocking sampled value functions (IEEE 1800-2017 16.9.4): the past ones
         // as `$past` & co. (of the global clock, which must be the assertion's), the future
@@ -660,26 +623,6 @@ impl Lower {
             if let Some(t::Arg::Pos(Some(t::Expr { kind: t::ExprKind::Type(dt), .. }))) = args.first() {
                 let ty = self.written(dt)?;
                 return Ok(ExprKind::SysCall("$bits".into(), vec![ExprKind::Type(ty).into()]).into());
-            }
-            // a member of a struct variable: its type's width, a constant (also where the
-            // variable is not declared yet for the compiler: a port in a parameter value)
-            if let [t::Arg::Pos(Some(a @ t::Expr { kind: t::ExprKind::Member(..), .. }))] = args {
-                if let Some(mt) = self.member_chain_type(a) {
-                    return Ok(mt.bits());
-                }
-            }
-        }
-        if ARRAY_QUERIES.contains(&name) && (1..=2).contains(&args.len()) {
-            if let t::Arg::Pos(Some(t::Expr { kind: t::ExprKind::Ident(n), loc: nloc })) = &args[0] {
-                // (a queue or dynamic array: its size is known at run time, in the compiler)
-                if self.vars.get(n).is_some_and(|v| v.0.heap.is_none()) {
-                    let dim = match args.get(1) {
-                        Some(t::Arg::Pos(Some(e))) => Some(e),
-                        None => None,
-                        _ => return self.unsupported(loc, "this argument"),
-                    };
-                    return self.array_query(name, n, dim, *nloc);
-                }
             }
         }
         if args.iter().any(|a| matches!(a, t::Arg::Named(..))) {

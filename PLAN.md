@@ -215,6 +215,17 @@ machinery must not assume static targets only (A3).
    6. **Array queries, member types, struct details.** `$size`/`$left`/... /`$dimensions`,
       `$bits(var)`, `member_chain_type`, `struct_defaults` from the compiler's types; the
       lowering's `vars`/`declare_var`/`var_dims`/`array_query`/`expr_type` go.
+      STARTED 2026-12-02. The array queries, `$bits` of values and `$typename(e)` are the
+      compiler's (`query.rs`: `query_dims` from the signal's dimensions and layout, a
+      struct member's layout, an object property's declaration; `typeof_resolved` for
+      `type(e)` and `$typename`, with unpacked dimensions and the 2-state rule of 11.8.1;
+      a variable or port declared after the parameter that asks is read from its
+      declaration). Fixes `$size(c[1])` of a multi-dimensional array and queries of
+      vector properties with their declared range. Left: `foreach` and the `with`
+      iterator's type (the compiler's `foreach` already covers what the lowering does not
+      see), pattern matching (`matches.rs`: needs its own AST nodes so the compiler takes
+      the tagged union's members from the type), the member/hierarchy/method dispatch
+      in `chain` (with slice 7), `struct_defaults`; then `vars` and `expr_type` go.
    7. **Class name resolution.** Inside a class, an unqualified name is looked up in the
       class scope chain (own members, then base classes, then the enclosing scopes), in
       the compiler (`lookup` gets a class step); `this_expr`/`this_stmt`, `ClassNames`,
@@ -263,8 +274,6 @@ machinery must not assume static targets only (A3).
    members start as x and keep x bits (the struct is one 4-state signal); selects of vector
    class properties whose range is not `[w-1:0]` (`logic [7:4] n; obj.n[5]` reads x;
    assigning to such a part is rejected). Both go with R4 (item 1, slice 3's rest).
-   Array queries of a subarray of a multi-dimensional unpacked array (`int c[2][3];
-   $size(c[1])` gives 32, the element's bits): with the array queries (R4 slice 6).
 4. **sv-tests invalid code** (3 accepted that must fail, see item 2): errors in
    subroutines and class methods that are never called (they are never compiled: check
    them without emitting code, or compile and drop).

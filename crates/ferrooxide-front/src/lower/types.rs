@@ -1354,55 +1354,6 @@ impl Lower {
         }
         Some(dims)
     }
-
-    /// `$left(v)`, `$size(v, 2)`, ... of a declared name.
-    pub(crate) fn array_query(&mut self, f: &str, name: &str, dim: Option<&t::Expr>, loc: t::Loc) -> Result<Expr> {
-        let name = self.name(name, loc);
-        let k = match dim {
-            Some(e) => {
-                let e = self.expr(e)?;
-                match lit(&e) {
-                    Some(k) => k,
-                    None => return self.err(loc, format!("{f}: the dimension must be a constant")),
-                }
-            }
-            None => 1,
-        };
-        if f == "$size" && self.vars[&name].0.kind == NetKind::String && self.vars[&name].1.is_empty() {
-            return Ok(ExprKind::Call(format!("{name}.len"), Vec::new()).into());
-        }
-        let unpacked = self.vars[&name].1.len();
-        let dims = self.var_dims(&name).unwrap();
-        let x = ExprKind::Num(Number { size: None, signed: false, base: 2, based: true, digits: "x".into(), fill: true });
-        match f {
-            "$dimensions" => return Ok(num(dims.len() as i64)),
-            "$unpacked_dimensions" => return Ok(num(unpacked as i64)),
-            _ => {}
-        }
-        let Some((l, r)) = (k >= 1).then(|| dims.get(k as usize - 1)).flatten().cloned() else { return Ok(x.into()) };
-        let cmp = |op: BinOp, a: &Expr, b: &Expr, t: Expr, e: Expr| match (lit(a), lit(b)) {
-            (Some(x), Some(y)) => {
-                let c = match op {
-                    BinOp::Ge => x >= y,
-                    _ => x <= y,
-                };
-                if c {
-                    t
-                } else {
-                    e
-                }
-            }
-            _ => ExprKind::Cond(Box::new(ExprKind::Binary(op, Box::new(a.clone()), Box::new(b.clone())).into()), Box::new(t), Box::new(e)).into(),
-        };
-        Ok(match f {
-            "$left" => l,
-            "$right" => r,
-            "$low" => cmp(BinOp::Le, &l, &r, l.clone(), r.clone()),
-            "$high" => cmp(BinOp::Ge, &l, &r, l.clone(), r.clone()),
-            "$size" => dim_size(&(l, r)),
-            _ => cmp(BinOp::Ge, &l, &r, num(1), num(-1)),
-        })
-    }
 }
 
 /// The definition of a forward-declared type later in the scope.

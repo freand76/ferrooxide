@@ -1615,14 +1615,47 @@ impl<'a> Compiler<'a> {
                 self.emit(Instr::Ones { d, s: v, w: vw, mode });
                 Ok(self.resize(d, ow, w, false))
             }
-            // array queries of what the front end could not answer (a parameter, an
-            // expression): one packed dimension, the parameter's declared range or [w-1:0]
+            // array queries (IEEE 1800-2017 20.7)
             "$left" | "$right" | "$low" | "$high" | "$size" | "$increment" | "$dimensions" | "$unpacked_dimensions" => {
                 let Some(a) = args.first() else { return self.err(format!("{name} needs an argument")) };
-                if let Some(d) = args.get(1) {
-                    if self.const_int(d, sid)? != 1 {
-                        return self.err(format!("{name}: the dimension is out of range"));
-                    }
+                if args.len() > 2 {
+                    return self.err(format!("{name} takes an array and a dimension"));
+                }
+                let k = match args.get(1) {
+                    Some(d) if !self.is_const_expr(d, sid) => return self.err(format!("{name}: the dimension must be a constant")),
+                    Some(d) => self.const_int(d, sid)?,
+                    None => 1,
+                };
+                // fixed-size unpacked and packed dimensions, from the declared types
+                if let Some((dims, nun)) = self.query_dims(a, sid)? {
+                    let v = match name {
+                        "$dimensions" => Some(dims.len() as i64),
+                        "$unpacked_dimensions" => Some(nun as i64),
+                        _ => (k >= 1).then(|| dims.get(k as usize - 1)).flatten().map(|&(l, r)| match name {
+                            "$left" => l,
+                            "$right" => r,
+                            "$low" => l.min(r),
+                            "$high" => l.max(r),
+                            "$size" => (l - r).abs() + 1,
+                            _ => if l >= r { 1 } else { -1 },
+                        }),
+                    };
+                    // (a dimension out of range: x, 20.7)
+                    return Ok(match v {
+                        Some(v) => self.const_slot(&Const::from_i64(v, w, s)),
+                        None => self.const_slot(&Const::fill('x', w)),
+                    });
+                }
+                // the size of a string: its length
+                if name == "$size" && k == 1 && matches!(self.type_of(a, sid)?, Type::Str) {
+                    let len: Expr = match &a.kind {
+                        ExprKind::Ident(n) => ExprKind::Call(format!("{n}.len"), vec![]).into(),
+                        _ => ExprKind::MethodCall(Box::new(a.clone()), "len".into(), vec![]).into(),
+                    };
+                    return self.expr(&len, sid, w, s);
+                }
+                if k != 1 {
+                    return self.err(format!("{name}: the dimension is out of range"));
                 }
                 // a queue or dynamic array: [0:size-1] at run time
                 if let Type::Dyn { .. } = self.type_of(a, sid)? {
@@ -1718,7 +1751,21 @@ impl<'a> Compiler<'a> {
                         return Ok(self.const_slot(&Const::from_i64(bw, w, false)));
                     }
                 }
-                let t = self.type_of(&args[0], sid)?;
+                // a fixed-size array or a vector (also one declared after a parameter whose
+                // value asks): the bits of all its dimensions
+                let a = &args[0];
+                let mut root = a;
+                while let ExprKind::Member(x, _) | ExprKind::Index(x, _) = &root.kind {
+                    root = x;
+                }
+                let later = matches!(&root.kind, ExprKind::Ident(n) if self.lookup(n, sid).is_none());
+                if later || matches!(self.type_of(a, sid)?, Type::Vec { .. }) {
+                    if let Some((dims, _)) = self.query_dims(a, sid)? {
+                        let n: i64 = dims.iter().map(|(l, r)| (l - r).abs() + 1).product();
+                        return Ok(self.const_slot(&Const::from_i64(n, w, false)));
+                    }
+                }
+                let t = self.type_of(a, sid)?;
                 // (IEEE 1800-2017 20.6.2: of a bit-stream type, 6.24.3)
                 if matches!(t, Type::Real | Type::Event) {
                     return self.err("$bits of a real or event value (not a bit-stream type)");
