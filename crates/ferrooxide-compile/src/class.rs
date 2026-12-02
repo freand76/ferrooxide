@@ -1471,11 +1471,20 @@ impl<'a> Compiler<'a> {
                 (None, None) => self.run_ctor(b, h, &[], sid)?,
             }
         }
-        if decl.props.iter().any(|d| d.names.iter().any(|n| n.init.is_some())) {
+        // (the initializers as written, or the member defaults of a struct type)
+        let cscope = self.classes.list[c as usize].scope;
+        let mut inits = Vec::new();
+        for d in &decl.props {
+            for n in &d.names {
+                inits.push(self.init_of(d, n, cscope)?);
+            }
+        }
+        if inits.iter().any(Option::is_some) {
             self.emit(Instr::Copy { d: self.sig(init_this).slot, s: h, w: 64 });
+            let mut inits = inits.into_iter();
             for d in &decl.props {
                 for n in &d.names {
-                    if let Some(init) = &n.init {
+                    if let Some(init) = &inits.next().flatten() {
                         let lhs: Expr = ExprKind::Member(Box::new(ExprKind::Ident("this".into()).into()), n.name.clone()).into();
                         // a fixed-size array property with an assignment pattern: element by
                         // element

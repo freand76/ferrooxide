@@ -2576,7 +2576,7 @@ impl<'a> Compiler<'a> {
                 continue;
             }
             for n in &d.names {
-                if let Some(init) = &n.init {
+                if let Some(init) = &self.init_of(d, n, fscope)? {
                     let st = Stmt::Assign { lhs: ExprKind::Ident(n.name.clone()).into(), rhs: init.clone(), nonblocking: false, timing: None, line: n.line };
                     self.code.init_write = true;
                     let r = self.stmt(&st, fscope);

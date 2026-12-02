@@ -479,6 +479,8 @@ pub(crate) struct Fields {
     /// a tagged union: the tag (`tag_bits` wide) above the widest member
     pub(crate) tagged: bool,
     pub(crate) fields: Vec<(String, Packed)>,
+    /// the members' defaults (of an unpacked struct, IEEE 1800-2017 7.2.2)
+    pub(crate) defaults: Vec<Option<Expr>>,
 }
 
 impl Fields {
@@ -516,13 +518,49 @@ impl Packed {
     pub(crate) fn width(&self) -> i64 {
         self.width_from(0)
     }
+
+    /// The start value of a variable of this struct type when the type gives member
+    /// defaults (IEEE 1800-2017 7.2.2): a pattern with every member, the default where one
+    /// is given, else the member's start value; None without defaults.
+    pub(crate) fn member_defaults(&self) -> Option<Expr> {
+        let f = self.fields.as_ref()?;
+        if !self.dims.is_empty() || !self.has_member_defaults() {
+            return None;
+        }
+        let items = f.fields.iter().enumerate().map(|(k, (n, ft))| PatItem::Key(n.clone(), f.defaults.get(k).cloned().flatten().unwrap_or_else(|| ft.start_value()))).collect();
+        Some(ExprKind::Pattern(None, items).into())
+    }
+
+    /// The struct, or a struct member of it, gives a member default.
+    fn has_member_defaults(&self) -> bool {
+        self.fields.as_ref().is_some_and(|f| f.defaults.iter().any(Option::is_some) || f.fields.iter().any(|x| x.1.dims.is_empty() && x.1.has_member_defaults()))
+    }
+
+    /// The value a member of this type starts with.
+    fn start_value(&self) -> Expr {
+        if let Some(e) = self.member_defaults() {
+            return e;
+        }
+        if let (Some(f), true) = (&self.fields, self.dims.is_empty()) {
+            let items = f.fields.iter().map(|(n, ft)| PatItem::Key(n.clone(), ft.start_value())).collect();
+            return ExprKind::Pattern(None, items).into();
+        }
+        let fill = |d: &str| -> Expr { ExprKind::Num(Number { size: None, signed: false, base: 2, based: true, digits: d.into(), fill: true }).into() };
+        match self.leaf {
+            _ if self.class.is_some() => ExprKind::Null.into(),
+            Leaf::Real => ExprKind::Real(0.0).into(),
+            Leaf::Str => ExprKind::Str(String::new()).into(),
+            Leaf::Bits if self.two_state => fill("0"),
+            Leaf::Bits => fill("x"),
+        }
+    }
 }
 
 /// The layout of a type from `resolve_type` (its dimensions are numbers).
 pub(crate) fn packed_of(t: &SvType) -> Packed {
     let dims = t.dims.iter().map(|(a, b)| (lit(a).unwrap_or(0), lit(b).unwrap_or(0))).collect();
     let fields = t.fields.as_ref().map(|f| {
-        Rc::new(Fields { union: f.union, tagged: f.tagged, fields: f.fields.iter().map(|(n, ft)| (n.clone(), packed_of(ft))).collect() })
+        Rc::new(Fields { union: f.union, tagged: f.tagged, fields: f.fields.iter().map(|(n, ft)| (n.clone(), packed_of(ft))).collect(), defaults: f.defaults.clone() })
     });
     let leaf = match t.kind {
         NetKind::Real => Leaf::Real,

@@ -228,7 +228,9 @@ machinery must not assume static targets only (A3).
       variable as its method (`enum_call`) and `h.p` of a handle as a property. Left:
       pattern matching (`matches.rs`: needs its own AST nodes so the compiler takes
       the tagged union's members from the type), the member/hierarchy/method dispatch
-      in `chain` (with slice 7), `struct_defaults`; then `vars` and `expr_type` go.
+      in `chain` (with slice 7); then `vars` and `expr_type` go. Member defaults of
+      structs (7.2.2) are the compiler's: `Fields::defaults`, the start value made in
+      `full_declarator` (`init_of` for subroutine locals and class properties).
    7. **Class name resolution.** Inside a class, an unqualified name is looked up in the
       class scope chain (own members, then base classes, then the enclosing scopes), in
       the compiler (`lookup` gets a class step); `this_expr`/`this_stmt`, `ClassNames`,

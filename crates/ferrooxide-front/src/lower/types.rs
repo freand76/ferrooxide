@@ -74,48 +74,6 @@ pub struct Struct {
     pub defaults: Vec<Option<Expr>>,
 }
 
-impl SvType {
-    /// The start value of a variable of this unpacked struct type when its type gives member
-    /// defaults (IEEE 1800-2017 7.2.2): a pattern with every member, the default where one is
-    /// given, else the type's start value (0 for 2-state, x for 4-state); None without
-    /// defaults.
-    pub fn struct_defaults(&self) -> Option<Expr> {
-        let f = self.fields.as_ref()?;
-        if f.packed || !self.dims.is_empty() || !self.has_member_defaults() {
-            return None;
-        }
-        let items = f.fields.iter().zip(&f.defaults).map(|((n, ft), d)| PatItem::Key(n.clone(), d.clone().unwrap_or_else(|| ft.start_value()))).collect();
-        Some(ExprKind::Pattern(None, items).into())
-    }
-
-    /// The struct, or an unpacked struct member of it, gives a member default.
-    fn has_member_defaults(&self) -> bool {
-        self.fields.as_ref().is_some_and(|f| !f.packed && (f.defaults.iter().any(Option::is_some) || f.fields.iter().any(|x| x.1.has_member_defaults())))
-    }
-
-    /// The value a member of this type starts with.
-    fn start_value(&self) -> Expr {
-        if let Some(e) = self.struct_defaults() {
-            return e;
-        }
-        if self.fields.as_ref().is_some_and(|f| !f.packed) {
-            let f = self.fields.as_ref().unwrap();
-            let items = f.fields.iter().map(|(n, ft)| PatItem::Key(n.clone(), ft.start_value())).collect();
-            return ExprKind::Pattern(None, items).into();
-        }
-        if self.class.is_some() {
-            return ExprKind::Null.into();
-        }
-        let fill = |d: &str| -> Expr { ExprKind::Num(Number { size: None, signed: false, base: 2, based: true, digits: d.into(), fill: true }).into() };
-        match self.kind {
-            NetKind::Real => ExprKind::Real(0.0).into(),
-            NetKind::String => ExprKind::Str(String::new()).into(),
-            NetKind::Bit | NetKind::Int(_) => fill("0"),
-            _ => fill("x"),
-        }
-    }
-}
-
 /// The width of the tag of a tagged union with `n` members: the fewest bits that hold
 /// 0..n-1.
 pub fn tag_bits(n: usize) -> u32 {
@@ -1236,28 +1194,6 @@ impl Lower {
         }
         let is_net = t.kind == NetKind::Wire;
         Ok(Decl { dir, is_net, net: netk, explicit_kind, real_net, strength, delay, range_written, ty: dt, genvar: false, names: Vec::new(), automatic: false, static_: false, konst: false, single: false, interconnect: false, line })
-    }
-
-    /// Variables of an unpacked struct type with member defaults that have no initializer
-    /// start with the defaults (IEEE 1800-2017 7.2.2).
-    pub(crate) fn member_defaults(&mut self, d: &mut Decl, loc: t::Loc) -> Result<()> {
-        let Some(p) = self.decl_type.as_ref().and_then(|t| t.struct_defaults()) else { return Ok(()) };
-        for n in &mut d.names {
-            if n.init.is_some() {
-                continue;
-            }
-            // (with the dimensions of an array typedef)
-            let Some((t, dims)) = self.vars.get(&n.name) else { continue };
-            if n.heap.is_some() || t.heap.is_some() {
-                return self.unsupported(loc, "member defaults in the elements of a queue, dynamic or associative array");
-            }
-            let mut init = p.clone();
-            for _ in dims {
-                init = ExprKind::Pattern(None, vec![PatItem::Default(init)]).into();
-            }
-            n.init = Some(init);
-        }
-        Ok(())
     }
 
     /// The declarators of a declaration (after `decl_head`).

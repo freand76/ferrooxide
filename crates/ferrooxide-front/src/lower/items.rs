@@ -298,7 +298,6 @@ impl Lower {
                 let mut d = self.decl_head(None, None, v.var, &v.ty, None, None, v.loc)?;
                 d.konst = v.const_;
                 d.names = self.declarators(&v.decls)?;
-                self.member_defaults(&mut d, v.loc)?;
                 items.push(Item::Decl(d));
             }
             t::Item::Port(p) => {
@@ -655,9 +654,6 @@ impl Lower {
                 d.is_net = false;
             }
             d.names = self.declarators(dl)?;
-            if dir.is_none() {
-                self.member_defaults(&mut d, loc)?;
-            }
             // (`automatic` in a static subroutine: initialized at each call)
             d.automatic = !automatic && matches!(it, t::Item::Var(v) if v.lifetime == Some(t::Lifetime::Automatic));
             // (declared `static`: in an automatic subroutine, one variable for all calls; a

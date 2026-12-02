@@ -219,7 +219,7 @@ impl<'a> Compiler<'a> {
             TypeKind::Event => plain(Type::Event, vec_packed(vec![], false, false)),
             // (a member of a tagged union without a value: 0 bits)
             TypeKind::Void => {
-                let p = Packed { fields: Some(Rc::new(Fields { union: false, tagged: false, fields: vec![] })), two_state: true, ..vec_packed(vec![], false, false) };
+                let p = Packed { fields: Some(Rc::new(Fields { union: false, tagged: false, fields: vec![], defaults: vec![] })), two_state: true, ..vec_packed(vec![], false, false) };
                 vec_of(p)
             }
             TypeKind::Struct(st) => {
@@ -241,7 +241,8 @@ impl<'a> Compiler<'a> {
                     fields.push((m.name.clone(), p));
                 }
                 let two_state = fields.iter().all(|x| x.1.two_state);
-                let f = Fields { union: st.union, tagged: st.tagged, fields };
+                let defaults = st.members.iter().map(|m| m.default.clone()).collect();
+                let f = Fields { union: st.union, tagged: st.tagged, fields, defaults };
                 vec_of(Packed { fields: Some(Rc::new(f)), two_state, ..vec_packed(packed, t.signed.unwrap_or(false), false) })
             }
             TypeKind::Enum(et) => {
@@ -544,11 +545,35 @@ impl<'a> Compiler<'a> {
     /// after its own (`typedef int a_t[4]; a_t v[2];` is `int v[2][4]`, IEEE 1800-2017
     /// 7.4.5), or the type's queue, dynamic or
     /// associative dimensions after its own (`typedef int q_t[$]; q_t m[string];`).
+    /// The initializer of declarator `dl` of declaration `d` in scope `sid`: as written, or
+    /// the member defaults of its struct type (`full_declarator`).
+    pub(crate) fn init_of(&mut self, d: &Decl, dl: &Declarator, sid: usize) -> R<Option<Expr>> {
+        if dl.init.is_some() {
+            return Ok(dl.init.clone());
+        }
+        let t = self.decl_ty(d, sid)?;
+        Ok(self.full_declarator(&t, dl)?.init.clone())
+    }
+
     pub(crate) fn full_declarator<'d>(&self, t: &DeclTy, dl: &'d Declarator) -> R<std::borrow::Cow<'d, Declarator>> {
         let r = &t.r;
+        // a variable of a struct type with member defaults and no initializer starts with
+        // them (IEEE 1800-2017 7.2.2)
+        let defaults = match (&dl.init, &r.ty) {
+            (None, Type::Vec { .. }) => r.packed.member_defaults(),
+            _ => None,
+        };
         // (a type parameter's array type is the type's own concern)
         if r.param || (r.unpacked.is_empty() && r.heap.is_empty()) {
-            return Ok(std::borrow::Cow::Borrowed(dl));
+            let Some(init) = defaults else { return Ok(std::borrow::Cow::Borrowed(dl)) };
+            if dl.heap.is_some() {
+                return self.err("member defaults in the elements of a queue, dynamic or associative array are not supported");
+            }
+            let mut init = init;
+            for _ in &dl.dims {
+                init = ExprKind::Pattern(None, vec![PatItem::Default(init)]).into();
+            }
+            return Ok(std::borrow::Cow::Owned(Declarator { init: Some(init), ..dl.clone() }));
         }
         let mut heaps: Vec<HeapKind> = dl.heap.iter().chain(&dl.inner).cloned().collect();
         if !r.heap.is_empty() {
@@ -567,7 +592,17 @@ impl<'a> Compiler<'a> {
         let mut dims = dl.dims.clone();
         dims.extend(r.unpacked.iter().map(|&(a, b)| (num(a), num(b))));
         let heap = (!heaps.is_empty()).then(|| heaps.remove(0));
-        Ok(std::borrow::Cow::Owned(Declarator { dims, heap, inner: heaps, ..dl.clone() }))
+        let mut init = dl.init.clone();
+        if let Some(mut x) = defaults {
+            if heap.is_some() {
+                return self.err("member defaults in the elements of a queue, dynamic or associative array are not supported");
+            }
+            for _ in &dims {
+                x = ExprKind::Pattern(None, vec![PatItem::Default(x)]).into();
+            }
+            init = Some(x);
+        }
+        Ok(std::borrow::Cow::Owned(Declarator { dims, heap, inner: heaps, init, ..dl.clone() }))
     }
 }
 

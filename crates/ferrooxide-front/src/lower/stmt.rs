@@ -216,7 +216,6 @@ impl Lower {
                 d.is_net = false;
             }
             d.names = self.declarators(dl)?;
-            self.member_defaults(&mut d, loc)?;
             d.automatic = matches!(it, t::Item::Var(v) if v.lifetime == Some(t::Lifetime::Automatic));
             d.static_ = matches!(it, t::Item::Var(v) if v.lifetime == Some(t::Lifetime::Static));
             d.konst = matches!(it, t::Item::Var(v) if v.const_);

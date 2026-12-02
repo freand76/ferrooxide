@@ -211,6 +211,10 @@ impl<'a> Compiler<'a> {
                         mg.heap = full.heap.as_ref();
                         mg.inner = &full.inner;
                     }
+                    // (the member defaults of a struct type)
+                    if mg.init.is_none() {
+                        mg.init = full.init.as_ref();
+                    }
                 }
             }
             if i == 0 || (d.explicit_kind && t.kind != NetKind::Wire) {
