@@ -186,7 +186,7 @@ impl<'a> Compiler<'a> {
                             _ => vec![],
                         };
                         match parts.split_last() {
-                            Some((last, pre)) if pre.is_empty() => {
+                            Some((last, [])) => {
                                 let mut x = Some(ps);
                                 let mut found = None;
                                 while let Some(s) = x {
@@ -440,7 +440,7 @@ impl<'a> Compiler<'a> {
                 (_, true) => format!("Padding {n} high bits of the port."),
                 (_, false) => format!("Padding {n} high bits of the expression."),
             };
-            let at = line.at(&pfile);
+            let at = line.at(pfile);
             let w = format!(
                 "{at}: warning: Port {} ({pn}) of module {} expects {pw} bit(s), given {ew}.\n{at}:        : {detail}",
                 k + 1,

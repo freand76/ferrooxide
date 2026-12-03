@@ -246,7 +246,7 @@ impl Lower {
     /// SystemVerilog, the lint check in Verilog-2005).
     pub(crate) fn name(&mut self, n: &str, loc: t::Loc) -> String {
         self.note_ref(n);
-        if Kw::from_str(n).is_some_and(|k| self.reserved(k)) {
+        if Kw::lookup(n).is_some_and(|k| self.reserved(k)) {
             self.kw_names.push((n.to_string(), loc));
         }
         n.to_string()
@@ -733,7 +733,7 @@ impl Lower {
                     let pt = self.param_type(ty)?;
                     for d in assigns {
                         let it = self.param_assign(local, true, &pt, d)?;
-                        items.push(Item::Param(it));
+                        items.push(Item::Param(Box::new(it)));
                     }
                 }
             }

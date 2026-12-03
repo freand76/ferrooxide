@@ -821,12 +821,11 @@ impl Parser {
             None
         };
         let mut ret = None;
-        let name;
-        if self.is_kw(Kw::New) {
+        let name = if self.is_kw(Kw::New) {
             self.bump();
-            name = Name { scopes: vec![], name: "new".into(), params: None, loc };
+            Name { scopes: vec![], name: "new".into(), params: None, loc }
         } else if is_task {
-            name = self.subroutine_name()?;
+            self.subroutine_name()?
         } else {
             // a return type, or the name directly (implicit type)
             let save = self.pos;
@@ -837,8 +836,7 @@ impl Parser {
                 // with `f` a type name elsewhere)
                 if let TypeKind::Named(n) = t.kind {
                     if t.signed.is_none() && t.packed.is_empty() {
-                        name = *n;
-                        return self.subroutine_rest(is_task, quals, lifetime, None, name, loc);
+                        return self.subroutine_rest(is_task, quals, lifetime, None, *n, loc);
                     }
                 }
                 self.pos = save;
@@ -846,11 +844,9 @@ impl Parser {
             }
             if !implicit_only {
                 ret = Some(t);
-            } else if t.signed.is_some() || !t.packed.is_empty() {
-                ret = Some(t);
             }
-            name = self.subroutine_name()?;
-        }
+            self.subroutine_name()?
+        };
         self.subroutine_rest(is_task, quals, lifetime, ret, name, loc)
     }
 
@@ -940,9 +936,9 @@ impl Parser {
             let var = !self.soft_name_here() && self.eat_kw(Kw::Var);
             // property/sequence ports: `local input`, `untyped`, `sequence`, `property`
             self.eat_kw(Kw::Local);
-            let ty = if self.is_ident() && !self.is_type_start() && matches!(self.peek_at(1), T::Punct("," | ")" | "=" | "[")) && !self.is_ident_at(1) {
-                None
-            } else if self.soft_name_here() {
+            let ty = if self.is_ident() && !self.is_type_start() && matches!(self.peek_at(1), T::Punct("," | ")" | "=" | "[")) && !self.is_ident_at(1)
+                || self.soft_name_here()
+            {
                 None
             } else if matches!(self.kw(), Some(Kw::Untyped | Kw::Sequence | Kw::Property)) {
                 let l = self.loc();

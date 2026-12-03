@@ -97,7 +97,7 @@ impl Lower {
                         for d in assigns {
                             let mut q = self.param_assign(local, false, &pt, d)?;
                             q.spec = p.kw == Some(Kw::Specparam);
-                            items.push(Item::Param(q));
+                            items.push(Item::Param(Box::new(q)));
                         }
                     }
                 }
@@ -174,7 +174,7 @@ impl Lower {
                     return Ok(());
                 }
                 let s = self.subroutine_in(s, false)?;
-                items.push(Item::Subroutine(s));
+                items.push(Item::Subroutine(Box::new(s)));
             }
             t::Item::Generate(v, loc) => {
                 // (IEEE 1800-2017 27.3: a generate region is a module item only)
@@ -464,7 +464,7 @@ impl Lower {
                     for d in assigns {
                         let mut p = self.param_assign(true, false, &pt, d)?;
                         p.spec = true;
-                        items.push(Item::Param(p));
+                        items.push(Item::Param(Box::new(p)));
                     }
                 }
                 t::SpecifyItem::Path(p) => {
@@ -618,7 +618,7 @@ impl Lower {
                 t::Item::Param(_) => {
                     for p in self.local_params(it)? {
                         params.extend(p.ty.iter().flat_map(|t| t.enums_vec()).map(LocalConst::Enum));
-                        params.push(LocalConst::Param(p));
+                        params.push(LocalConst::Param(Box::new(p)));
                     }
                     continue;
                 }

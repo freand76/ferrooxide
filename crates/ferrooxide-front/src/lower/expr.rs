@@ -728,7 +728,7 @@ impl Lower {
             if let Some(k) = self.iters.iter().rposition(|x| x == n) {
                 if let Some(Op::Member("index", _)) = ops.first() {
                     let rest = match &ops[1..] {
-                        [Op::Call(a, _), rest @ ..] if a.is_empty() => rest,
+                        [Op::Call([], _), rest @ ..] => rest,
                         rest => rest,
                     };
                     return self.selects(ExprKind::Ident(format!("$ix{k}")).into(), rest);

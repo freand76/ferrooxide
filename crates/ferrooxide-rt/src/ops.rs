@@ -3,6 +3,7 @@
 
 use crate::{nw, tmask, BinOp, CmpOp, RedOp, ShOp, UnOp};
 
+/// The mask of the low `w` bits (all ones for `w` ≥ 64).
 #[inline(always)]
 pub fn mask(w: u32) -> u64 {
     if w >= 64 {
@@ -28,6 +29,7 @@ pub fn get_bits(m: &[u64], base: usize, bit: u32, len: u32) -> u64 {
     v & mask(len)
 }
 
+/// Set bits `[bit, bit + len)` (len ≤ 64) of the value plane at `base` to `value`.
 #[inline]
 pub fn set_bits(m: &mut [u64], base: usize, bit: u32, len: u32, value: u64) {
     if len == 0 {
@@ -44,6 +46,7 @@ pub fn set_bits(m: &mut [u64], base: usize, bit: u32, len: u32, value: u64) {
     }
 }
 
+/// d (`w` bits) = all x.
 #[inline]
 pub fn set_x(m: &mut [u64], d: usize, w: u32) {
     let n = nw(w);
@@ -54,13 +57,15 @@ pub fn set_x(m: &mut [u64], d: usize, w: u32) {
     }
 }
 
+/// The `w`-bit value at `s` has no x or z bit.
 #[inline]
 pub fn is_known(m: &[u64], s: usize, w: u32) -> bool {
     let n = nw(w);
     m[s + n..s + 2 * n].iter().all(|&x| x == 0)
 }
 
-/// Truthiness of a value: Some(true) if any bit is a known 1, Some(false) if all known 0, None if unknown.
+/// Truthiness of a value: Some(true) if any bit is a known 1, Some(false) if all known 0, None if
+/// unknown.
 #[inline]
 pub fn truth(m: &[u64], s: usize, w: u32) -> Option<bool> {
     if w <= 64 {
@@ -102,9 +107,9 @@ pub fn read_u64(m: &[u64], s: usize, w: u32) -> Option<u64> {
 }
 
 /// Read an index value as i64 (sign-extended if signed). Values that do not fit saturate.
-#[inline]
 /// The index of a select or array word: as the reference, an index wider than 32 bits counts
 /// by its low 32 bits, read as a signed integer (ICARUS_NOTES 13); None if it has x/z bits.
+#[inline]
 pub fn read_sel_index(m: &[u64], s: usize, w: u32, signed: bool) -> Option<i64> {
     if w <= 32 {
         return read_index(m, s, w, signed);
@@ -115,6 +120,7 @@ pub fn read_sel_index(m: &[u64], s: usize, w: u32, signed: bool) -> Option<i64> 
     Some(m[s] as u32 as i32 as i64)
 }
 
+/// The `w`-bit value at `s` as an index (None: unknown bits); saturates at the bounds of i64.
 pub fn read_index(m: &[u64], s: usize, w: u32, signed: bool) -> Option<i64> {
     if w <= 64 {
         if m[s + 1] != 0 {
@@ -149,6 +155,7 @@ pub fn read_index(m: &[u64], s: usize, w: u32, signed: bool) -> Option<i64> {
     Some(if hi_zero && m[s] <= i64::MAX as u64 { m[s] as i64 } else { i64::MAX })
 }
 
+/// Sign-extend the low `w` bits of `v`.
 #[inline(always)]
 fn sext(v: u64, w: u32) -> i64 {
     if w >= 64 {
@@ -162,11 +169,13 @@ fn sext(v: u64, w: u32) -> i64 {
 // ---------------------------------------------------------------------------------------------
 // wide helpers (plane slices as Vec<u64>)
 
+/// The planes of the `w`-bit value at `s`, as vectors.
 fn load(m: &[u64], s: usize, w: u32) -> (Vec<u64>, Vec<u64>) {
     let n = nw(w);
     (m[s..s + n].to_vec(), m[s + n..s + 2 * n].to_vec())
 }
 
+/// d (`w` bits) = planes `a`, `b` (missing words are 0, the top word masked).
 fn store_plane(m: &mut [u64], d: usize, w: u32, a: &[u64], b: &[u64]) {
     let n = nw(w);
     for i in 0..n {
@@ -176,6 +185,7 @@ fn store_plane(m: &mut [u64], d: usize, w: u32, a: &[u64], b: &[u64]) {
     }
 }
 
+/// a + b over whole words (wrapping).
 fn w_add(a: &[u64], b: &[u64]) -> Vec<u64> {
     let mut r = vec![0; a.len()];
     let mut c = 0u64;
@@ -188,6 +198,7 @@ fn w_add(a: &[u64], b: &[u64]) -> Vec<u64> {
     r
 }
 
+/// -a over whole words (two's complement).
 fn w_neg(a: &[u64]) -> Vec<u64> {
     let inv: Vec<u64> = a.iter().map(|x| !x).collect();
     let mut one = vec![0; a.len()];
@@ -195,10 +206,12 @@ fn w_neg(a: &[u64]) -> Vec<u64> {
     w_add(&inv, &one)
 }
 
+/// a - b over whole words (wrapping).
 fn w_sub(a: &[u64], b: &[u64]) -> Vec<u64> {
     w_add(a, &w_neg(b))
 }
 
+/// a * b over whole words (the low words of the product).
 fn w_mul(a: &[u64], b: &[u64]) -> Vec<u64> {
     let n = a.len();
     let mut r = vec![0u64; n];
@@ -213,10 +226,12 @@ fn w_mul(a: &[u64], b: &[u64]) -> Vec<u64> {
     r
 }
 
+/// All words are 0.
 fn w_is_zero(a: &[u64]) -> bool {
     a.iter().all(|&x| x == 0)
 }
 
+/// Unsigned comparison of two values of the same number of words.
 fn w_cmp(a: &[u64], b: &[u64]) -> std::cmp::Ordering {
     for i in (0..a.len()).rev() {
         if a[i] != b[i] {
@@ -247,6 +262,7 @@ fn w_divmod(a: &[u64], b: &[u64]) -> (Vec<u64>, Vec<u64>) {
     (q, r)
 }
 
+/// The sign bit of a `w`-bit value.
 fn w_sign(a: &[u64], w: u32) -> bool {
     (a[(w as usize - 1) / 64] >> ((w - 1) % 64)) & 1 == 1
 }
@@ -261,6 +277,7 @@ fn w_sext(a: &mut [u64], w: u32) {
 
 // ---------------------------------------------------------------------------------------------
 
+/// `Instr::Resize`: d (`dw` bits) = s (`sw` bits), sign- or zero-extended, or truncated.
 pub fn resize(m: &mut [u64], d: usize, s: usize, sw: u32, dw: u32, sign: bool) {
     if sw <= 64 && dw <= 64 {
         let (mut a, mut b) = (m[s], m[s + 1]);
@@ -302,6 +319,7 @@ pub fn resize(m: &mut [u64], d: usize, s: usize, sw: u32, dw: u32, sign: bool) {
     store_plane(m, d, dw, &out_a, &out_b);
 }
 
+/// `Instr::Un`: d = op s.
 pub fn unop(m: &mut [u64], op: UnOp, d: usize, s: usize, w: u32) {
     if w <= 64 {
         let (a, b) = (m[s], m[s + 1]);
@@ -348,6 +366,7 @@ pub fn unop(m: &mut [u64], op: UnOp, d: usize, s: usize, w: u32) {
     }
 }
 
+/// `Instr::Red`: d (1 bit) = the reduction of s.
 pub fn redop(m: &mut [u64], op: RedOp, d: usize, s: usize, w: u32) {
     // compute (any_known1, any_known0, any_x, parity)
     let n = nw(w);
@@ -393,6 +412,7 @@ pub fn redop(m: &mut [u64], op: RedOp, d: usize, s: usize, w: u32) {
     m[d + 1] = u;
 }
 
+/// A bitwise op of one word with 4-state rules (`mk`: the bits of the word in the value).
 #[inline(always)]
 fn bitwise(op: BinOp, va: u64, xa: u64, vb: u64, xb: u64, mk: u64) -> (u64, u64) {
     match op {
@@ -447,6 +467,7 @@ fn bitwise(op: BinOp, va: u64, xa: u64, vb: u64, xb: u64, mk: u64) -> (u64, u64)
     }
 }
 
+/// `Instr::Bin`: d = a op b.
 pub fn binop(m: &mut [u64], op: BinOp, d: usize, a: usize, b: usize, w: u32) {
     if w <= 64 {
         let (va, xa, vb, xb) = (m[a], m[a + 1], m[b], m[b + 1]);
@@ -553,6 +574,7 @@ pub fn binop(m: &mut [u64], op: BinOp, d: usize, a: usize, b: usize, w: u32) {
     store_plane(m, d, w, &r, &[]);
 }
 
+/// `Instr::Cmp`: d (1 bit) = a op b.
 pub fn cmpop(m: &mut [u64], op: CmpOp, d: usize, a: usize, b: usize, w: u32) {
     let (v, x) = if w <= 64 {
         let (va, xa, vb, xb) = (m[a], m[a + 1], m[b], m[b + 1]);
@@ -564,6 +586,7 @@ pub fn cmpop(m: &mut [u64], op: CmpOp, d: usize, a: usize, b: usize, w: u32) {
     m[d + 1] = x;
 }
 
+/// A comparison of ≤64-bit values: (value, unknown) of the 1-bit result.
 #[inline(always)]
 fn cmp_small(op: CmpOp, va: u64, xa: u64, vb: u64, xb: u64, w: u32) -> (u64, u64) {
     let unk = (xa | xb) != 0;
@@ -629,6 +652,7 @@ fn cmp_small(op: CmpOp, va: u64, xa: u64, vb: u64, xb: u64, w: u32) -> (u64, u64
     }
 }
 
+/// A comparison of wide values: (value, unknown) of the 1-bit result.
 fn cmp_wide(m: &[u64], op: CmpOp, a: usize, b: usize, w: u32) -> (u64, u64) {
     let n = nw(w);
     match op {
@@ -714,6 +738,7 @@ impl CmpOp {
     }
 }
 
+/// `Instr::Shift`: d = a shifted by b (`bw` bits; an unknown amount gives all x).
 pub fn shift(m: &mut [u64], op: ShOp, d: usize, a: usize, w: u32, b: usize, bw: u32) {
     let amt = match read_u64(m, b, bw) {
         None => {
@@ -786,6 +811,7 @@ pub fn shift(m: &mut [u64], op: ShOp, d: usize, a: usize, w: u32, b: usize, bw: 
     store_plane(m, d, w, &ra, &rx);
 }
 
+/// `Instr::Pow`: d = a ** b (IEEE 1800-2017 11.4.3 for the special cases).
 pub fn pow(m: &mut [u64], d: usize, a: usize, b: usize, w: u32, bw: u32, signed: bool) {
     if !is_known(m, a, w) || !is_known(m, b, bw) {
         set_x(m, d, w);
@@ -822,7 +848,7 @@ pub fn pow(m: &mut [u64], d: usize, a: usize, b: usize, w: u32, bw: u32, signed:
         store_plane(m, d, w, &r, &[]);
         return;
     }
-    let mut e = if bw <= 64 { m[b] } else { m[b] };
+    let mut e = m[b];
     let mut result = vec![0u64; n];
     result[0] = 1;
     let mut bb = base;
@@ -837,6 +863,7 @@ pub fn pow(m: &mut [u64], d: usize, a: usize, b: usize, w: u32, bw: u32, signed:
     store_plane(m, d, w, &result, &[]);
 }
 
+/// `Instr::Mux`: d = c ? t : f; an unknown c merges t and f (bits that differ are x).
 pub fn mux(m: &mut [u64], d: usize, c: usize, cw: u32, t: usize, f: usize, w: u32) {
     match truth(m, c, cw) {
         Some(true) => copy(m, d, t, w),
@@ -854,6 +881,7 @@ pub fn mux(m: &mut [u64], d: usize, c: usize, cw: u32, t: usize, f: usize, w: u3
     }
 }
 
+/// d = s (`w` bits, both planes).
 #[inline]
 pub fn copy(m: &mut [u64], d: usize, s: usize, w: u32) {
     if w <= 64 {
@@ -910,6 +938,7 @@ pub fn extract(m: &mut [u64], d: usize, s: usize, sw: u32, off: i64, w: u32) {
     }
 }
 
+/// `Instr::Concat`: d (`w` bits) = the parts (slot, width), most significant first.
 pub fn concat(m: &mut [u64], d: usize, w: u32, parts: &[(u32, u32)]) {
     if w <= 64 {
         let (mut a, mut b) = (0u64, 0u64);
@@ -984,7 +1013,7 @@ pub fn count_bits(m: &mut [u64], d: usize, s: usize, w: u32, ctl: &[u32]) {
     let mut count = 0u64;
     for i in 0..n {
         let (a, b) = (m[s + i], m[s + n + i]);
-        let valid = if i + 1 == n && w % 64 != 0 { (1u64 << (w % 64)) - 1 } else { !0 };
+        let valid = if i + 1 == n && !w.is_multiple_of(64) { (1u64 << (w % 64)) - 1 } else { !0 };
         let planes = [!a & !b, a & !b, !a & b, a & b];
         for k in 0..4 {
             if want[k] {
@@ -996,6 +1025,7 @@ pub fn count_bits(m: &mut [u64], d: usize, s: usize, w: u32, ctl: &[u32]) {
     m[d + 1] = 0;
 }
 
+/// `Instr::Clog2`: d (32 bits) = ceil(log2(s)) (0 for 0 and 1; x for an unknown s).
 pub fn clog2(m: &mut [u64], d: usize, s: usize, w: u32) {
     if !is_known(m, s, w) {
         m[d] = 0xffff_ffff;
@@ -1027,11 +1057,13 @@ pub fn clog2(m: &mut [u64], d: usize, s: usize, w: u32) {
 // ---------------------------------------------------------------------------------------------
 // real numbers: f64 bits in the value word, unknown word 0
 
+/// The real (f64 bits) at `s`.
 #[inline]
 pub fn rd_real(m: &[u64], s: usize) -> f64 {
     f64::from_bits(m[s])
 }
 
+/// d = the real `v` (f64 bits, unknown word 0).
 #[inline]
 pub fn wr_real(m: &mut [u64], d: usize, v: f64) {
     m[d] = v.to_bits();
@@ -1104,8 +1136,10 @@ pub fn real_to_int(m: &mut [u64], d: usize, w: u32, v: f64) {
     }
 }
 
+/// Powers of ten exact in f64 (up to 10^18).
 const POW10: [f64; 19] = [1e0, 1e1, 1e2, 1e3, 1e4, 1e5, 1e6, 1e7, 1e8, 1e9, 1e10, 1e11, 1e12, 1e13, 1e14, 1e15, 1e16, 1e17, 1e18];
 
+/// 10^e, for e ≤ 18.
 pub fn pow10(e: u8) -> f64 {
     POW10[e as usize]
 }

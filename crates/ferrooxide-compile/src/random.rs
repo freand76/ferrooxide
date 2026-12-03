@@ -38,9 +38,14 @@ struct RVar {
 #[derive(Clone)]
 enum Home {
     /// bits at `off` of the object
-    Prop { off: u32 },
+    Prop {
+        off: u32,
+    },
     /// a variable (`std::randomize(x)`) in scope `sid`
-    Var { e: Expr, sid: usize },
+    Var {
+        e: Expr,
+        sid: usize,
+    },
 }
 
 /// A rand dynamic array or queue property.
@@ -570,7 +575,7 @@ impl<'a> Compiler<'a> {
         self.subr.auto_count += 1;
         let n = format!("$rand{}", self.subr.auto_count);
         let path = format!("{}.{n}", self.scopes[sid].name);
-        let s = self.new_signal(path, w, true, 0, w as i64 - 1, 0, 0, SigKind::Reg);
+        let s = self.new_var(path, w, true);
         self.scopes[sid].syms.insert(n.clone(), Sym::Sig(s));
         (n, s)
     }
@@ -1039,7 +1044,7 @@ impl<'a> Compiler<'a> {
         self.emit(Instr::Copy { d: res, s: z, w: 32 });
         let msg = format!("{at}: warning: randomize() found no values that satisfy the constraints");
         let scope = String::new();
-        self.emit(Instr::Sys(Box::new(rt::SysTask::Display { nl: true, args: vec![rt::FmtArg::Lit(msg)], scope, fd: None, prefix: "", texp: 0, radix: 'd' })));
+        self.emit(Instr::Sys(Box::new(rt::SysTask::Display { nl: true, args: vec![rt::FmtArg::Lit(msg)], scope, fd: None, texp: 0, radix: 'd' })));
         let fail_end = self.emit(Instr::Jmp { to: 0 });
         self.patch_all(vec![done]);
         for v in rv {

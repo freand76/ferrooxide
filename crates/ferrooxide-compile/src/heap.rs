@@ -38,10 +38,16 @@ enum DynHome {
     /// a variable
     Sig(u32),
     /// the property at bit `off` of the object whose handle is in slot `h`
-    Prop { h: u32, off: u32 },
+    Prop {
+        h: u32,
+        off: u32,
+    },
     /// a temporary copy of a fixed-size array (`arrmeth.rs`) whose leftmost element has
     /// index `left`, the indexes descending to the right (`desc`)
-    Temp { left: i64, desc: bool },
+    Temp {
+        left: i64,
+        desc: bool,
+    },
     /// an element of another array: `Sigs::outers[i]` (that array and the slot of the
     /// element's index or key)
     Elem(u32),
@@ -176,7 +182,7 @@ impl<'a> Compiler<'a> {
 
     /// `new_dyn` of a known kind.
     pub(crate) fn new_dyn_kind(&mut self, full: String, name: &str, elem: Elem, kind: DynKind, sid: usize) -> u32 {
-        let s = self.new_signal(full, 64, false, 0, 63, 0, 0, SigKind::Reg);
+        let s = self.new_var(full, 64, false);
         let slot = self.sig(s).slot as usize;
         self.prog.mem[slot] = 0;
         self.prog.mem[slot + 1] = 0;
@@ -197,6 +203,7 @@ impl<'a> Compiler<'a> {
         self.heap_op_t(op, d, a, b, c, elem, DynKind::Darray);
     }
 
+    #[allow(clippy::too_many_arguments)] // the operands of one instruction
     fn heap_op_t(&mut self, op: HeapOp, d: u32, a: u32, b: u32, c: u32, elem: Elem, kind: DynKind) {
         let ek = match elem.leaf {
             Leaf::Bits => rt::ElemKind::Vec,
@@ -330,13 +337,14 @@ impl<'a> Compiler<'a> {
 
     /// The current source location for run-time warnings (`Program::locs`).
     pub(crate) fn loc_id(&mut self) -> u32 {
-        let l = format!("{}", self.loc());
+        let l = self.loc().to_string();
         if self.prog.locs.last() != Some(&l) {
             self.prog.locs.push(l);
         }
         self.prog.locs.len() as u32 - 1
     }
 
+    #[allow(clippy::too_many_arguments)] // the operands of one instruction
     fn assoc_op(&mut self, op: AssocOp, d: u32, a: u32, b: u32, c: u32, elem: Elem, key: KeyKind) {
         self.emit(Instr::Assoc { op, d, a, b, c, w: elem.w, key, x: elem.x() });
     }
@@ -874,7 +882,7 @@ impl<'a> Compiler<'a> {
         let s = match self.sigs.elem_scratch.get(&w) {
             Some(&s) => s,
             None => {
-                let s = self.new_signal(name.clone(), w, false, 0, w as i64 - 1, 0, 0, SigKind::Reg);
+                let s = self.new_var(name.clone(), w, false);
                 self.prog.names.pop();
                 self.sigs.elem_scratch.insert(w, s);
                 s
@@ -1090,7 +1098,7 @@ impl<'a> Compiler<'a> {
         let a = [Some(ExprKind::Str(msg).into()), Some(ExprKind::SysCall("$__ticks".into(), Vec::new()).into())];
         let args = self.fmt_args(&a, sid)?;
         let texp = self.texp(sid);
-        self.emit(Instr::Sys(Box::new(rt::SysTask::Display { nl: true, args, scope, fd: None, prefix: "", texp, radix: 'd' })));
+        self.emit(Instr::Sys(Box::new(rt::SysTask::Display { nl: true, args, scope, fd: None, texp, radix: 'd' })));
         let h = self.here();
         self.patch(skip, h);
         Ok(())

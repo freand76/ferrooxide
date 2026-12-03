@@ -9,11 +9,14 @@
 //! Per-signal indexes are built on demand (`prepare`) for the signals a query reads, scanning
 //! only the part of the log not indexed yet.
 
+/// The value history of all signals: a log of the changes of each time step, and per signal an
+/// index into it built when it is queried.
 pub struct History {
     /// times of the time steps in which something changed (ascending)
     steps: Vec<u64>,
     /// per step: offset of its first entry in `log`
     starts: Vec<usize>,
+    /// the changes: per entry the signal and its packed planes
     log: Vec<u8>,
     /// per signal: value words (0: not recorded)
     nw: Vec<u32>,
@@ -29,15 +32,18 @@ pub struct History {
     pub full_at: Option<u64>,
 }
 
+/// The index of one signal's changes in the log.
 #[derive(Clone, Default)]
 struct SigIndex {
     /// the log is indexed for this signal up to this offset
     scanned: usize,
     /// per change: step index and offset of the packed planes in the log
     step: Vec<u32>,
+    /// (see `step`)
     off: Vec<usize>,
 }
 
+/// The bytes one plane of a `width`-bit value takes in the log (`nw` words per plane).
 fn bytes_per_plane(width: u32, nw: u32) -> u32 {
     match width {
         0..=8 => 1,

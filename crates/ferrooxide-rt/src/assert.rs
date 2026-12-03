@@ -15,12 +15,14 @@ pub type Lit = (u32, bool);
 pub struct Nfa {
     /// the states an attempt starts in (before its first tick)
     pub start: Vec<u32>,
+    /// per state: an attempt that reaches it has matched
     pub accept: Vec<bool>,
     /// per state: (condition, next state); the condition is a conjunction of literals
     pub trans: Vec<Vec<(Vec<Lit>, u32)>>,
 }
 
 impl Nfa {
+    /// The number of states.
     pub fn states(&self) -> usize {
         self.accept.len()
     }
@@ -31,12 +33,22 @@ impl Nfa {
 pub enum PropDef {
     /// holds when the sequence (`AssertDef::nfas` index) matches, fails when it cannot
     Seq(u32),
+    /// holds when the property fails, fails when it holds
     Not(u32),
+    /// both hold
     And(u32, u32),
+    /// either holds
     Or(u32, u32),
     /// `ante |-> cons` (`next`: `|=>`): for each match of the antecedent sequence, the
     /// consequent property from the tick of the match (or the next one) must hold
-    Implies { ante: u32, next: bool, cons: u32 },
+    Implies {
+        /// the antecedent sequence (`AssertDef::nfas` index)
+        ante: u32,
+        /// `|=>`: the consequent starts at the tick after the match
+        next: bool,
+        /// the consequent property
+        cons: u32,
+    },
     /// `if (leaf) a else b` (no `else`: true)
     If(u32, u32, Option<u32>),
 }
@@ -44,7 +56,9 @@ pub enum PropDef {
 /// An assertion: its property (the last of `props`), sequences and kind.
 #[derive(Clone, Debug, Default)]
 pub struct AssertDef {
+    /// the sequences
     pub nfas: Vec<Nfa>,
+    /// the properties (children before their parents)
     pub props: Vec<PropDef>,
     /// `cover`: only non-vacuous successes count as passes
     pub cover: bool,
@@ -57,15 +71,19 @@ pub struct AssertDef {
 struct Bits(Vec<u64>);
 
 impl Bits {
+    /// An empty set for `n` states.
     fn new(n: usize) -> Bits {
         Bits(vec![0; n.div_ceil(64)])
     }
+    /// Add state `i`.
     fn set(&mut self, i: u32) {
         self.0[i as usize >> 6] |= 1 << (i & 63);
     }
+    /// No state is in the set.
     fn is_empty(&self) -> bool {
         self.0.iter().all(|&w| w == 0)
     }
+    /// The states in the set, ascending.
     fn iter(&self) -> impl Iterator<Item = u32> + '_ {
         self.0.iter().enumerate().flat_map(|(k, &w)| {
             let mut w = w;
@@ -107,7 +125,12 @@ fn advance(nfa: &Nfa, cur: Option<&Bits>, leaves: &dyn Fn(u32) -> bool) -> (Bits
 /// The result of an instance after a tick: None while it runs.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Outcome {
-    Pass { vacuous: bool },
+    /// the property held
+    Pass {
+        /// without a match of an implication's antecedent
+        vacuous: bool,
+    },
+    /// the property failed
     Fail,
 }
 
@@ -115,15 +138,27 @@ pub enum Outcome {
 #[derive(Clone, Debug)]
 enum Inst {
     /// a sequence: its states (None before its first tick)
-    Seq { nfa: u32, cur: Option<Bits> },
+    Seq {
+        /// the sequence
+        nfa: u32,
+        /// its states
+        cur: Option<Bits>,
+    },
+    /// the negation of an instance
     Not(Box<Inst>),
+    /// both: the instances and their outcomes so far
     And(Box<Inst>, Box<Inst>, Option<Outcome>, Option<Outcome>),
+    /// either: the instances and their outcomes so far
     Or(Box<Inst>, Box<Inst>, Option<Outcome>, Option<Outcome>),
+    /// an implication
     Implies {
+        /// the antecedent sequence
         ante: u32,
         /// the antecedent's states (None before its first tick); empty: it can match no more
         cur: Option<Bits>,
+        /// `|=>`
         next: bool,
+        /// the consequent property
         cons: u32,
         /// running consequents
         obl: Vec<Inst>,
@@ -136,6 +171,7 @@ enum Inst {
     If(u32, u32, Option<u32>),
 }
 
+/// A new instance of property `p`.
 fn inst(def: &AssertDef, p: u32) -> Inst {
     match def.props[p as usize] {
         PropDef::Seq(n) => Inst::Seq { nfa: n, cur: None },
@@ -148,6 +184,8 @@ fn inst(def: &AssertDef, p: u32) -> Inst {
 }
 
 impl Inst {
+    /// Advance by one tick (`leaves`: the values of the assertion's leaves): the outcome once it is
+    /// decided.
     fn step(&mut self, def: &AssertDef, leaves: &dyn Fn(u32) -> bool) -> Option<Outcome> {
         match self {
             Inst::Seq { nfa, cur } => {
@@ -252,6 +290,7 @@ impl Inst {
 /// The running attempts of one assertion.
 #[derive(Clone, Debug, Default)]
 pub struct AssertState {
+    /// the running attempts
     attempts: Vec<Inst>,
     /// `cover sequence`: the sequences' states per attempt
     seqs: Vec<Bits>,

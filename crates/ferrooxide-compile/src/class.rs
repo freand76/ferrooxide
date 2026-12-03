@@ -112,7 +112,7 @@ impl<'a> Compiler<'a> {
         if let Some(s) = self.prog.obj_sig {
             return s;
         }
-        let s = self.new_signal("$objects".into(), 1, false, 0, 0, 0, 0, SigKind::Reg);
+        let s = self.new_var("$objects".into(), 1, false);
         self.prog.names.pop();
         self.prog.obj_sig = Some(s);
         s
@@ -195,7 +195,7 @@ impl<'a> Compiler<'a> {
 
     /// The parameter values of `C #(args)` (class `g`) in scope `sid`, and the key of the
     /// specialization by them as written.
-    fn spec_written(&mut self, g: u32, args: &[Conn], sid: usize) -> R<(Vec<(Option<String>, PVal)>, String)> {
+    fn spec_written(&mut self, g: u32, args: &[Conn], sid: usize) -> R<(ParamValues, String)> {
         let mut ovs = Vec::new();
         for a in args {
             ovs.push(match a {
@@ -493,7 +493,7 @@ impl<'a> Compiler<'a> {
         }
         self.prog.classes[id as usize] = rt::ClassDef { name: name.to_string(), width, init, events };
         let init_scope = self.new_scope(format!("{path}.$init"), Some(scope), file);
-        let init_this = self.new_signal(format!("{path}.$init.this"), 64, false, 0, 63, 0, 0, SigKind::Reg);
+        let init_this = self.new_var(format!("{path}.$init.this"), 64, false);
         self.prog.names.pop();
         self.sigs.types[init_this as usize] = Type::Class(id);
         self.scopes[init_scope].syms.insert("this".into(), Sym::Sig(init_this));
@@ -824,7 +824,7 @@ impl<'a> Compiler<'a> {
 
     /// Class `c` has a parameter without a default value: only its specializations exist.
     pub(crate) fn needs_params(c: &ClassDecl) -> bool {
-        c.params.iter().any(|p| matches!(p, Item::Param(ParamDecl { value: None, .. }) | Item::TypeParam { default: None, .. }))
+        c.params.iter().any(|p| match p { Item::Param(d) => d.value.is_none(), Item::TypeParam { default, .. } => default.is_none(), _ => false })
     }
 
     /// The class named `name` visible from scope `sid`.
@@ -1327,7 +1327,7 @@ impl<'a> Compiler<'a> {
 
     /// A whole fixed-size array property (`obj.a`): its element width and dimensions, each
     /// (lowest index, size, descending); None for any other expression.
-    pub(crate) fn prop_array_dims(&mut self, e: &Expr, sid: usize) -> R<Option<(u32, Vec<(i64, u32, bool)>)>> {
+    pub(crate) fn prop_array_dims(&mut self, e: &Expr, sid: usize) -> R<Option<(u32, Vec<UnpackedDim>)>> {
         let ExprKind::Member(b, m) = &e.kind else { return Ok(None) };
         if self.classes.list.is_empty() {
             return Ok(None);
@@ -1649,7 +1649,9 @@ impl<'a> Compiler<'a> {
         let mut v = Vec::new();
         for p in &d.params {
             v.extend(p.enum_names().into_iter().map(|x| x.0));
-            if let Item::Param(ParamDecl { name, .. }) | Item::TypeParam { name, .. } = p {
+            if let Item::Param(d) = p {
+                v.push(d.name.clone());
+            } else if let Item::TypeParam { name, .. } = p {
                 v.push(name.clone());
             }
         }
@@ -1866,7 +1868,7 @@ impl<'a> Compiler<'a> {
                         if let ExprKind::Pattern(None, items) = &init.kind {
                             let p = self.prop(c, &n.name)?;
                             if !p.dims.is_empty() {
-                                let dims: Vec<(i64, u32, bool)> = p.dims.iter().zip(&p.desc).map(|(&(lo, k), &d)| (lo, k, d)).collect();
+                                let dims: Vec<UnpackedDim> = p.dims.iter().zip(&p.desc).map(|(&(lo, k), &d)| (lo, k, d)).collect();
                                 let mut pairs = Vec::new();
                                 self.pattern_pairs(&lhs, &dims, items, init_scope, &mut pairs)?;
                                 for (l, r) in &pairs {

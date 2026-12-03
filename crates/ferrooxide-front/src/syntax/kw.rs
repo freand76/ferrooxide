@@ -5,260 +5,510 @@
 //! keyword is "soft": the parser accepts it as a name where only a name can stand.
 // generated from the keyword lists of both standards; keep sorted
 
+/// A keyword.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub enum Kw {
+    /// `accept_on`
     AcceptOn,
+    /// `alias`
     Alias,
+    /// `always`
     Always,
+    /// `always_comb`
     AlwaysComb,
+    /// `always_ff`
     AlwaysFf,
+    /// `always_latch`
     AlwaysLatch,
+    /// `and`
     And,
+    /// `assert`
     Assert,
+    /// `assign`
     Assign,
+    /// `assume`
     Assume,
+    /// `automatic`
     Automatic,
+    /// `before`
     Before,
+    /// `begin`
     Begin,
+    /// `bind`
     Bind,
+    /// `bins`
     Bins,
+    /// `binsof`
     Binsof,
+    /// `bit`
     Bit,
+    /// `break`
     Break,
+    /// `buf`
     Buf,
+    /// `bufif0`
     Bufif0,
+    /// `bufif1`
     Bufif1,
+    /// `byte`
     Byte,
+    /// `case`
     Case,
+    /// `casex`
     Casex,
+    /// `casez`
     Casez,
+    /// `cell`
     Cell,
+    /// `chandle`
     Chandle,
+    /// `checker`
     Checker,
+    /// `class`
     Class,
+    /// `clocking`
     Clocking,
+    /// `cmos`
     Cmos,
+    /// `config`
     Config,
+    /// `const`
     Const,
+    /// `constraint`
     Constraint,
+    /// `context`
     Context,
+    /// `continue`
     Continue,
+    /// `cover`
     Cover,
+    /// `covergroup`
     Covergroup,
+    /// `coverpoint`
     Coverpoint,
+    /// `cross`
     Cross,
+    /// `deassign`
     Deassign,
+    /// `default`
     Default,
+    /// `defparam`
     Defparam,
+    /// `design`
     Design,
+    /// `disable`
     Disable,
+    /// `dist`
     Dist,
+    /// `do`
     Do,
+    /// `edge`
     Edge,
+    /// `else`
     Else,
+    /// `end`
     End,
+    /// `endcase`
     Endcase,
+    /// `endchecker`
     Endchecker,
+    /// `endclass`
     Endclass,
+    /// `endclocking`
     Endclocking,
+    /// `endconfig`
     Endconfig,
+    /// `endfunction`
     Endfunction,
+    /// `endgenerate`
     Endgenerate,
+    /// `endgroup`
     Endgroup,
+    /// `endinterface`
     Endinterface,
+    /// `endmodule`
     Endmodule,
+    /// `endpackage`
     Endpackage,
+    /// `endprimitive`
     Endprimitive,
+    /// `endprogram`
     Endprogram,
+    /// `endproperty`
     Endproperty,
+    /// `endsequence`
     Endsequence,
+    /// `endspecify`
     Endspecify,
+    /// `endtable`
     Endtable,
+    /// `endtask`
     Endtask,
+    /// `enum`
     Enum,
+    /// `event`
     Event,
+    /// `eventually`
     Eventually,
+    /// `expect`
     Expect,
+    /// `export`
     Export,
+    /// `extends`
     Extends,
+    /// `extern`
     Extern,
+    /// `final`
     Final,
+    /// `first_match`
     FirstMatch,
+    /// `for`
     For,
+    /// `force`
     Force,
+    /// `foreach`
     Foreach,
+    /// `forever`
     Forever,
+    /// `fork`
     Fork,
+    /// `forkjoin`
     Forkjoin,
+    /// `function`
     Function,
+    /// `generate`
     Generate,
+    /// `genvar`
     Genvar,
+    /// `global`
     Global,
+    /// `highz0`
     Highz0,
+    /// `highz1`
     Highz1,
+    /// `if`
     If,
+    /// `iff`
     Iff,
+    /// `ifnone`
     Ifnone,
+    /// `ignore_bins`
     IgnoreBins,
+    /// `illegal_bins`
     IllegalBins,
+    /// `implements`
     Implements,
+    /// `implies`
     Implies,
+    /// `import`
     Import,
+    /// `incdir`
     Incdir,
+    /// `include`
     Include,
+    /// `initial`
     Initial,
+    /// `inout`
     Inout,
+    /// `input`
     Input,
+    /// `inside`
     Inside,
+    /// `instance`
     Instance,
+    /// `int`
     Int,
+    /// `integer`
     Integer,
+    /// `interconnect`
     Interconnect,
+    /// `interface`
     Interface,
+    /// `intersect`
     Intersect,
+    /// `join`
     Join,
+    /// `join_any`
     JoinAny,
+    /// `join_none`
     JoinNone,
+    /// `large`
     Large,
+    /// `let`
     Let,
+    /// `liblist`
     Liblist,
+    /// `library`
     Library,
+    /// `local`
     Local,
+    /// `localparam`
     Localparam,
+    /// `logic`
     Logic,
+    /// `longint`
     Longint,
+    /// `macromodule`
     Macromodule,
+    /// `matches`
     Matches,
+    /// `medium`
     Medium,
+    /// `modport`
     Modport,
+    /// `module`
     Module,
+    /// `nand`
     Nand,
+    /// `negedge`
     Negedge,
+    /// `nettype`
     Nettype,
+    /// `new`
     New,
+    /// `nexttime`
     Nexttime,
+    /// `nmos`
     Nmos,
+    /// `nor`
     Nor,
+    /// `noshowcancelled`
     Noshowcancelled,
+    /// `not`
     Not,
+    /// `notif0`
     Notif0,
+    /// `notif1`
     Notif1,
+    /// `null`
     Null,
+    /// `or`
     Or,
+    /// `output`
     Output,
+    /// `package`
     Package,
+    /// `packed`
     Packed,
+    /// `parameter`
     Parameter,
+    /// `pmos`
     Pmos,
+    /// `posedge`
     Posedge,
+    /// `primitive`
     Primitive,
+    /// `priority`
     Priority,
+    /// `program`
     Program,
+    /// `property`
     Property,
+    /// `protected`
     Protected,
+    /// `pull0`
     Pull0,
+    /// `pull1`
     Pull1,
+    /// `pulldown`
     Pulldown,
+    /// `pullup`
     Pullup,
+    /// `pulsestyle_ondetect`
     PulsestyleOndetect,
+    /// `pulsestyle_onevent`
     PulsestyleOnevent,
+    /// `pure`
     Pure,
+    /// `rand`
     Rand,
+    /// `randc`
     Randc,
+    /// `randcase`
     Randcase,
+    /// `randsequence`
     Randsequence,
+    /// `rcmos`
     Rcmos,
+    /// `real`
     Real,
+    /// `realtime`
     Realtime,
+    /// `ref`
     Ref,
+    /// `reg`
     Reg,
+    /// `reject_on`
     RejectOn,
+    /// `release`
     Release,
+    /// `repeat`
     Repeat,
+    /// `restrict`
     Restrict,
+    /// `return`
     Return,
+    /// `rnmos`
     Rnmos,
+    /// `rpmos`
     Rpmos,
+    /// `rtran`
     Rtran,
+    /// `rtranif0`
     Rtranif0,
+    /// `rtranif1`
     Rtranif1,
+    /// `s_always`
     SAlways,
+    /// `s_eventually`
     SEventually,
+    /// `s_nexttime`
     SNexttime,
+    /// `s_until`
     SUntil,
+    /// `s_until_with`
     SUntilWith,
+    /// `scalared`
     Scalared,
+    /// `sequence`
     Sequence,
+    /// `shortint`
     Shortint,
+    /// `shortreal`
     Shortreal,
+    /// `showcancelled`
     Showcancelled,
+    /// `signed`
     Signed,
+    /// `small`
     Small,
+    /// `soft`
     Soft,
+    /// `solve`
     Solve,
+    /// `specify`
     Specify,
+    /// `specparam`
     Specparam,
+    /// `static`
     Static,
+    /// `string`
     String,
+    /// `strong`
     Strong,
+    /// `strong0`
     Strong0,
+    /// `strong1`
     Strong1,
+    /// `struct`
     Struct,
+    /// `super`
     Super,
+    /// `supply0`
     Supply0,
+    /// `supply1`
     Supply1,
+    /// `sync_accept_on`
     SyncAcceptOn,
+    /// `sync_reject_on`
     SyncRejectOn,
+    /// `table`
     Table,
+    /// `tagged`
     Tagged,
+    /// `task`
     Task,
+    /// `this`
     This,
+    /// `throughout`
     Throughout,
+    /// `time`
     Time,
+    /// `timeprecision`
     Timeprecision,
+    /// `timeunit`
     Timeunit,
+    /// `tran`
     Tran,
+    /// `tranif0`
     Tranif0,
+    /// `tranif1`
     Tranif1,
+    /// `tri`
     Tri,
+    /// `tri0`
     Tri0,
+    /// `tri1`
     Tri1,
+    /// `triand`
     Triand,
+    /// `trior`
     Trior,
+    /// `trireg`
     Trireg,
+    /// `type`
     Type,
+    /// `typedef`
     Typedef,
+    /// `union`
     Union,
+    /// `unique`
     Unique,
+    /// `unique0`
     Unique0,
+    /// `unsigned`
     Unsigned,
+    /// `until`
     Until,
+    /// `until_with`
     UntilWith,
+    /// `untyped`
     Untyped,
+    /// `use`
     Use,
+    /// `uwire`
     Uwire,
+    /// `var`
     Var,
+    /// `vectored`
     Vectored,
+    /// `virtual`
     Virtual,
+    /// `void`
     Void,
+    /// `wait`
     Wait,
+    /// `wait_order`
     WaitOrder,
+    /// `wand`
     Wand,
+    /// `weak`
     Weak,
+    /// `weak0`
     Weak0,
+    /// `weak1`
     Weak1,
+    /// `while`
     While,
+    /// `wildcard`
     Wildcard,
+    /// `wire`
     Wire,
+    /// `with`
     With,
+    /// `within`
     Within,
+    /// `wor`
     Wor,
+    /// `xnor`
     Xnor,
+    /// `xor`
     Xor,
 }
 
 impl Kw {
-    pub fn from_str(s: &str) -> Option<Kw> {
+    /// The keyword spelled `s`, if it is one.
+    pub fn lookup(s: &str) -> Option<Kw> {
         Some(match s {
             "accept_on" => Kw::AcceptOn,
             "alias" => Kw::Alias,
@@ -512,6 +762,7 @@ impl Kw {
         })
     }
 
+    /// How the keyword is spelled.
     pub fn as_str(self) -> &'static str {
         match self {
             Kw::AcceptOn => "accept_on",

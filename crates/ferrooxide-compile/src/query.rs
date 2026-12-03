@@ -8,7 +8,7 @@ use crate::*;
 
 /// The packed dimensions of a value of layout `p`: a struct is one more dimension of its
 /// whole width (IEEE 1800-2017 7.2.1).
-fn packed_dims(p: &Packed) -> Vec<(i64, i64)> {
+fn packed_dims(p: &Packed) -> Dims {
     let mut d = p.dims.clone();
     if p.fields.is_some() {
         d.push((p.leaf_width() - 1, 0));
@@ -17,7 +17,7 @@ fn packed_dims(p: &Packed) -> Vec<(i64, i64)> {
 }
 
 /// (left, right) of a dimension stored as (lowest index, size, descending).
-fn left_right((lo, n, desc): (i64, u32, bool)) -> (i64, i64) {
+fn left_right((lo, n, desc): UnpackedDim) -> (i64, i64) {
     let hi = lo + n as i64 - 1;
     if desc {
         (hi, lo)
@@ -29,7 +29,7 @@ fn left_right((lo, n, desc): (i64, u32, bool)) -> (i64, i64) {
 impl<'a> Compiler<'a> {
     /// The dimensions of `e`, unpacked first, and how many of them are unpacked; None where
     /// the types do not tell (a queue, dynamic or associative array, an expression).
-    pub(crate) fn query_dims(&mut self, e: &Expr, sid: usize) -> R<Option<(Vec<(i64, i64)>, usize)>> {
+    pub(crate) fn query_dims(&mut self, e: &Expr, sid: usize) -> R<Option<(Dims, usize)>> {
         if let Some(x) = self.later_members(e, sid) {
             return self.query_dims(&x, sid);
         }
@@ -107,7 +107,7 @@ impl<'a> Compiler<'a> {
     /// The (unpacked, packed) dimensions of integral variable `name` declared in the module
     /// of scope `sid`, from its declaration.
     #[allow(clippy::type_complexity)]
-    fn later_decl_dims(&mut self, name: &str, sid: usize) -> R<Option<(Vec<(i64, i64)>, Vec<(i64, i64)>)>> {
+    fn later_decl_dims(&mut self, name: &str, sid: usize) -> R<Option<(Dims, Dims)>> {
         let Some(m) = self.hier.scope_module.get(&sid).copied() else { return Ok(None) };
         let found = m.items.iter().find_map(|it| match it {
             Item::Decl(d) => d.names.iter().find(|n| n.name == name).map(|n| (d, n)),
@@ -130,7 +130,7 @@ impl<'a> Compiler<'a> {
 
     /// The packed dimensions of property `name` of class `c` (or a base class), from its
     /// declaration.
-    fn prop_packed(&mut self, mut c: u32, name: &str) -> R<Option<Vec<(i64, i64)>>> {
+    fn prop_packed(&mut self, mut c: u32, name: &str) -> R<Option<Dims>> {
         loop {
             let ci = &self.classes.list[c as usize];
             let (decl, base, scope) = (ci.decl, ci.base, ci.scope);
@@ -147,7 +147,7 @@ impl<'a> Compiler<'a> {
     }
 
     /// The fixed-size unpacked dimensions of signal `s`, (left, right) each.
-    fn sig_unpacked(&self, s: u32) -> Vec<(i64, i64)> {
+    fn sig_unpacked(&self, s: u32) -> Dims {
         let info = self.sig(s);
         match self.sigs.md_dims.get(&s) {
             Some(d) => d.iter().map(|&d| left_right(d)).collect(),
@@ -165,7 +165,7 @@ impl<'a> Compiler<'a> {
         while let ExprKind::IncDec { e, .. } | ExprKind::AssignExpr { lhs: e, .. } = &v.kind {
             v = e;
         }
-        let mk = |ty: Type, packed: Packed, unpacked: Vec<(i64, i64)>| Resolved { ty, packed, unpacked, heap: vec![], param: false, origin: None, error: None };
+        let mk = |ty: Type, packed: Packed, unpacked: Dims| Resolved { ty, packed, unpacked, heap: vec![], param: false, origin: None, error: None };
         let mut base = v;
         let mut nidx = 0;
         while let ExprKind::Index(a, _) = &base.kind {
@@ -189,7 +189,7 @@ impl<'a> Compiler<'a> {
                 if c != NONE {
                     let p = self.prop(c, name)?;
                     if let (Some(l), true) = (&p.layout, nidx <= p.dims.len()) {
-                        let unpacked: Vec<(i64, i64)> = p.dims.iter().zip(&p.desc).map(|(&(lo, n), &d)| left_right((lo, n, d))).collect();
+                        let unpacked: Dims = p.dims.iter().zip(&p.desc).map(|(&(lo, n), &d)| left_right((lo, n, d))).collect();
                         return Ok(mk(p.ty, (**l).clone(), unpacked[nidx..].to_vec()));
                     }
                 }
@@ -266,6 +266,6 @@ impl<'a> Compiler<'a> {
     }
 }
 
-fn vec_packed(dims: Vec<(i64, i64)>, signed: bool) -> Packed {
+fn vec_packed(dims: Dims, signed: bool) -> Packed {
     Packed { dims, signed, int_kind: false, fields: None, leaf: Leaf::Bits, enum_names: None, class: None, two_state: false }
 }

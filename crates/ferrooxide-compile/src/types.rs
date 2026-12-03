@@ -8,13 +8,19 @@ use ferrooxide_front::ast::BinOp as B;
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Type {
     /// a packed vector
-    Vec { w: u32, signed: bool },
+    Vec {
+        w: u32,
+        signed: bool,
+    },
     /// `real` / `realtime`: the value word holds f64 bits
     Real,
     /// `string`: a 64-bit handle of an interned text
     Str,
     /// a queue, dynamic or associative array: a 64-bit handle of a heap object (`heap.rs`)
-    Dyn { kind: DynKind, elem: Elem },
+    Dyn {
+        kind: DynKind,
+        elem: Elem,
+    },
     /// a handle of an object of this class (`classes.list`; NONE: `null`, `new`)
     Class(u32),
     /// an event that is no module's (a class property): a 64-bit handle of an event object

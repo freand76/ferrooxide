@@ -33,8 +33,7 @@ pub fn prompt() {
 
 pub fn run(ses: &mut Session) {
     let mut con = crate::console::Console::new();
-    loop {
-        let Some(line) = con.read() else { break };
+    while let Some(line) = con.read() {
         match execute(ses, &line) {
             Some(out) if out.is_empty() => {}
             Some(out) => println!("{out}"),

@@ -84,7 +84,7 @@ impl<'a> Compiler<'a> {
                 fill: false,
             }).into(),
         };
-        Some((ExprKind::Index(Box::new(a.into()), Box::new(i)).into(), m))
+        Some((ExprKind::Index(Box::new(a), Box::new(i)).into(), m))
     }
 
     /// `{>> {q}}` of strings and queues or dynamic arrays of strings (and integral items of

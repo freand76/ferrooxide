@@ -49,6 +49,10 @@ fn boxed<X>(x: X) -> Box<X> {
     Box::new(x)
 }
 
+/// A use of a named sequence or property: its declaration and the actual arguments by
+/// formal name.
+type SvaUse = (Rc<SvaDecl>, HashMap<String, t::Expr>);
+
 impl Lower {
     /// The module items that set the assertion context (named sequences and properties,
     /// clocking blocks, `default disable iff`), wherever they are in the module.
@@ -188,7 +192,7 @@ impl Lower {
 
     /// A use of a named sequence or property (`s`, `s(args)`): its declaration and the
     /// actual arguments of its formal ones.
-    fn sva_ref(&mut self, e: &t::Expr) -> Result<Option<(Rc<SvaDecl>, HashMap<String, t::Expr>)>> {
+    fn sva_ref(&mut self, e: &t::Expr) -> Result<Option<SvaUse>> {
         let (name, args): (&str, &[t::Arg]) = match &e.kind {
             t::ExprKind::Ident(n) => (n, &[]),
             t::ExprKind::Call { func, args, with_: None, .. } => match &func.kind {

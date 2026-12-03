@@ -37,6 +37,28 @@ use std::rc::Rc;
 
 pub(crate) type R<T> = Result<T, Error>;
 
+/// Parameter values given to a specialization, each with its parameter's name when given
+/// by name.
+pub(crate) type ParamValues = Vec<(Option<String>, PVal)>;
+
+/// Constant dimensions, each (left bound, right bound) as declared.
+pub(crate) type Dims = Vec<(i64, i64)>;
+
+/// An unpacked array dimension: (lowest index, size, descending).
+pub(crate) type UnpackedDim = (i64, u32, bool);
+
+/// The elements of a fixed-size unpacked array (`Compiler::array_elems`).
+pub(crate) struct ArrayElems {
+    /// the array's signal (None: a class property)
+    pub sig: Option<u32>,
+    /// the element width
+    pub width: u32,
+    /// the sizes of the dimensions the elements span
+    pub shape: Vec<u32>,
+    /// the element expressions, from left to right
+    pub elems: Vec<Expr>,
+}
+
 /// Size of the shared scratch region for process temporaries, at the start of memory.
 const SCRATCH_WORDS: u32 = 1 << 16;
 
@@ -130,18 +152,53 @@ impl Scope<'_> {
 }
 
 enum Job<'a> {
-    Proc { kind: ProcKind, body: &'a Stmt, scope: usize, line: Loc },
-    Assign { lhs: Expr, rhs: Expr, delay: Option<Expr>, scope: usize, line: Loc },
+    Proc {
+        kind: ProcKind,
+        body: &'a Stmt,
+        scope: usize,
+        line: Loc,
+    },
+    Assign {
+        lhs: Expr,
+        rhs: Expr,
+        delay: Option<Expr>,
+        scope: usize,
+        line: Loc,
+    },
     /// a concurrent assertion
-    Assert { a: &'a ConcAssert, scope: usize },
+    Assert {
+        a: &'a ConcAssert,
+        scope: usize,
+    },
     /// a variable initializer that is not a constant (a queue's): assigned once at time 0
-    Init { lhs: Expr, rhs: Expr, scope: usize, line: Loc },
+    Init {
+        lhs: Expr,
+        rhs: Expr,
+        scope: usize,
+        line: Loc,
+    },
     /// child input port driven by a parent expression
-    PortIn { child_sig: u32, expr: Expr, scope: usize, line: Loc },
+    PortIn {
+        child_sig: u32,
+        expr: Expr,
+        scope: usize,
+        line: Loc,
+    },
     /// parent lvalue driven by a child output port
-    PortOut { lhs: Expr, child_sig: u32, scope: usize, line: Loc },
+    PortOut {
+        lhs: Expr,
+        child_sig: u32,
+        scope: usize,
+        line: Loc,
+    },
     /// an instance of a user-defined primitive: output, inputs (in the instantiating scope)
-    Udp { module: &'a Module, terms: Vec<Expr>, delay: Option<Expr>, scope: usize, line: Loc },
+    Udp {
+        module: &'a Module,
+        terms: Vec<Expr>,
+        delay: Option<Expr>,
+        scope: usize,
+        line: Loc,
+    },
 }
 
 #[derive(Default)]
@@ -160,7 +217,17 @@ pub(crate) struct PState {
     pub bad: bool,
     /// blocks being compiled inside a loop that have automatic variables: (the loop depth
     /// where the block is, the variables' memory, its `Evict` at the block's start)
-    pub loop_autos: Vec<(usize, Vec<(u32, u32)>, usize)>,
+    pub loop_autos: Vec<LoopAutos>,
+}
+
+/// A block with automatic variables compiled inside a loop (see `ProcBuild::loop_autos`).
+pub struct LoopAutos {
+    /// the loop depth where the block is
+    pub depth: usize,
+    /// the variables' memory (start, length)
+    pub mem: Vec<(u32, u32)>,
+    /// the index of the block's `Evict` instruction
+    pub evict: usize,
 }
 
 pub(crate) struct FuncInst {
@@ -434,7 +501,7 @@ pub(crate) struct Sigs {
     pub(crate) mem_error: Option<Error>,
     /// multi-dimensional arrays (stored flat): per dimension (lowest index, size, declared
     /// with a descending range)
-    pub(crate) md_dims: HashMap<u32, Vec<(i64, u32, bool)>>,
+    pub(crate) md_dims: HashMap<u32, Vec<UnpackedDim>>,
     /// vectors with several packed dimensions (stored [W-1:0]): per dimension (left, right)
     pub(crate) packed_dims: HashMap<u32, Vec<(i64, i64)>>,
     /// arrays declared with a descending range (`mem [N:0]`), for the $readmem warning
@@ -555,7 +622,7 @@ pub fn compile_dialect(
         let first = modules.iter().find_map(|m| Some((m, m.keyword_names.iter().min_by_key(|k| k.1.line)?)));
         if let Some((m, (n, l))) = first {
             let mut msg = format!("'{n}' is a keyword and cannot be a name");
-            if ferrooxide_front::syntax::kw::Kw::from_str(n).is_some_and(|k| k.is_sv()) {
+            if ferrooxide_front::syntax::kw::Kw::lookup(n).is_some_and(|k| k.is_sv()) {
                 msg.push_str(" in SystemVerilog (Verilog-2005 code: -g2005 or `begin_keywords \"1364-2005\")");
             }
             return Err(Error::at(msg, *l, &m.file));
@@ -641,7 +708,7 @@ pub fn compile_dialect(
             let mut seen = HashSet::new();
             for (n, l) in &m.keyword_names {
                 // (only IEEE 1800 reserves it)
-                if !ferrooxide_front::syntax::kw::Kw::from_str(n).is_some_and(|k| k.is_sv()) || !seen.insert(n) {
+                if !ferrooxide_front::syntax::kw::Kw::lookup(n).is_some_and(|k| k.is_sv()) || !seen.insert(n) {
                     continue;
                 }
                 let msg = format!(
@@ -791,6 +858,14 @@ impl<'a> Compiler<'a> {
         Const { w, signed, a: self.prog.mem[s..s + n].to_vec(), b: self.prog.mem[s + n..s + 2 * n].to_vec() }
     }
 
+    /// A new variable `name` of `w` bits, `[w-1:0]`, not an array.
+    pub(crate) fn new_var(&mut self, name: String, w: u32, signed: bool) -> u32 {
+        self.new_signal(name, w, signed, 0, w as i64 - 1, 0, 0, SigKind::Reg)
+    }
+
+    /// A new signal: its width, sign, number of array elements (0: no array), vector range
+    /// `[msb:lsb]`, lowest array index and kind. Returns its id.
+    #[allow(clippy::too_many_arguments)] // the fields of `SignalInfo`
     pub(crate) fn new_signal(
         &mut self,
         name: String,
@@ -813,8 +888,8 @@ impl<'a> Compiler<'a> {
                     msg: format!(
                         "'{}' needs {} MB of simulation memory, more than the limit of {} MB (set FX_MAX_MEM_MB to raise it)",
                         name,
-                        need * 8 >> 20,
-                        self.sigs.mem_limit_words * 8 >> 20
+                        (need * 8) >> 20,
+                        (self.sigs.mem_limit_words * 8) >> 20
                     ),
                     file: self.line.file_or(&self.file),
                     line: self.line.line,

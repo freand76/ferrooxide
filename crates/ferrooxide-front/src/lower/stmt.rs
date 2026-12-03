@@ -57,6 +57,16 @@ fn block(stmts: Vec<Stmt>) -> Stmt {
     Stmt::Block { name: None, decls: vec![], imports: vec![], params: vec![], typedefs: vec![], stmts, fork: None }
 }
 
+/// The declarations of a block (`Lower::block_decls`).
+pub(crate) struct BlockDecls {
+    /// variables and nets
+    pub decls: Vec<Decl>,
+    /// parameters and enum constants, in declaration order
+    pub params: Vec<LocalConst>,
+    /// typedefs
+    pub typedefs: Vec<std::rc::Rc<Typedef>>,
+}
+
 impl Lower {
     /// An immediate assertion (IEEE 1800-2017 16.3): `assert`/`assume` run the pass action
     /// when the expression is true, else the fail action (by default `$error`). `cover` does
@@ -156,7 +166,7 @@ impl Lower {
             match x {
                 Item::Param(mut q) => {
                     q.local = p.kw != Some(Kw::Parameter);
-                    out.push(q);
+                    out.push(*q);
                 }
                 _ => return self.unsupported(p.loc, "this parameter here"),
             }
@@ -164,8 +174,9 @@ impl Lower {
         Ok(out)
     }
 
-    /// The declarations of a block (no directions).
-    pub(crate) fn block_decls(&mut self, v: &[t::Item]) -> Result<(Vec<Decl>, Vec<LocalConst>, Vec<std::rc::Rc<Typedef>>)> {
+    /// The declarations of a block (no directions): its variables and nets, its constants
+    /// and its typedefs.
+    pub(crate) fn block_decls(&mut self, v: &[t::Item]) -> Result<BlockDecls> {
         let mut decls = Vec::new();
         let mut params = Vec::new();
         let mut typedefs = Vec::new();
@@ -178,7 +189,7 @@ impl Lower {
                 t::Item::Param(_) => {
                     for p in self.local_params(it)? {
                         params.extend(p.ty.iter().flat_map(|t| t.enums_vec()).map(LocalConst::Enum));
-                        params.push(LocalConst::Param(p));
+                        params.push(LocalConst::Param(Box::new(p)));
                     }
                     continue;
                 }
@@ -208,7 +219,7 @@ impl Lower {
             params.extend(d.ty.enums_vec().into_iter().map(LocalConst::Enum));
             decls.push(d);
         }
-        Ok((decls, params, typedefs))
+        Ok(BlockDecls { decls, params, typedefs })
     }
 
     pub(crate) fn stmt(&mut self, s: &t::Stmt) -> Result<Stmt> {
@@ -240,7 +251,7 @@ impl Lower {
                 }
                 // (an error ends the lowering: the tables are not restored then)
                 let nlocal = self.local_typedefs.len();
-                let (decls, params, typedefs) = self.block_decls(decls)?;
+                let BlockDecls { decls, params, typedefs } = self.block_decls(decls)?;
                 let nlocals = self.wild.locals.len();
                 self.wild.locals.extend(decls.iter().flat_map(|d| d.names.iter().map(|n| n.name.clone())));
                 self.wild.locals.extend(params.iter().flat_map(LocalConst::names));

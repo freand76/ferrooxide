@@ -27,13 +27,16 @@ pub type ProcFn = unsafe extern "C" fn(*mut Sim, *mut u64, u32, *const u32, *mut
 /// per op. Processes of real designs stay far below it.
 pub const MAX_OPS: usize = 2000;
 
+/// The JIT-compiled code of all processes.
 pub struct Jit {
     // keeps the generated code alive
+    /// keeps the generated code alive
     _module: JITModule,
     /// per process: its compiled function (None: interpreted, see MAX_OPS)
     pub fns: Vec<Option<ProcFn>>,
     /// per-process tables (see ProcFn), concatenated; `table_off[p]` indexes into it
     pub tables: Vec<u32>,
+    /// per process: where its table starts in `tables`
     pub table_off: Vec<usize>,
     /// number of distinct compiled functions
     pub shapes: usize,
@@ -41,14 +44,20 @@ pub struct Jit {
 
 /// A process normalised so that identical processes of different instances compare equal.
 struct Shape {
+    /// the ops, with slots, signals and controls numbered by first use
     ops: Vec<Op>,
     /// per slot index: kept in SSA variables (a scratch temporary no callback touches)
     promoted: Vec<bool>,
+    /// number of distinct slots
     nslots: u32,
+    /// number of distinct signals
     nsigs: u32,
+    /// number of distinct event controls
     nctls: u32,
 }
 
+/// The shape of process `p`'s ops, and its table: `p`, then the slots, signals and controls the
+/// shape's numbers stand for.
 fn normalise(p: u32, ops: &[Op]) -> (Shape, Vec<u32>) {
     use crate::fast::{map_op, Field};
     let mut slots: Vec<u32> = Vec::new();
@@ -93,7 +102,9 @@ fn normalise(p: u32, ops: &[Op]) -> (Shape, Vec<u32>) {
 
 /// Runtime entry points called from generated code.
 pub struct Callbacks {
+    /// (sim, signal, old bit-0 code): a change of a signal
     pub notify: unsafe extern "C" fn(*mut Sim, u32, u32),
+    /// (sim, signal, slot, value, unknown): NBA of a ≤64-bit whole signal
     pub nba: unsafe extern "C" fn(*mut Sim, u32, u32, u64, u64),
     /// (sim, signal, value slot, width): non-blocking store of a wide value read from memory
     pub nba_wide: unsafe extern "C" fn(*mut Sim, u32, u32, u32),
@@ -101,38 +112,63 @@ pub struct Callbacks {
     pub store_elem: unsafe extern "C" fn(*mut Sim, u32, u64, u64, u64, u64),
     /// (sim, array, index value, index unknown, lsb | w << 8, value, unknown)
     pub store_elem_part: unsafe extern "C" fn(*mut Sim, u32, u64, u64, u32, u64, u64),
+    /// (sim, array, index value, index unknown, value, unknown): NBA of an element
     pub nba_elem: unsafe extern "C" fn(*mut Sim, u32, u64, u64, u64, u64),
     /// (sim, signal, slot, w | lsb << 8, words per plane, value, unknown)
     pub store_part_wide: unsafe extern "C" fn(*mut Sim, u32, u32, u32, u32, u64, u64),
+    /// (sim, process, pc) -> next pc or u64::MAX: run a generic instruction
     pub gen: unsafe extern "C" fn(*mut Sim, u32, u32) -> u64,
-    pub wait: unsafe extern "C" fn(*mut Sim, u32, u32, u32),
+    /// (sim, process, delay slot, pc): suspend for a delay
     pub delay: unsafe extern "C" fn(*mut Sim, u32, u32, u32),
+    /// (sim, process, pc): the process ends
     pub halt: unsafe extern "C" fn(*mut Sim, u32, u32),
 }
 
+/// The callbacks declared in the module.
 struct Imports {
+    /// (see `Callbacks`)
     notify: FuncId,
+    /// (see `Callbacks`)
     nba: FuncId,
+    /// (see `Callbacks`)
     nba_wide: FuncId,
+    /// (see `Callbacks`)
     store_elem: FuncId,
+    /// (see `Callbacks`)
     store_elem_part: FuncId,
+    /// (see `Callbacks`)
     nba_elem: FuncId,
+    /// (see `Callbacks`)
     store_part_wide: FuncId,
+    /// (see `Callbacks`)
     gen: FuncId,
+    /// (see `Callbacks`)
     delay: FuncId,
+    /// (see `Callbacks`)
     halt: FuncId,
 }
 
+/// The callbacks as references inside one function.
 struct Refs {
+    /// (see `Callbacks`)
     notify: FuncRef,
+    /// (see `Callbacks`)
     nba: FuncRef,
+    /// (see `Callbacks`)
     nba_wide: FuncRef,
+    /// (see `Callbacks`)
     store_elem: FuncRef,
+    /// (see `Callbacks`)
     store_elem_part: FuncRef,
+    /// (see `Callbacks`)
     nba_elem: FuncRef,
+    /// (see `Callbacks`)
     store_part_wide: FuncRef,
+    /// (see `Callbacks`)
     gen: FuncRef,
+    /// (see `Callbacks`)
     delay: FuncRef,
+    /// (see `Callbacks`)
     halt: FuncRef,
 }
 
@@ -163,7 +199,6 @@ pub fn compile(
     jb.symbol("fx_nba_elem", cb.nba_elem as *const u8);
     jb.symbol("fx_store_part_wide", cb.store_part_wide as *const u8);
     jb.symbol("fx_gen", cb.gen as *const u8);
-    jb.symbol("fx_wait", cb.wait as *const u8);
     jb.symbol("fx_delay", cb.delay as *const u8);
     jb.symbol("fx_halt", cb.halt as *const u8);
     let mut module = JITModule::new(jb);
@@ -282,6 +317,8 @@ pub fn compile(
     Ok(Jit { _module: module, fns, tables, table_off, shapes: shape_ids.len() })
 }
 
+/// Emit the function of one shape: a dispatch on the pc to the op it resumes at, then the ops in
+/// order (each a basic block).
 fn emit_proc(b: &mut FunctionBuilder, r: &Refs, shape: &Shape, proc_size: u32) {
     let ops = &shape.ops[..];
     let i64t = types::I64;
@@ -1211,15 +1248,20 @@ fn and_or(b: &mut FunctionBuilder, is_and: bool, va: Value, xa: Value, vb: Value
 
 /// Access to the words of slot k: memory, or SSA variables for promoted temporaries.
 struct Acc {
+    /// per slot index: its address (memory base plus its offset from the table)
     addr: Vec<Value>,
+    /// per slot index: held in SSA variables
     promoted: Vec<bool>,
+    /// the SSA variable of each (slot index, word) of a promoted slot
     vars: HashMap<(u32, u32), Variable>,
 }
 
 impl Acc {
+    /// The SSA variable of word `j` of promoted slot `k`.
     fn var(&mut self, b: &mut FunctionBuilder, k: u32, j: u32) -> Variable {
         *self.vars.entry((k, j)).or_insert_with(|| b.declare_var(types::I64))
     }
+    /// Load word `j` of slot `k`.
     fn ld(&mut self, b: &mut FunctionBuilder, k: u32, j: u32) -> Value {
         if self.promoted[k as usize] {
             let v = self.var(b, k, j);
@@ -1227,6 +1269,7 @@ impl Acc {
         }
         b.ins().load(types::I64, MemFlags::trusted(), self.addr[k as usize], (j * 8) as i32)
     }
+    /// Store word `j` of slot `k`.
     fn st(&mut self, b: &mut FunctionBuilder, k: u32, j: u32, val: Value) {
         if self.promoted[k as usize] {
             let v = self.var(b, k, j);

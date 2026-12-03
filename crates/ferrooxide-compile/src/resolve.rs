@@ -731,7 +731,7 @@ impl<'a> Compiler<'a> {
 impl DeclTy {
     /// The vector of a variable of this type: its range, sign, and the packed dimensions
     /// of one with several (then the range is that of the flat vector, [W-1:0]).
-    pub(crate) fn var_vector(&self) -> (i64, i64, bool, Option<Vec<(i64, i64)>>) {
+    pub(crate) fn var_vector(&self) -> (i64, i64, bool, Option<crate::Dims>) {
         let (mut m, mut l) = self.range.unwrap_or((0, 0));
         let mut signed = self.signed;
         match self.kind {

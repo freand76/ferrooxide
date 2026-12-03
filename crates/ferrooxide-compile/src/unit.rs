@@ -98,7 +98,7 @@ impl<'a> Compiler<'a> {
                     pd.code = vec![Instr::Halt];
                     pd.frame.clear();
                 }
-                if matches!(r, Ok(_)) {
+                if r.is_ok() {
                     self.subr.unit_ok.insert((f as *const SubroutineDecl, key.0), false);
                 }
                 return r.map(|_| None);

@@ -25,6 +25,7 @@
 use crate::vm::comb_graph;
 use crate::*;
 
+/// A jump target in a body: the end of the body.
 const END: u32 = u32::MAX;
 
 /// The body of a fusible process: instructions with jump targets relative to the body start
@@ -84,6 +85,7 @@ fn body(code: &[Instr]) -> Option<(Vec<Instr>, bool)> {
     Some((out, at_time0))
 }
 
+/// Append a body to `code`, relocating its jumps (`END`: to the end of the body).
 fn append(code: &mut Vec<Instr>, body: &[Instr]) {
     let base = code.len() as u32;
     let end = base + body.len() as u32;
@@ -97,6 +99,7 @@ fn append(code: &mut Vec<Instr>, body: &[Instr]) {
     }
 }
 
+/// Union-find: the representative of `x` (with path compression).
 fn find(uf: &mut [u32], x: u32) -> u32 {
     let mut r = x;
     while uf[r as usize] != r {

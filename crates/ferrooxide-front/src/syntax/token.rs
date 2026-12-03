@@ -91,7 +91,7 @@ pub fn convert(toks: Vec<lexer::Token>) -> Vec<Token> {
         let t = match &tk.tok {
             // an escaped name (`\module `) is never a keyword: the old lexer drops the backslash,
             // the source position tells
-            Tok::Ident(s) if tk.end - tk.pos == s.len() as u32 => match Kw::from_str(s) {
+            Tok::Ident(s) if tk.end - tk.pos == s.len() as u32 => match Kw::lookup(s) {
                 Some(k) => T::Kw(k),
                 None if s.starts_with("__fx_") => T::Directive(s.clone()),
                 None => T::Ident(s.clone()),

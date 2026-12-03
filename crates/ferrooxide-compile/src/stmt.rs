@@ -14,6 +14,16 @@ pub(crate) enum Rhs<'e> {
     Sig(u32),
 }
 
+/// A compiled event control (`Compiler::event_ctl`).
+struct EventCtlCode<'e> {
+    /// the control
+    ctl: u32,
+    /// the expressions hidden signals follow, with those signals
+    followed: Vec<(u32, &'e Expr)>,
+    /// the slots of the event-object handles of its event properties
+    dynamic: Vec<u32>,
+}
+
 impl<'a> Compiler<'a> {
     /// Value of an assignment RHS converted to the LHS width.
     pub(crate) fn rhs_value(&mut self, rhs: &Expr, sid: usize, lw: u32) -> R<u32> {
@@ -362,7 +372,7 @@ impl<'a> Compiler<'a> {
             }
             let (v, w, signed) = c.self_expr(e, sid)?;
             let name = format!("$nbaix{}", c.prog.signals.len());
-            let h = c.new_signal(format!("{}.{name}", c.scopes[sid].name), w, signed, 0, w as i64 - 1, 0, 0, SigKind::Reg);
+            let h = c.new_var(format!("{}.{name}", c.scopes[sid].name), w, signed);
             c.prog.names.pop(); // (no VCD entry)
             c.scopes[sid].syms.insert(name.clone(), Sym::Sig(h));
             let slot = c.sig(h).slot;
@@ -387,7 +397,7 @@ impl<'a> Compiler<'a> {
 
     /// The control of an event control, its expressions that hidden signals follow (with
     /// those signals), and the slots of the event-object handles of its event properties.
-    fn event_ctl<'e>(&mut self, ec: &'e EventCtl, body: &Stmt, sid: usize) -> R<(u32, Vec<(u32, &'e Expr)>, Vec<u32>)> {
+    fn event_ctl<'e>(&mut self, ec: &'e EventCtl, body: &Stmt, sid: usize) -> R<EventCtlCode<'e>> {
         let mut trig = Vec::new();
         let mut followed = Vec::new();
         let mut dynamic = Vec::new();
@@ -432,7 +442,7 @@ impl<'a> Compiler<'a> {
                 }
             }
         }
-        Ok((self.make_ctl(trig), followed, dynamic))
+        Ok(EventCtlCode { ctl: self.make_ctl(trig), followed, dynamic })
     }
 
     /// `@(e, posedge f, ...)` where each expression reads values of objects: their values
@@ -511,7 +521,7 @@ impl<'a> Compiler<'a> {
     fn event_signal(&mut self, e: &Expr, sid: usize) -> R<u32> {
         let (w, _) = self.type_of(e, sid)?.ws();
         let name = format!("{}.$event{}", self.scopes[sid].name, self.prog.signals.len());
-        let h = self.new_signal(name, w, false, 0, w as i64 - 1, 0, 0, SigKind::Reg);
+        let h = self.new_var(name, w, false);
         self.prog.names.pop(); // not a user-visible name (no VCD entry)
         let p = self.begin_proc(self.scopes[sid].name.clone(), ProcClass::Normal);
         self.prog.procs[p as usize].fusible = true;
@@ -546,7 +556,7 @@ impl<'a> Compiler<'a> {
                 self.object_event(v, sid)?;
             }
             Timing::Event(ec) => {
-                let (ctl, followed, dynamic) = self.event_ctl(ec, body, sid)?;
+                let EventCtlCode { ctl, followed, dynamic } = self.event_ctl(ec, body, sid)?;
                 // the hidden signals start from the expressions' values now: their processes
                 // may not yet have seen a change this process made (`j = 1; @(a[j])`), which
                 // would then look like an event
@@ -694,7 +704,7 @@ impl<'a> Compiler<'a> {
                                 continue;
                             }
                             // (a multi-dimensional array is stored flat, row-major, as in a module)
-                            let mut md: Option<Vec<(i64, u32, bool)>> = None;
+                            let mut md: Option<Vec<UnpackedDim>> = None;
                             let (depth, lo, desc) = if dl.dims.len() > 1 {
                                 let mut dims = Vec::new();
                                 let mut total: u64 = 1;
@@ -828,7 +838,7 @@ impl<'a> Compiler<'a> {
                 }
                 match fork {
                     None => {
-                        let pushed = loop_evict.filter(|_| !auto_mem.is_empty()).map(|e| self.code.pb.last_mut().unwrap().loop_autos.push((depth, auto_mem.clone(), e))).is_some();
+                        let pushed = loop_evict.filter(|_| !auto_mem.is_empty()).map(|e| self.code.pb.last_mut().unwrap().loop_autos.push(crate::LoopAutos { depth, mem: auto_mem.clone(), evict: e })).is_some();
                         let r = stmts.iter().try_for_each(|s| self.stmt(s, bsid));
                         if pushed {
                             self.code.pb.last_mut().unwrap().loop_autos.pop();
@@ -853,7 +863,7 @@ impl<'a> Compiler<'a> {
                         // fork starts new instances of the branches being compiled, which read
                         // the variables of the outer call; this call's are copied there for
                         // them (each instance keeps its own copy: a snapshot, not shared)
-                        if let Some(k) = self.code.forks.iter().position(|f| f.st == st as *const Stmt) {
+                        if let Some(k) = self.code.forks.iter().position(|f| std::ptr::eq(f.st, st)) {
                             self.fork_again(k, sid, &auto_mem, statics, join_k, evict)?;
                             if const_block {
                                 let (_, jumps) = self.code.const_blocks.pop().unwrap();
@@ -903,7 +913,7 @@ impl<'a> Compiler<'a> {
                         if join_k != 0 {
                             let pb = self.code.pb.last().unwrap();
                             let depth = pb.loops.len();
-                            let inner: Vec<(Vec<(u32, u32)>, usize)> = pb.loop_autos.iter().filter(|x| depth > 0 && x.0 == depth).map(|x| (x.1.clone(), x.2)).collect();
+                            let inner: Vec<(Vec<(u32, u32)>, usize)> = pb.loop_autos.iter().filter(|x| depth > 0 && x.depth == depth).map(|x| (x.mem.clone(), x.evict)).collect();
                             for (mem, e) in inner {
                                 for &c in &children {
                                     let pd = &mut self.prog.procs[c as usize];
@@ -1827,7 +1837,7 @@ impl<'a> Compiler<'a> {
                 let args = self.fmt_args(args, sid)?;
                 let nl = name.starts_with("$display");
                 let texp = self.texp(sid);
-                self.emit(sys(SysTask::Display { nl, args, scope, fd: None, prefix: "", texp, radix }));
+                self.emit(sys(SysTask::Display { nl, args, scope, fd: None, texp, radix }));
             }
             "$error" | "$warning" | "$info" | "$fatal" => {
                 let mut a = args;
@@ -1848,7 +1858,7 @@ impl<'a> Compiler<'a> {
                 v.push(Some(ExprKind::SysCall("$__ticks".into(), Vec::new()).into()));
                 let args = self.fmt_args(&v, sid)?;
                 let texp = self.texp(sid);
-                self.emit(sys(SysTask::Display { nl: true, args, scope, fd: None, prefix: "", texp, radix: 'd' }));
+                self.emit(sys(SysTask::Display { nl: true, args, scope, fd: None, texp, radix: 'd' }));
                 if name == "$fatal" {
                     self.emit(sys(SysTask::Finish { loc: String::new(), stop: false, fatal: true }));
                 }
@@ -1865,7 +1875,7 @@ impl<'a> Compiler<'a> {
                 let a = [Some(ExprKind::Str(msg).into()), Some(ExprKind::SysCall("$__ticks".into(), Vec::new()).into())];
                 let args = self.fmt_args(&a, sid)?;
                 let texp = self.texp(sid);
-                self.emit(sys(SysTask::Display { nl: true, args, scope, fd: None, prefix: "", texp, radix: 'd' }));
+                self.emit(sys(SysTask::Display { nl: true, args, scope, fd: None, texp, radix: 'd' }));
                 let h = self.here();
                 self.patch(skip, h);
             }
@@ -1879,19 +1889,19 @@ impl<'a> Compiler<'a> {
                 let a = [Some(ExprKind::Str(msg).into()), Some(ExprKind::SysCall("$__ticks".into(), Vec::new()).into())];
                 let args = self.fmt_args(&a, sid)?;
                 let texp = self.texp(sid);
-                self.emit(sys(SysTask::Display { nl: true, args, scope, fd: None, prefix: "", texp, radix: 'd' }));
+                self.emit(sys(SysTask::Display { nl: true, args, scope, fd: None, texp, radix: 'd' }));
             }
             "$fdisplay" | "$fwrite" => {
                 let Some(Some(fd)) = args.first() else { return self.err(format!("{name} needs a file descriptor")) };
                 let (fs, fw, _) = self.self_expr(fd, sid)?;
                 let args = self.fmt_args(&args[1..], sid)?;
                 let texp = self.texp(sid);
-                self.emit(sys(SysTask::Display { nl: name == "$fdisplay", args, scope, fd: Some((fs, fw)), prefix: "", texp, radix }));
+                self.emit(sys(SysTask::Display { nl: name == "$fdisplay", args, scope, fd: Some((fs, fw)), texp, radix }));
             }
             "$fclose" => {
                 if let Some(Some(fd)) = args.first() {
                     let (fs, _, _) = self.self_expr(fd, sid)?;
-                    let loc = format!("{}", self.loc());
+                    let loc = self.loc().to_string();
                     self.emit(sys(SysTask::FClose { s: fs, loc }));
                 }
             }
@@ -1906,7 +1916,7 @@ impl<'a> Compiler<'a> {
                     let (fs, fw, _) = self.self_expr(fd, sid)?;
                     (Some((fs, fw)), rest)
                 } else {
-                    (None, &args[..])
+                    (None, args)
                 };
                 let fargs = self.fmt_args(args, sid)?;
                 if is_mon {
@@ -1944,7 +1954,7 @@ impl<'a> Compiler<'a> {
                     self.emit(Instr::Jmp { to: top });
                 } else {
                     let texp = self.texp(sid);
-                    self.emit(sys(SysTask::Display { nl: true, args: fargs, scope: scope.clone(), fd, prefix: "", texp, radix }));
+                    self.emit(sys(SysTask::Display { nl: true, args: fargs, scope: scope.clone(), fd, texp, radix }));
                     self.emit(Instr::Halt);
                 }
                 self.end_proc();
@@ -2046,7 +2056,6 @@ impl<'a> Compiler<'a> {
                     args: vec![rt::FmtArg::Lit(msg.replace('%', "%%"))],
                     scope,
                     fd: None,
-                    prefix: "",
                     texp: 0,
                     radix: 'd',
                 }));
@@ -2078,7 +2087,7 @@ impl<'a> Compiler<'a> {
             "$finish" | "$stop" => {
                 // $finish(0) prints nothing; otherwise "file:line: $finish called at <time> (<unit>)"
                 let quiet = matches!(args.first(), Some(Some(Expr { kind: ExprKind::Num(n), .. })) if n.digits == "0");
-                let loc = if quiet { String::new() } else { format!("{}", self.loc()) };
+                let loc = if quiet { String::new() } else { self.loc().to_string() };
                 self.emit(sys(SysTask::Finish { loc, stop: name == "$stop", fatal: false }));
             }
             "$dumpfile" => {
@@ -2125,7 +2134,7 @@ impl<'a> Compiler<'a> {
                 };
                 let start = opt(2, self)?;
                 let end = opt(3, self)?;
-                let loc = format!("{}", self.loc());
+                let loc = self.loc().to_string();
                 let hex = name.ends_with('h');
                 if name.starts_with("$write") {
                     self.emit(sys(SysTask::WriteMem { hex, file, sig, start, end }));
@@ -2139,7 +2148,7 @@ impl<'a> Compiler<'a> {
                         let a = [Some(ExprKind::Str(msg.replace('%', "%%")).into())];
                         let args = self.fmt_args(&a, sid)?;
                         let texp = self.texp(sid);
-                        self.emit(sys(SysTask::Display { nl: true, args, scope: scope.clone(), fd: None, prefix: "", texp, radix: 'd' }));
+                        self.emit(sys(SysTask::Display { nl: true, args, scope: scope.clone(), fd: None, texp, radix: 'd' }));
                     }
                     self.emit(sys(SysTask::ReadMem { hex, file, sig, start, end, loc }));
                 }

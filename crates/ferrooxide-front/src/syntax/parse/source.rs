@@ -343,7 +343,7 @@ impl Parser {
                 if !text.is_empty() {
                     text.push(' ');
                 }
-                text.push_str(&super::describe(&t).trim_matches('\''));
+                text.push_str(super::describe(&t).trim_matches('\''));
             }
             rules.push(text);
         }

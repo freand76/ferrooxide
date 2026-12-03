@@ -436,7 +436,7 @@ impl Parser {
                     } else {
                         None
                     };
-                    seq.push((ranges, rep));
+                    seq.push(TransItem { values: ranges, repeat: rep });
                     if !self.eat_p("=>") {
                         break;
                     }

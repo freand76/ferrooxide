@@ -114,7 +114,7 @@ impl<'a> Compiler<'a> {
         let path = self.scopes[sid].name.clone();
         let file = self.file.clone();
         let isid = self.new_scope(path.clone(), Some(sid), file);
-        let it = self.new_signal(format!("{path}.$it{depth}"), elem.w, elem.signed, 0, elem.w as i64 - 1, 0, 0, SigKind::Reg);
+        let it = self.new_var(format!("{path}.$it{depth}"), elem.w, elem.signed);
         self.prog.names.pop();
         {
             let info = &mut self.prog.signals[it as usize];
@@ -122,7 +122,7 @@ impl<'a> Compiler<'a> {
             info.string = elem.leaf == Leaf::Str;
         }
         self.sigs.types[it as usize] = elem.ty();
-        let ix = self.new_signal(format!("{path}.$ix{depth}"), 32, true, 0, 31, 0, 0, SigKind::Reg);
+        let ix = self.new_var(format!("{path}.$ix{depth}"), 32, true);
         self.prog.names.pop();
         self.scopes[isid].syms.insert(format!("$it{depth}"), Sym::Sig(it));
         self.scopes[isid].syms.insert(format!("$ix{depth}"), Sym::Sig(ix));
@@ -621,7 +621,7 @@ impl<'a> Compiler<'a> {
         let v = self.tmp(elem.w);
         self.fixed_loop(f, |c, ix, i| {
             c.emit(Instr::Heap { op: HeapOp::Get, d: v, a: q, b: i, c: NONE, w: elem.w, t, at: 0 });
-            c.emit(Instr::Store { t: rt::Target::Elem { sig, ix }, s: v, mode: mode.clone() });
+            c.emit(Instr::Store { t: rt::Target::Elem { sig, ix }, s: v, mode });
             Ok(())
         })
         .unwrap();

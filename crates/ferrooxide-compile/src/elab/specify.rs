@@ -59,7 +59,7 @@ impl<'a> Compiler<'a> {
                 }
                 let tname = format!("$fxt_{src}");
                 let full = format!("{}.{tname}", self.scopes[sid].name);
-                let t = self.new_signal(full, 64, false, 0, 63, 0, 0, SigKind::Reg);
+                let t = self.new_var(full, 64, false);
                 self.prog.names.pop();
                 self.zero_init(t);
                 self.scopes[sid].syms.insert(tname.clone(), Sym::Sig(t));

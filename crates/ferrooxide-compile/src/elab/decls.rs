@@ -56,7 +56,7 @@ struct Shape {
     /// packed dimensions (the vector is flat)
     pk: Option<Vec<(i64, i64)>>,
     /// the dimensions of a multi-dimensional array (stored flat)
-    md: Option<Vec<(i64, u32, bool)>>,
+    md: Option<Vec<UnpackedDim>>,
     kind: SigKind,
     is_real: bool,
     is_event: bool,
@@ -291,7 +291,7 @@ impl<'a> Compiler<'a> {
         let is_event = mg.kind == NetKind::Event;
         let width = ((msb - lsb).abs() + 1) as u32;
         // a multi-dimensional array is stored flat (row-major); `md` keeps its dimensions
-        let mut md: Option<Vec<(i64, u32, bool)>> = None;
+        let mut md: Option<Vec<UnpackedDim>> = None;
         let mut desc = false;
         let (depth, arr_lo) = match mg.dims.len() {
             0 => (0, 0),
@@ -379,7 +379,7 @@ impl<'a> Compiler<'a> {
         }
         if mg.kind == NetKind::Class && class_arr.is_none() {
             let Some(types::Type::Class(c)) = mg.ty.as_ref().map(|t| t.r.ty) else { unreachable!() };
-            let s = self.new_signal(full, 64, false, 0, 63, 0, 0, SigKind::Reg);
+            let s = self.new_var(full, 64, false);
             self.sigs.types[s as usize] = types::Type::Class(c);
             self.zero_init(s);
             self.scopes[sid].syms.insert(name.clone(), Sym::Sig(s));
@@ -421,14 +421,14 @@ impl<'a> Compiler<'a> {
             self.zero_init(s);
             self.prog.signals[s as usize].event = true;
             // the time of the last trigger, for `.triggered` (never at the start)
-            let ht = self.new_signal(format!("{}.{name}$trig", self.scopes[sid].name), 64, false, 0, 63, 0, 0, SigKind::Reg);
+            let ht = self.new_var(format!("{}.{name}$trig", self.scopes[sid].name), 64, false);
             self.prog.names.pop();
             let slot = self.sig(ht).slot as usize;
             self.prog.mem[slot] = !0;
             self.prog.mem[slot + 1] = 0;
             self.scopes[sid].syms.insert(format!("{name}$trig"), Sym::Sig(ht));
             // toggled by `->>` in the NBA region; a process then triggers the event
-            let nb = self.new_signal(format!("{}.{name}$nba", self.scopes[sid].name), 1, false, 0, 0, 0, 0, SigKind::Reg);
+            let nb = self.new_var(format!("{}.{name}$nba", self.scopes[sid].name), 1, false);
             self.prog.names.pop();
             self.zero_init(nb);
             self.scopes[sid].syms.insert(format!("{name}$nba"), Sym::Sig(nb));
@@ -629,7 +629,7 @@ impl<'a> Compiler<'a> {
         for n in &mut self.prog.names {
             n.1 = canon[n.1 as usize];
         }
-        for (&v, _) in &self.nets.view_of {
+        for &v in self.nets.view_of.keys() {
             if self.prog.signals[v as usize].forced {
                 self.prog.signals[canon[v as usize] as usize].forced = true;
             }

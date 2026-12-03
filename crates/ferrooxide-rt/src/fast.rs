@@ -7,6 +7,8 @@
 
 use crate::*;
 
+/// A specialised op: what the VM and the JIT run for one `Instr` (same pc). Operands are slots as
+/// in `Instr`; the `1` ops work on values of one word per plane.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Op {
     /// execute the original instruction at this pc
@@ -14,95 +16,659 @@ pub enum Op {
     /// a generic jump (wide condition): continues at the pc the generic path returns
     GenJ,
     /// narrow insert: bits [off, off+w) of d = s
-    Ins1 { d: u32, s: u32, off: u8, w: u8 },
+    Ins1 {
+        /// destination slot
+        d: u32,
+        /// source slot
+        s: u32,
+        /// the lowest bit written
+        off: u8,
+        /// width in bits
+        w: u8,
+    },
     // ---- wide ops (65..=MAX_WIDE bits); `w` widths, operands laid out as nw words per plane
-    WCopy { d: u32, s: u32, w: u16 },
-    WAnd { d: u32, a: u32, b: u32, w: u16 },
-    WOr { d: u32, a: u32, b: u32, w: u16 },
-    WXor { d: u32, a: u32, b: u32, w: u16 },
-    WNot { d: u32, s: u32, w: u16 },
-    WAdd { d: u32, a: u32, b: u32, w: u16 },
-    WSub { d: u32, a: u32, b: u32, w: u16 },
-    WEq { d: u32, a: u32, b: u32, w: u16 },
-    WNe { d: u32, a: u32, b: u32, w: u16 },
-    WCaseEq { d: u32, a: u32, b: u32, w: u16 },
-    WCaseNe { d: u32, a: u32, b: u32, w: u16 },
-    WLt { d: u32, a: u32, b: u32, w: u16 },
-    WLe { d: u32, a: u32, b: u32, w: u16 },
+    /// d = s
+    WCopy {
+        /// destination slot
+        d: u32,
+        /// source slot
+        s: u32,
+        /// width in bits
+        w: u16,
+    },
+    /// d = a & b
+    WAnd {
+        /// destination slot
+        d: u32,
+        /// first operand slot
+        a: u32,
+        /// second operand slot
+        b: u32,
+        /// width in bits
+        w: u16,
+    },
+    /// d = a | b
+    WOr {
+        /// destination slot
+        d: u32,
+        /// first operand slot
+        a: u32,
+        /// second operand slot
+        b: u32,
+        /// width in bits
+        w: u16,
+    },
+    /// d = a ^ b
+    WXor {
+        /// destination slot
+        d: u32,
+        /// first operand slot
+        a: u32,
+        /// second operand slot
+        b: u32,
+        /// width in bits
+        w: u16,
+    },
+    /// d = ~s
+    WNot {
+        /// destination slot
+        d: u32,
+        /// source slot
+        s: u32,
+        /// width in bits
+        w: u16,
+    },
+    /// d = a + b
+    WAdd {
+        /// destination slot
+        d: u32,
+        /// first operand slot
+        a: u32,
+        /// second operand slot
+        b: u32,
+        /// width in bits
+        w: u16,
+    },
+    /// d = a - b
+    WSub {
+        /// destination slot
+        d: u32,
+        /// first operand slot
+        a: u32,
+        /// second operand slot
+        b: u32,
+        /// width in bits
+        w: u16,
+    },
+    /// d (1 bit) = a == b
+    WEq {
+        /// destination slot
+        d: u32,
+        /// first operand slot
+        a: u32,
+        /// second operand slot
+        b: u32,
+        /// width in bits
+        w: u16,
+    },
+    /// d (1 bit) = a != b
+    WNe {
+        /// destination slot
+        d: u32,
+        /// first operand slot
+        a: u32,
+        /// second operand slot
+        b: u32,
+        /// width in bits
+        w: u16,
+    },
+    /// d (1 bit) = a === b
+    WCaseEq {
+        /// destination slot
+        d: u32,
+        /// first operand slot
+        a: u32,
+        /// second operand slot
+        b: u32,
+        /// width in bits
+        w: u16,
+    },
+    /// d (1 bit) = a !== b
+    WCaseNe {
+        /// destination slot
+        d: u32,
+        /// first operand slot
+        a: u32,
+        /// second operand slot
+        b: u32,
+        /// width in bits
+        w: u16,
+    },
+    /// d (1 bit) = a < b (unsigned)
+    WLt {
+        /// destination slot
+        d: u32,
+        /// first operand slot
+        a: u32,
+        /// second operand slot
+        b: u32,
+        /// width in bits
+        w: u16,
+    },
+    /// d (1 bit) = a <= b (unsigned)
+    WLe {
+        /// destination slot
+        d: u32,
+        /// first operand slot
+        a: u32,
+        /// second operand slot
+        b: u32,
+        /// width in bits
+        w: u16,
+    },
     /// extract `w` bits at `lsb` of the `sw`-bit value s (in range; either width may be wide)
-    WSlice { d: u32, s: u32, lsb: u32, sw: u16, w: u16 },
-    WResize { d: u32, s: u32, sw: u16, dw: u16, sign: bool },
+    WSlice {
+        /// destination slot
+        d: u32,
+        /// source slot
+        s: u32,
+        /// the lowest bit taken
+        lsb: u32,
+        /// width of the source
+        sw: u16,
+        /// width in bits
+        w: u16,
+    },
+    /// d (`dw` bits) = s (`sw` bits), extended or truncated
+    WResize {
+        /// destination slot
+        d: u32,
+        /// source slot
+        s: u32,
+        /// width of the source
+        sw: u16,
+        /// width of the destination
+        dw: u16,
+        /// sign-extend (else zero-extend)
+        sign: bool,
+    },
     /// insert the `sw`-bit value s at bit `off` of the `dw`-bit value d
-    WIns { d: u32, s: u32, off: u32, dw: u16, sw: u16 },
+    WIns {
+        /// destination slot
+        d: u32,
+        /// source slot
+        s: u32,
+        /// the lowest bit written
+        off: u32,
+        /// width of the destination
+        dw: u16,
+        /// width of the source
+        sw: u16,
+    },
     /// mux with a ≤64-bit condition
-    WMux { d: u32, c: u32, t: u32, f: u32, w: u16 },
-    WBool { d: u32, s: u32, w: u16 },
+    WMux {
+        /// destination slot
+        d: u32,
+        /// slot of the ≤64-bit condition
+        c: u32,
+        /// slot of the value when true
+        t: u32,
+        /// slot of the value when false
+        f: u32,
+        /// width in bits
+        w: u16,
+    },
+    /// d (1 bit) = s is true
+    WBool {
+        /// destination slot
+        d: u32,
+        /// source slot
+        s: u32,
+        /// width in bits
+        w: u16,
+    },
     /// blocking store of a wide value into a whole signal (or constant-index array element)
-    WStore { sig: u32, s: u32, slot: u32, w: u16 },
+    WStore {
+        /// the signal
+        sig: u32,
+        /// source slot
+        s: u32,
+        /// the destination's first word
+        slot: u32,
+        /// width in bits
+        w: u16,
+    },
     /// non-blocking store of a wide value; the value is read from memory by the runtime
-    WNba { sig: u32, s: u32, w: u16 },
+    WNba {
+        /// the signal
+        sig: u32,
+        /// source slot
+        s: u32,
+        /// width in bits
+        w: u16,
+    },
     // ---- memories, selects and stores with fast in-range paths (otherwise: generic path)
     /// d = array element ix (element ≤64 bits, elements 2 words apart from `base`)
-    ArrRead1 { d: u32, base: u32, ix: u32, depth: u32 },
+    ArrRead1 {
+        /// destination slot
+        d: u32,
+        /// the array's first word
+        base: u32,
+        /// slot of the index
+        ix: u32,
+        /// number of elements
+        depth: u32,
+    },
     /// d = (s >> ix) & mask(w) for a ≤64-bit s when ix + w <= sw
-    DynSlice1 { d: u32, s: u32, ix: u32, w: u8, sw: u8 },
+    DynSlice1 {
+        /// destination slot
+        d: u32,
+        /// source slot
+        s: u32,
+        /// slot of the lowest bit taken
+        ix: u32,
+        /// width in bits
+        w: u8,
+        /// width of the source
+        sw: u8,
+    },
     /// logical not of a ≤64-bit value
-    LNot1 { d: u32, s: u32 },
-    LtS1 { d: u32, a: u32, b: u32, w: u8 },
-    LeS1 { d: u32, a: u32, b: u32, w: u8 },
+    LNot1 {
+        /// destination slot
+        d: u32,
+        /// source slot
+        s: u32,
+    },
+    /// d (1 bit) = a < b (signed)
+    LtS1 {
+        /// destination slot
+        d: u32,
+        /// first operand slot
+        a: u32,
+        /// second operand slot
+        b: u32,
+        /// width in bits
+        w: u8,
+    },
+    /// d (1 bit) = a <= b (signed)
+    LeS1 {
+        /// destination slot
+        d: u32,
+        /// first operand slot
+        a: u32,
+        /// second operand slot
+        b: u32,
+        /// width in bits
+        w: u8,
+    },
     /// wire resolution of two ≤64-bit drivers
-    Resolve1 { d: u32, a: u32, b: u32, w: u8 },
-    WResolve { d: u32, a: u32, b: u32, w: u16 },
+    Resolve1 {
+        /// destination slot
+        d: u32,
+        /// first operand slot
+        a: u32,
+        /// second operand slot
+        b: u32,
+        /// width in bits
+        w: u8,
+    },
+    /// wire resolution of two wide drivers
+    WResolve {
+        /// destination slot
+        d: u32,
+        /// first operand slot
+        a: u32,
+        /// second operand slot
+        b: u32,
+        /// width in bits
+        w: u16,
+    },
     /// blocking store of bits [lsb, lsb+w) of a ≤64-bit signal at `slot`
-    StorePart1 { sig: u32, s: u32, slot: u32, lsb: u8, w: u8 },
+    StorePart1 {
+        /// the signal
+        sig: u32,
+        /// source slot
+        s: u32,
+        /// the signal's first word
+        slot: u32,
+        /// the lowest bit
+        lsb: u8,
+        /// width in bits
+        w: u8,
+    },
     /// blocking store of a ≤64-bit array element (runtime call)
-    StoreElem1 { sig: u32, s: u32, ix: u32 },
+    StoreElem1 {
+        /// the signal
+        sig: u32,
+        /// source slot
+        s: u32,
+        /// slot of the element index
+        ix: u32,
+    },
     /// blocking store of bits [lsb, lsb+w) (w ≤ 64) of an array element (runtime call)
-    StoreElemPart1 { sig: u32, s: u32, ix: u32, lsb: u8, w: u8 },
+    StoreElemPart1 {
+        /// the signal
+        sig: u32,
+        /// source slot
+        s: u32,
+        /// slot of the element index
+        ix: u32,
+        /// the lowest bit
+        lsb: u8,
+        /// width in bits
+        w: u8,
+    },
     /// non-blocking store of a ≤64-bit array element (runtime call)
-    NbaElem1 { sig: u32, s: u32, ix: u32 },
+    NbaElem1 {
+        /// the signal
+        sig: u32,
+        /// source slot
+        s: u32,
+        /// slot of the element index
+        ix: u32,
+    },
     /// blocking store of bits [lsb, lsb+w) (w ≤ 64) of a wide signal of `n` words per plane
-    StorePartW { sig: u32, s: u32, slot: u32, lsb: u32, w: u8, n: u8 },
-    Copy1 { d: u32, s: u32 },
+    StorePartW {
+        /// the signal
+        sig: u32,
+        /// source slot
+        s: u32,
+        /// the signal's first word
+        slot: u32,
+        /// the lowest bit
+        lsb: u32,
+        /// width in bits
+        w: u8,
+        /// words per plane of the signal
+        n: u8,
+    },
+    /// d = s (one word per plane)
+    Copy1 {
+        /// destination slot
+        d: u32,
+        /// source slot
+        s: u32,
+    },
     /// d = (s >> sh) & mask
-    Slice1 { d: u32, s: u32, sh: u8, w: u8 },
+    Slice1 {
+        /// destination slot
+        d: u32,
+        /// source slot
+        s: u32,
+        /// the lowest bit taken
+        sh: u8,
+        /// width in bits
+        w: u8,
+    },
     /// zero-extend / truncate
-    Trunc1 { d: u32, s: u32, w: u8 },
+    Trunc1 {
+        /// destination slot
+        d: u32,
+        /// source slot
+        s: u32,
+        /// width of the result
+        w: u8,
+    },
     /// sign-extend from `sw` bits, then mask
-    Sext1 { d: u32, s: u32, sw: u8, w: u8 },
-    Not1 { d: u32, s: u32, w: u8 },
+    Sext1 {
+        /// destination slot
+        d: u32,
+        /// source slot
+        s: u32,
+        /// width of the source
+        sw: u8,
+        /// width of the result
+        w: u8,
+    },
+    /// d = ~s
+    Not1 {
+        /// destination slot
+        d: u32,
+        /// source slot
+        s: u32,
+        /// width in bits
+        w: u8,
+    },
     /// to 2-state: x/z bits become 0
-    To21 { d: u32, s: u32 },
-    And1 { d: u32, a: u32, b: u32 },
-    Or1 { d: u32, a: u32, b: u32 },
-    Xor1 { d: u32, a: u32, b: u32 },
-    Xnor1 { d: u32, a: u32, b: u32, w: u8 },
-    Add1 { d: u32, a: u32, b: u32, w: u8 },
-    Sub1 { d: u32, a: u32, b: u32, w: u8 },
-    Mul1 { d: u32, a: u32, b: u32, w: u8 },
-    Eq1 { d: u32, a: u32, b: u32 },
-    Ne1 { d: u32, a: u32, b: u32 },
-    CaseEq1 { d: u32, a: u32, b: u32 },
-    CaseNe1 { d: u32, a: u32, b: u32 },
-    Lt1 { d: u32, a: u32, b: u32 },
-    Le1 { d: u32, a: u32, b: u32 },
-    Shl1 { d: u32, a: u32, b: u32, w: u8 },
-    Shr1 { d: u32, a: u32, b: u32, w: u8 },
+    To21 {
+        /// destination slot
+        d: u32,
+        /// source slot
+        s: u32,
+    },
+    /// d = a & b
+    And1 {
+        /// destination slot
+        d: u32,
+        /// first operand slot
+        a: u32,
+        /// second operand slot
+        b: u32,
+    },
+    /// d = a | b
+    Or1 {
+        /// destination slot
+        d: u32,
+        /// first operand slot
+        a: u32,
+        /// second operand slot
+        b: u32,
+    },
+    /// d = a ^ b
+    Xor1 {
+        /// destination slot
+        d: u32,
+        /// first operand slot
+        a: u32,
+        /// second operand slot
+        b: u32,
+    },
+    /// d = a ~^ b
+    Xnor1 {
+        /// destination slot
+        d: u32,
+        /// first operand slot
+        a: u32,
+        /// second operand slot
+        b: u32,
+        /// width in bits
+        w: u8,
+    },
+    /// d = a + b
+    Add1 {
+        /// destination slot
+        d: u32,
+        /// first operand slot
+        a: u32,
+        /// second operand slot
+        b: u32,
+        /// width in bits
+        w: u8,
+    },
+    /// d = a - b
+    Sub1 {
+        /// destination slot
+        d: u32,
+        /// first operand slot
+        a: u32,
+        /// second operand slot
+        b: u32,
+        /// width in bits
+        w: u8,
+    },
+    /// d = a * b
+    Mul1 {
+        /// destination slot
+        d: u32,
+        /// first operand slot
+        a: u32,
+        /// second operand slot
+        b: u32,
+        /// width in bits
+        w: u8,
+    },
+    /// d (1 bit) = a == b
+    Eq1 {
+        /// destination slot
+        d: u32,
+        /// first operand slot
+        a: u32,
+        /// second operand slot
+        b: u32,
+    },
+    /// d (1 bit) = a != b
+    Ne1 {
+        /// destination slot
+        d: u32,
+        /// first operand slot
+        a: u32,
+        /// second operand slot
+        b: u32,
+    },
+    /// d (1 bit) = a === b
+    CaseEq1 {
+        /// destination slot
+        d: u32,
+        /// first operand slot
+        a: u32,
+        /// second operand slot
+        b: u32,
+    },
+    /// d (1 bit) = a !== b
+    CaseNe1 {
+        /// destination slot
+        d: u32,
+        /// first operand slot
+        a: u32,
+        /// second operand slot
+        b: u32,
+    },
+    /// d (1 bit) = a < b (unsigned)
+    Lt1 {
+        /// destination slot
+        d: u32,
+        /// first operand slot
+        a: u32,
+        /// second operand slot
+        b: u32,
+    },
+    /// d (1 bit) = a <= b (unsigned)
+    Le1 {
+        /// destination slot
+        d: u32,
+        /// first operand slot
+        a: u32,
+        /// second operand slot
+        b: u32,
+    },
+    /// d = a << b
+    Shl1 {
+        /// destination slot
+        d: u32,
+        /// first operand slot
+        a: u32,
+        /// slot of the shift amount
+        b: u32,
+        /// width in bits
+        w: u8,
+    },
+    /// d = a >> b
+    Shr1 {
+        /// destination slot
+        d: u32,
+        /// first operand slot
+        a: u32,
+        /// slot of the shift amount
+        b: u32,
+        /// width in bits
+        w: u8,
+    },
     /// two-part concatenation: d = hi << sh | lo
-    Cat2 { d: u32, hi: u32, lo: u32, sh: u8 },
-    Mux1 { d: u32, c: u32, t: u32, f: u32 },
-    Bool1 { d: u32, s: u32 },
-    RedAnd1 { d: u32, s: u32, w: u8 },
-    RedXor1 { d: u32, s: u32 },
-    Jmp { to: u32 },
-    Jz1 { c: u32, to: u32 },
+    Cat2 {
+        /// destination slot
+        d: u32,
+        /// slot of the high part
+        hi: u32,
+        /// slot of the low part
+        lo: u32,
+        /// width of the low part
+        sh: u8,
+    },
+    /// d = c ? t : f (≤64 bits)
+    Mux1 {
+        /// destination slot
+        d: u32,
+        /// condition slot
+        c: u32,
+        /// slot of the value when true
+        t: u32,
+        /// slot of the value when false
+        f: u32,
+    },
+    /// d (1 bit) = s is true
+    Bool1 {
+        /// destination slot
+        d: u32,
+        /// source slot
+        s: u32,
+    },
+    /// d (1 bit) = &s
+    RedAnd1 {
+        /// destination slot
+        d: u32,
+        /// source slot
+        s: u32,
+        /// width in bits
+        w: u8,
+    },
+    /// d (1 bit) = ^s
+    RedXor1 {
+        /// destination slot
+        d: u32,
+        /// source slot
+        s: u32,
+    },
+    /// jump
+    Jmp {
+        /// the jump target (pc)
+        to: u32,
+    },
+    /// jump if the 1-bit condition is not 1
+    Jz1 {
+        /// condition slot
+        c: u32,
+        /// the jump target (pc)
+        to: u32,
+    },
     /// blocking whole-signal store of a ≤64-bit value; `slot` is the signal's slot
-    Store1 { sig: u32, s: u32, slot: u32 },
+    Store1 {
+        /// the signal
+        sig: u32,
+        /// source slot
+        s: u32,
+        /// the signal's first word
+        slot: u32,
+    },
     /// non-blocking whole-signal store of a ≤64-bit value
-    Nba1 { sig: u32, s: u32, slot: u32 },
-    Wait { ctl: u32 },
+    Nba1 {
+        /// the signal
+        sig: u32,
+        /// source slot
+        s: u32,
+        /// the signal's first word
+        slot: u32,
+    },
+    /// suspend until the event control fires
+    Wait {
+        /// the event control
+        ctl: u32,
+    },
     /// delay by the (≤64-bit) value in slot s
-    Delay { s: u32 },
+    Delay {
+        /// source slot
+        s: u32,
+    },
+    /// the process ends
     Halt,
 }
 
@@ -112,10 +678,14 @@ pub fn mk(w: u8) -> u64 {
     u64::MAX >> (64 - w as u32)
 }
 
+/// The kind of an id an op field holds (`map_op`).
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum Field {
+    /// a memory slot
     Slot,
+    /// a signal id
     Sig,
+    /// an event control id
     Ctl,
 }
 
@@ -224,6 +794,7 @@ pub fn lower(code: &[Instr], sigs: &[SignalInfo], elem_sig: &std::collections::H
     code.iter().map(|i| lower1(i, sigs, elem_sig)).collect()
 }
 
+/// Lower one instruction: a narrow op, else a wide one, else `Op::Gen`.
 fn lower1(ins: &Instr, sigs: &[SignalInfo], elem_sig: &std::collections::HashMap<(u32, u32), u32>) -> Op {
     if let Instr::Store { t, .. } = ins {
         if sigs[t_sig(t) as usize].forced {
@@ -240,9 +811,10 @@ fn lower1(ins: &Instr, sigs: &[SignalInfo], elem_sig: &std::collections::HashMap
 /// widest value the wide ops handle (the JIT unrolls word loops)
 pub const MAX_WIDE: u32 = 1024;
 
+/// The op of an instruction on values of 65 to `MAX_WIDE` bits (`Op::Gen` if none).
 fn lower_wide(ins: &Instr, sigs: &[SignalInfo], elem_sig: &std::collections::HashMap<(u32, u32), u32>) -> Op {
     use crate::Instr as I;
-    let ok = |w: u32| w >= 1 && w <= MAX_WIDE;
+    let ok = |w: u32| (1..=MAX_WIDE).contains(&w);
     match *ins {
         I::Jmp { .. } | I::Jz { .. } | I::Disable { .. } | I::CallSub { .. } | I::RetSub { .. } => Op::GenJ,
         I::Insert { d, dw, s, sw, off } if dw <= 64 && off + sw <= dw => Op::Ins1 { d, s, off: off as u8, w: sw as u8 },
@@ -313,6 +885,7 @@ fn lower_wide(ins: &Instr, sigs: &[SignalInfo], elem_sig: &std::collections::Has
     }
 }
 
+/// The signal a store target writes.
 fn t_sig(t: &Target) -> u32 {
     match *t {
         Target::Whole { sig }
@@ -325,6 +898,7 @@ fn t_sig(t: &Target) -> u32 {
     }
 }
 
+/// The op of an instruction on ≤64-bit values (`Op::Gen` if none).
 fn lower_narrow(ins: &Instr, sigs: &[SignalInfo], elem_sig: &std::collections::HashMap<(u32, u32), u32>) -> Op {
     use crate::Instr as I;
     // a plain index: offset = value (no negation, no offset), at most 32 bits (wider ones
@@ -450,6 +1024,7 @@ fn lower_narrow(ins: &Instr, sigs: &[SignalInfo], elem_sig: &std::collections::H
 // ---------------------------------------------------------------------------------------------
 // single-word 4-state kernels: (value, unknown) pairs
 
+/// 4-state AND of one word: (value, unknown) pairs.
 #[inline(always)]
 pub fn and1(va: u64, xa: u64, vb: u64, xb: u64) -> (u64, u64) {
     if (xa | xb) == 0 {
@@ -462,6 +1037,7 @@ pub fn and1(va: u64, xa: u64, vb: u64, xb: u64) -> (u64, u64) {
     (k1 | rx, rx)
 }
 
+/// 4-state OR of one word: (value, unknown) pairs.
 #[inline(always)]
 pub fn or1(va: u64, xa: u64, vb: u64, xb: u64) -> (u64, u64) {
     if (xa | xb) == 0 {
@@ -473,6 +1049,7 @@ pub fn or1(va: u64, xa: u64, vb: u64, xb: u64) -> (u64, u64) {
     (k1 | rx, rx)
 }
 
+/// Sign-extend the low `w` bits of `v` to 64 bits.
 #[inline(always)]
 pub fn sext(v: u64, w: u32) -> u64 {
     if w >= 64 {
@@ -480,14 +1057,6 @@ pub fn sext(v: u64, w: u32) -> u64 {
     } else {
         let sh = 64 - w;
         (((v << sh) as i64) >> sh) as u64
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    #[test]
-    fn sizes() {
-        eprintln!("Op {} Instr {}", std::mem::size_of::<super::Op>(), std::mem::size_of::<crate::Instr>());
     }
 }
 

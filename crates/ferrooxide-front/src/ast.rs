@@ -179,17 +179,30 @@ pub enum TypeKind {
     Struct(std::rc::Rc<StructType>),
     Enum(std::rc::Rc<EnumType>),
     /// a type name: a typedef, type parameter or class (`scope`: `p::T`, `C::T`)
-    Named { scope: Option<String>, name: String },
+    Named {
+        scope: Option<String>,
+        name: String,
+    },
     /// `C #(args)::T`: typedef T of a specialization
-    SpecMember { class: ClassRef, name: String },
+    SpecMember {
+        class: ClassRef,
+        name: String,
+    },
     /// `C #(args)`, `p::C #(args)`: the specialization of parameterized class C with these
     /// parameter values (a type in `args` as written), made where the type is resolved
-    Spec { scope: Option<String>, name: String, args: std::rc::Rc<Vec<Conn>> },
+    Spec {
+        scope: Option<String>,
+        name: String,
+        args: std::rc::Rc<Vec<Conn>>,
+    },
     /// `virtual interface X` (a modport only restricts access)
     VirtualInterface(String),
     /// `port.T` (`typedef port.T name;`, IEEE 1800-2017 6.18): type T of the interface
     /// instance that interface port `port` connects
-    IfaceMember { port: String, name: String },
+    IfaceMember {
+        port: String,
+        name: String,
+    },
     /// `type(e)` of an expression (`type(data_type)` is that type)
     TypeOf(Box<Expr>),
 }
@@ -238,7 +251,7 @@ pub struct EnumItem {
 /// or the constants of an enum type a declaration there writes.
 #[derive(Debug, Clone)]
 pub enum LocalConst {
-    Param(ParamDecl),
+    Param(Box<ParamDecl>),
     Enum(std::rc::Rc<EnumType>),
 }
 
@@ -512,30 +525,86 @@ pub enum ProcKind {
 #[derive(Debug, Clone)]
 pub enum Item {
     Decl(Decl),
-    Param(ParamDecl),
+    Param(Box<ParamDecl>),
     /// `parameter type T = logic [7:0];` (`default` None: no default type)
-    TypeParam { local: bool, name: String, default: Option<std::rc::Rc<DataType>>, line: Loc },
+    TypeParam {
+        local: bool,
+        name: String,
+        default: Option<std::rc::Rc<DataType>>,
+        line: Loc,
+    },
     /// a `specify` path delay: `(a, b *> q) = (rise, fall);` (conditions and edges ignored)
     /// `parallel`: a `=>` path between two whole terminals (the same width, 30.4.5)
-    SpecPath { srcs: Vec<String>, dsts: Vec<String>, delay: Expr, parallel: bool, line: Loc },
+    SpecPath {
+        srcs: Vec<String>,
+        dsts: Vec<String>,
+        delay: Expr,
+        parallel: bool,
+        line: Loc,
+    },
     /// `defparam a.b.P = value;` (the target path includes the parameter name)
-    Defparam { target: Vec<String>, value: Expr, line: Loc },
+    Defparam {
+        target: Vec<String>,
+        value: Expr,
+        line: Loc,
+    },
     /// `strength`: drive strength (strength0, strength1), levels 0 (highz) .. 7 (supply)
-    ContAssign { delay: Option<Expr>, lhs: Expr, rhs: Expr, strength: Option<(u8, u8)>, line: Loc },
-    Process { kind: ProcKind, body: Stmt, line: Loc },
-    Instances { module: String, params: Vec<Conn>, insts: Vec<Instance>, line: Loc },
-    Subroutine(SubroutineDecl),
+    ContAssign {
+        delay: Option<Expr>,
+        lhs: Expr,
+        rhs: Expr,
+        strength: Option<(u8, u8)>,
+        line: Loc,
+    },
+    Process {
+        kind: ProcKind,
+        body: Stmt,
+        line: Loc,
+    },
+    Instances {
+        module: String,
+        params: Vec<Conn>,
+        insts: Vec<Instance>,
+        line: Loc,
+    },
+    Subroutine(Box<SubroutineDecl>),
     Class(std::rc::Rc<ClassDecl>),
     /// a specialization `C #(args)` the module or package names (made by the compiler
     /// before code is compiled: virtual calls see the classes that exist then; until they
     /// dispatch through tables, A3)
     SpecUse(SpecUse),
-    GenFor { init_var: String, init: Expr, cond: Expr, step_var: String, step: Expr, name: Option<String>, items: Vec<Item>, line: Loc },
+    GenFor {
+        init_var: String,
+        init: Expr,
+        cond: Expr,
+        step_var: String,
+        step: Expr,
+        name: Option<String>,
+        items: Vec<Item>,
+        line: Loc,
+    },
     /// `direct`: the whole block of an enclosing conditional (written without begin-end):
     /// its blocks are in the enclosing conditional's scope (IEEE 1800 27.5)
-    GenIf { cond: Expr, then_items: Vec<Item>, then_name: Option<String>, else_items: Vec<Item>, else_name: Option<String>, direct: bool, line: Loc },
-    GenCase { expr: Expr, arms: Vec<(Vec<Expr>, Option<String>, Vec<Item>)>, direct: bool, line: Loc },
-    GenBlock { name: Option<String>, items: Vec<Item>, line: Loc },
+    GenIf {
+        cond: Expr,
+        then_items: Vec<Item>,
+        then_name: Option<String>,
+        else_items: Vec<Item>,
+        else_name: Option<String>,
+        direct: bool,
+        line: Loc,
+    },
+    GenCase {
+        expr: Expr,
+        arms: Vec<(Vec<Expr>, Option<String>, Vec<Item>)>,
+        direct: bool,
+        line: Loc,
+    },
+    GenBlock {
+        name: Option<String>,
+        items: Vec<Item>,
+        line: Loc,
+    },
     /// gate primitive: and/or/nand/nor/xor/xnor/not/buf
     /// `dims`: an array of gate instances, e.g. `buf b[7:0] (o, i);`
     Gate {
@@ -551,7 +620,11 @@ pub enum Item {
     Assert(Box<ConcAssert>),
     /// an elaboration system task (IEEE 1800-2017 20.11): `$fatal`, `$error`, `$warning`,
     /// `$info` as an item, reported when its scope is elaborated
-    ElabTask { name: String, args: Vec<Option<Expr>>, line: Loc },
+    ElabTask {
+        name: String,
+        args: Vec<Option<Expr>>,
+        line: Loc,
+    },
     Typedef(std::rc::Rc<Typedef>),
 }
 
@@ -593,7 +666,11 @@ pub enum Property {
     And(Box<Property>, Box<Property>),
     Or(Box<Property>, Box<Property>),
     /// `ante |-> cons`, `ante |=> cons` (`next`)
-    Implies { ante: Sequence, next: bool, cons: Box<Property> },
+    Implies {
+        ante: Sequence,
+        next: bool,
+        cons: Box<Property>,
+    },
     /// `if (e) p [else q]`
     If(Expr, Box<Property>, Option<Box<Property>>),
 }
@@ -699,17 +776,32 @@ pub struct Constraint {
 #[derive(Debug, Clone)]
 pub enum CItem {
     /// an expression that must be true (`soft`: unless it conflicts with others)
-    Expr { soft: bool, e: Expr },
+    Expr {
+        soft: bool,
+        e: Expr,
+    },
     /// `e inside {set}`: values and ranges `[lo:hi]`
-    Inside { soft: bool, e: Expr, set: Vec<(Expr, Option<Expr>)> },
+    Inside {
+        soft: bool,
+        e: Expr,
+        set: Vec<(Expr, Option<Expr>)>,
+    },
     /// `e dist {items}`
-    Dist { soft: bool, e: Expr, items: Vec<DistItem> },
+    Dist {
+        soft: bool,
+        e: Expr,
+        items: Vec<DistItem>,
+    },
     /// `guard -> items`
     Implies(Expr, Vec<CItem>),
     /// `if (cond) items else items`
     If(Expr, Vec<CItem>, Vec<CItem>),
     /// `foreach (arr[i, j]) items`
-    Foreach { arr: Expr, vars: Vec<Option<String>>, items: Vec<CItem> },
+    Foreach {
+        arr: Expr,
+        vars: Vec<Option<String>>,
+        items: Vec<CItem>,
+    },
     /// `unique {values}`
     Unique(Vec<Expr>),
     /// `solve a before b`: it changes only how likely the solutions are
@@ -769,51 +861,170 @@ pub enum Stmt {
     /// `fork`: Some(join kind) for fork ... join / join_any / join_none
     /// `imports`: the block's imports
     /// `params`: parameters declared in the block (local to it)
-    Block { name: Option<String>, decls: Vec<Decl>, imports: Vec<Import>, params: Vec<LocalConst>, typedefs: Vec<std::rc::Rc<Typedef>>, stmts: Vec<Stmt>, fork: Option<Join> },
-    Assign { lhs: Expr, rhs: Expr, nonblocking: bool, timing: Option<Timing>, line: Loc },
-    If { cond: Expr, then_s: Box<Stmt>, else_s: Option<Box<Stmt>>, line: Loc },
+    Block {
+        name: Option<String>,
+        decls: Vec<Decl>,
+        imports: Vec<Import>,
+        params: Vec<LocalConst>,
+        typedefs: Vec<std::rc::Rc<Typedef>>,
+        stmts: Vec<Stmt>,
+        fork: Option<Join>,
+    },
+    Assign {
+        lhs: Expr,
+        rhs: Expr,
+        nonblocking: bool,
+        timing: Option<Timing>,
+        line: Loc,
+    },
+    If {
+        cond: Expr,
+        then_s: Box<Stmt>,
+        else_s: Option<Box<Stmt>>,
+        line: Loc,
+    },
     /// `if (a &&& e matches p ...) then else` (IEEE 1800-2017 12.6.2): the parts of the
     /// condition, left to right; the pattern variables are visible in `then_s`
-    IfMatches { cond: Vec<CondPart>, then_s: Box<Stmt>, else_s: Option<Box<Stmt>>, line: Loc },
+    IfMatches {
+        cond: Vec<CondPart>,
+        then_s: Box<Stmt>,
+        else_s: Option<Box<Stmt>>,
+        line: Loc,
+    },
     /// `case (e) matches` (12.6.1): the first item whose pattern matches and whose guard
     /// holds runs, else `default`; `unique`: `priority` (no item matching is reported;
     /// `unique case ... matches` is not supported)
-    CaseMatches { kind: CaseKind, unique: bool, expr: Expr, items: Vec<MatchItem>, default: Option<Box<Stmt>>, line: Loc },
-    Case { kind: CaseKind, expr: Expr, arms: Vec<(Vec<Expr>, Stmt)>, default: Option<Box<Stmt>>, line: Loc },
-    For { init: Box<Stmt>, cond: Expr, step: Box<Stmt>, body: Box<Stmt>, line: Loc },
-    While { cond: Expr, body: Box<Stmt>, line: Loc },
-    DoWhile { cond: Expr, body: Box<Stmt>, line: Loc },
-    Repeat { count: Expr, body: Box<Stmt>, line: Loc },
-    Forever { body: Box<Stmt>, line: Loc },
-    Timed { timing: Timing, body: Box<Stmt>, line: Loc },
-    Wait { cond: Expr, body: Box<Stmt>, line: Loc },
-    SysTask { name: String, args: Vec<Option<Expr>>, line: Loc },
-    TaskCall { name: String, args: Vec<Expr>, line: Loc },
+    CaseMatches {
+        kind: CaseKind,
+        unique: bool,
+        expr: Expr,
+        items: Vec<MatchItem>,
+        default: Option<Box<Stmt>>,
+        line: Loc,
+    },
+    Case {
+        kind: CaseKind,
+        expr: Expr,
+        arms: Vec<(Vec<Expr>, Stmt)>,
+        default: Option<Box<Stmt>>,
+        line: Loc,
+    },
+    For {
+        init: Box<Stmt>,
+        cond: Expr,
+        step: Box<Stmt>,
+        body: Box<Stmt>,
+        line: Loc,
+    },
+    While {
+        cond: Expr,
+        body: Box<Stmt>,
+        line: Loc,
+    },
+    DoWhile {
+        cond: Expr,
+        body: Box<Stmt>,
+        line: Loc,
+    },
+    Repeat {
+        count: Expr,
+        body: Box<Stmt>,
+        line: Loc,
+    },
+    Forever {
+        body: Box<Stmt>,
+        line: Loc,
+    },
+    Timed {
+        timing: Timing,
+        body: Box<Stmt>,
+        line: Loc,
+    },
+    Wait {
+        cond: Expr,
+        body: Box<Stmt>,
+        line: Loc,
+    },
+    SysTask {
+        name: String,
+        args: Vec<Option<Expr>>,
+        line: Loc,
+    },
+    TaskCall {
+        name: String,
+        args: Vec<Expr>,
+        line: Loc,
+    },
     /// a method call as a statement (a task, or a function whose result is not used)
-    MethodCall { obj: Expr, name: String, args: Vec<Expr>, line: Loc },
+    MethodCall {
+        obj: Expr,
+        name: String,
+        args: Vec<Expr>,
+        line: Loc,
+    },
     /// `C::m(args);`: a static method call as a statement
-    StaticCall { class: ClassRef, name: String, args: Vec<Expr>, line: Loc },
-    Disable { name: String, line: Loc },
+    StaticCall {
+        class: ClassRef,
+        name: String,
+        args: Vec<Expr>,
+        line: Loc,
+    },
+    Disable {
+        name: String,
+        line: Loc,
+    },
     /// `force lhs = rhs` (`rhs` None: `release lhs`)
-    Force { lhs: Expr, rhs: Option<Expr>, line: Loc },
+    Force {
+        lhs: Expr,
+        rhs: Option<Expr>,
+        line: Loc,
+    },
     /// `-> e`, `->> e` (nonblocking: in the NBA region)
     /// `-> e` / `->> e`: a module's event (a name) or an event property
-    Trigger { target: Expr, nonblocking: bool, line: Loc },
-    Return { value: Option<Expr>, line: Loc },
-    Break { line: Loc },
-    Continue { line: Loc },
+    Trigger {
+        target: Expr,
+        nonblocking: bool,
+        line: Loc,
+    },
+    Return {
+        value: Option<Expr>,
+        line: Loc,
+    },
+    Break {
+        line: Loc,
+    },
+    Continue {
+        line: Loc,
+    },
     /// `void'(f(...))`: a function call whose value is not used; also an array method with
     /// `with` called as a statement (`q.sort with (e);`)
-    Discard { e: Expr, line: Loc },
+    Discard {
+        e: Expr,
+        line: Loc,
+    },
     /// `wait fork`: until the fork branches the process started have ended
-    WaitFork { line: Loc },
+    WaitFork {
+        line: Loc,
+    },
     /// `foreach (array[i, j])` over an array the compiler resolves (a member, an element, a
     /// name declared elsewhere): one loop per named variable (None: a skipped dimension)
-    Foreach { array: Expr, vars: Vec<Option<String>>, body: Box<Stmt>, line: Loc },
+    Foreach {
+        array: Expr,
+        vars: Vec<Option<String>>,
+        body: Box<Stmt>,
+        line: Loc,
+    },
     /// a deferred immediate assertion (IEEE 1800-2017 16.4): the condition is evaluated
     /// here, the action runs in the Reactive region (`#0`) or the Postponed region (`final`)
     /// of the time step, once for the last evaluation in it
-    Deferred { final_: bool, cover: bool, cond: Expr, pass: Box<Stmt>, fail: Box<Stmt>, line: Loc },
+    Deferred {
+        final_: bool,
+        cover: bool,
+        cond: Expr,
+        pass: Box<Stmt>,
+        fail: Box<Stmt>,
+        line: Loc,
+    },
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -1197,7 +1408,12 @@ pub enum ExprKind {
     /// `arr.m with (e)` (IEEE 1800-2017 7.12): array method `m` with `e` evaluated for each
     /// element; in `e` the element is `$it<depth>` and its index `$ix<depth>` (`depth`:
     /// of `with` expressions nested in one another, from 0)
-    ArrayWith { arr: Box<Expr>, method: String, depth: usize, with: Box<Expr> },
+    ArrayWith {
+        arr: Box<Expr>,
+        method: String,
+        depth: usize,
+        with: Box<Expr>,
+    },
     /// `obj.randomize(vars) with {constraints}` (IEEE 1800-2017 18.6, 18.7): obj None: of
     /// `this` (in a class), or `std::randomize(vars)` of variables (`std`, or no class
     /// around the call); `vars`: the
@@ -1206,22 +1422,42 @@ pub enum ExprKind {
     /// Names in `vars` and `with` are as written (the compiler binds those the object has to
     /// it, IEEE 1800-2017 18.7; `local::x` is the caller's `x`); `only`: `with (a, b)`, only
     /// these names are the object's (18.7.1)
-    Randomize { obj: Option<Box<Expr>>, vars: Vec<Expr>, with: Option<Vec<CItem>>, std: bool, only: Option<Vec<String>> },
+    Randomize {
+        obj: Option<Box<Expr>>,
+        vars: Vec<Expr>,
+        with: Option<Vec<CItem>>,
+        std: bool,
+        only: Option<Vec<String>>,
+    },
     /// `$` in an index of a queue: its last index
     Last,
     /// `++x` / `x--` in an expression: assigns `x` and gives the new (prefix) or old value
-    IncDec { prefix: bool, inc: bool, e: Box<Expr> },
+    IncDec {
+        prefix: bool,
+        inc: bool,
+        e: Box<Expr>,
+    },
     /// `(lhs = rhs)` in an expression (IEEE 1800-2017 11.3.6; `(a += b)` has `a + b` as
     /// `rhs`): assigns lhs (blocking) and gives its new value
-    AssignExpr { lhs: Box<Expr>, rhs: Box<Expr> },
+    AssignExpr {
+        lhs: Box<Expr>,
+        rhs: Box<Expr>,
+    },
     /// `T::x` through a type parameter `T` (a class, known per specialization), `C #(..)::x`
     /// of a specialization: a static property or a constant of the class (`T::f()` is a
     /// `StaticCall` of `T`)
-    ClassMember { class: ClassRef, name: String },
+    ClassMember {
+        class: ClassRef,
+        name: String,
+    },
     /// a streaming concatenation (IEEE 1800-2017 11.4.14): `{>> {items}}` (the items as a
     /// stream), `{<< slice {items}}` (blocks of `slice` bits, a constant or a type, from the
     /// right end in reverse order; default 1)
-    Stream { left: bool, slice: Option<Box<Expr>>, items: Vec<Expr> },
+    Stream {
+        left: bool,
+        slice: Option<Box<Expr>>,
+        items: Vec<Expr>,
+    },
     /// `tagged M e` / `tagged M` (IEEE 1800-2017 11.9): a value of the tagged union type of
     /// the target it is assigned to, with tag M and member value `e` (None: a void member)
     Tagged(String, Option<Box<Expr>>),

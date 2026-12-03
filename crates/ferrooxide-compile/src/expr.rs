@@ -202,7 +202,7 @@ impl<'a> Compiler<'a> {
                 Some(l) => ExprKind::Binary(BinOp::Add, b(ExprKind::Binary(BinOp::Mul, b(l), b(num(n as i64))).into()), b(term.into())).into(),
             });
         }
-        let mut out = ExprKind::Index(b(flat.into()), b(lin.unwrap()));
+        let mut out = ExprKind::Index(b(flat), b(lin.unwrap()));
         for i in &idx[dims.len()..] {
             out = ExprKind::Index(b(out.into()), b((*i).clone()));
         }
@@ -611,7 +611,7 @@ impl<'a> Compiler<'a> {
         }
         // (an operand that is no fixed-size array is left to the other paths, also to report
         // it)
-        let (Ok(Some((sa, da, ea))), Ok(Some((sb, db, eb)))) = (self.array_elems(a, sid), self.array_elems(b, sid)) else {
+        let (Ok(Some(ArrayElems { sig: Some(sa), shape: da, elems: ea, .. })), Ok(Some(ArrayElems { sig: Some(sb), shape: db, elems: eb, .. }))) = (self.array_elems(a, sid), self.array_elems(b, sid)) else {
             return Ok(None);
         };
         // (IEEE 1800-2017 7.6: arrays of equivalent types, the same number of elements in
@@ -855,7 +855,7 @@ impl<'a> Compiler<'a> {
                     // an x/z bound: all x (also in a wider context, like Icarus)
                     let n = rt::nw(w);
                     let mut a = vec![u64::MAX; n];
-                    if w % 64 != 0 {
+                    if !w.is_multiple_of(64) {
                         a[n - 1] = (1u64 << (w % 64)) - 1;
                     }
                     let x = Const { w, signed: false, a: a.clone(), b: a };
@@ -1387,7 +1387,7 @@ impl<'a> Compiler<'a> {
         let fd_at = |me: &mut Self, i: usize| -> R<(u32, u32)> { Ok((me.expr(&args[i], sid, 32, false)?, 32)) };
         let scope = self.scopes[sid].name.clone();
         let d = self.tmp(32);
-        let loc = format!("{}", self.loc());
+        let loc = self.loc().to_string();
         let sys = |kind, src| Instr::Sys(Box::new(rt::SysTask::FileRead { kind, d, src, scope: scope.clone(), loc: loc.clone() }));
         match name {
             "$fgetc" | "$feof" | "$ftell" | "$rewind" => {
@@ -1869,7 +1869,7 @@ impl<'a> Compiler<'a> {
                 let a = [Some(ExprKind::Str(msg).into()), Some(ExprKind::SysCall("$__ticks".into(), Vec::new()).into())];
                 let fa = self.fmt_args(&a, sid)?;
                 let texp = self.texp(sid);
-                self.emit(Instr::Sys(Box::new(rt::SysTask::Display { nl: true, args: fa, scope, fd: None, prefix: "", texp, radix: 'd' })));
+                self.emit(Instr::Sys(Box::new(rt::SysTask::Display { nl: true, args: fa, scope, fd: None, texp, radix: 'd' })));
                 self.emit(Instr::Sys(Box::new(rt::SysTask::Finish { loc: String::new(), stop: false, fatal: true })));
                 let h = self.here();
                 self.patch(ok, h);
@@ -2073,7 +2073,7 @@ impl<'a> Compiler<'a> {
         // a method: `this`, the object's handle
         let this = match self.classes.of_scope.get(&def_scope) {
             Some(&c) => {
-                let t = self.new_signal(format!("{path}.this"), 64, false, 0, 63, 0, 0, SigKind::Reg);
+                let t = self.new_var(format!("{path}.this"), 64, false);
                 self.sigs.types[t as usize] = Type::Class(c);
                 self.scopes[fs].syms.insert("this".into(), Sym::Sig(t));
                 Some(t)
@@ -2540,7 +2540,7 @@ impl<'a> Compiler<'a> {
     fn array_arg(&mut self, ps: u32, fscope: usize, a: &Expr, sid: usize, into: bool) -> R<()> {
         let pname = self.sig(ps).name.rsplit('.').next().unwrap_or_default().to_string();
         let port: Expr = ExprKind::Ident(pname.clone()).into();
-        let Some((_, lshape, li)) = self.array_elems(&port, fscope)? else {
+        let Some(ArrayElems { shape: lshape, elems: li, .. }) = self.array_elems(&port, fscope)? else {
             return self.err(format!("argument '{pname}': an array of this kind is not supported as an argument"));
         };
         if into && matches!(a.kind, ExprKind::Pattern(..) | ExprKind::Call(..) | ExprKind::Cond(..)) {
@@ -2551,7 +2551,7 @@ impl<'a> Compiler<'a> {
             let st = Stmt::Assign { lhs: ExprKind::Ident(n).into(), rhs: a.clone(), nonblocking: false, timing: None, line: self.line };
             return self.stmt(&st, sid);
         }
-        let Some((_, rw, rshape, ri)) = self.any_array_elems(a, sid)? else {
+        let Some(ArrayElems { width: rw, shape: rshape, elems: ri, .. }) = self.any_array_elems(a, sid)? else {
             return self.err(format!("argument '{pname}' is an array: it needs an array of the same shape"));
         };
         let w = self.sig(ps).width;
@@ -2640,6 +2640,7 @@ impl<'a> Compiler<'a> {
     }
 
     /// `unit`: a call of that shared subroutine (`unit.rs`) instead.
+    #[allow(clippy::too_many_arguments)]
     pub(crate) fn sub_call(
         &mut self,
         f: &'a SubroutineDecl,

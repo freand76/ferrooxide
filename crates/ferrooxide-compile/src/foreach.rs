@@ -10,7 +10,10 @@ use crate::*;
 /// How one dimension is iterated.
 enum Dim {
     /// a fixed-size dimension: from `left` to `right`
-    Fixed { left: i64, right: i64 },
+    Fixed {
+        left: i64,
+        right: i64,
+    },
     /// a queue or dynamic array (`size`), a string (`len`)
     Sized(&'static str),
     /// an associative array with this key

@@ -7,9 +7,13 @@ use std::cell::RefCell;
 /// simulation precision exponent. None: %t prints simulation ticks.
 #[derive(Clone, Debug)]
 pub struct TimeFormat {
+    /// units: the power of ten of seconds a time is printed in
     pub units: i32,
+    /// digits after the decimal point
     pub prec: usize,
+    /// text printed after the number
     pub suffix: String,
+    /// minimum width (padded with spaces on the left)
     pub width: usize,
 }
 
@@ -55,17 +59,23 @@ fn fmt_time(ticks: f64, int: Option<String>, pad: bool) -> String {
 
 /// A value view: planes (aval, bval) as word vectors.
 pub struct Val<'a> {
+    /// the value plane
     pub a: &'a [u64],
+    /// the unknown plane
     pub b: &'a [u64],
+    /// width in bits
     pub w: u32,
+    /// signed (`%d` prints a sign)
     pub signed: bool,
 }
 
 impl Val<'_> {
+    /// Bit `i`: (value, unknown).
     fn bit(&self, i: u32) -> (u64, u64) {
         let (wi, bi) = ((i / 64) as usize, i % 64);
         ((self.a[wi] >> bi) & 1, (self.b[wi] >> bi) & 1)
     }
+    /// No bit is x or z.
     fn known(&self) -> bool {
         self.b.iter().all(|&x| x == 0)
     }
@@ -98,6 +108,7 @@ pub fn to_dec_unsigned(words: &[u64]) -> String {
     digits.concat()
 }
 
+/// The digits `%d` pads a `w`-bit value to: those of its largest magnitude (and a sign).
 fn dec_digits_for_width(w: u32, signed: bool) -> usize {
     // number of decimal digits of 2^w - 1 (unsigned) or 2^(w-1) plus a sign
     if w == 0 {
@@ -112,6 +123,7 @@ fn dec_digits_for_width(w: u32, signed: bool) -> usize {
     }
 }
 
+/// `%d`: decimal (x / z / X / Z for unknown bits); `pad`: to the width of the largest value.
 pub fn fmt_dec(v: &Val, pad: bool) -> String {
     let width = if pad { dec_digits_for_width(v.w, v.signed) } else { 0 };
     let s = if !v.known() {
@@ -170,6 +182,8 @@ pub fn fmt_dec(v: &Val, pad: bool) -> String {
     format!("{:>width$}", s, width = width)
 }
 
+/// `%h` / `%o` / `%b` (`bits_per` 4, 3, 1): one digit per group of bits, x / z / X / Z for unknown
+/// groups; `pad`: all digits (else leading zeros dropped).
 pub fn fmt_radix(v: &Val, bits_per: u32, pad: bool) -> String {
     let ndig = v.w.div_ceil(bits_per).max(1);
     let mut out = Vec::with_capacity(ndig as usize);
@@ -210,6 +224,8 @@ pub fn fmt_radix(v: &Val, bits_per: u32, pad: bool) -> String {
     out.into_iter().collect()
 }
 
+/// `%s`: the characters of the value (8 bits each, the last one in the low byte; NUL bytes
+/// dropped).
 fn fmt_str(v: &Val) -> Vec<u8> {
     let mut s = Vec::new();
     let nbytes = v.w.div_ceil(8);
@@ -292,7 +308,7 @@ fn binary_words(v: &Val, z: bool) -> Vec<u8> {
 /// Format the argument list of a $display-family call.
 /// `get(slot, w)` returns the planes of a value.
 /// `texp`: %t prints a time in module units multiplied by 10^texp (simulation ticks).
-pub fn format_args<'m>(args: &[FmtArg], mem: &'m [u64], scope: &str, default_radix: char, texp: u8) -> Vec<u8> {
+pub fn format_args(args: &[FmtArg], mem: &[u64], scope: &str, default_radix: char, texp: u8) -> Vec<u8> {
     let mut out: Vec<u8> = Vec::new();
     let view = |s: u32, w: u32, signed: bool| {
         let n = nw(w);

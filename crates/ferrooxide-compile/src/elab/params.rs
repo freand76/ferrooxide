@@ -458,7 +458,7 @@ impl<'a> Compiler<'a> {
     }
 
     /// The `-P<top>.<param>=<value>` overrides of top-level module `top`.
-    pub(crate) fn top_overrides(&self, top: &str) -> R<Vec<(Option<String>, PVal)>> {
+    pub(crate) fn top_overrides(&self, top: &str) -> R<crate::ParamValues> {
         let mut v = Vec::new();
         for (path, val) in &self.dialect.top_params {
             let Some((t, p)) = path.split_once('.') else { continue };

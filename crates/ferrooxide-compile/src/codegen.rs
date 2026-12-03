@@ -288,35 +288,32 @@ impl<'a> Compiler<'a> {
     /// right (the order elements pair up in an array assignment, IEEE 1800-2017 7.6), and
     /// the array's signal and the sizes of the dimensions it spans (its shape). None for
     /// anything else.
-    pub(crate) fn array_elems(&mut self, e: &Expr, sid: usize) -> R<Option<(u32, Vec<u32>, Vec<Expr>)>> {
+    pub(crate) fn array_elems(&mut self, e: &Expr, sid: usize) -> R<Option<ArrayElems>> {
         let Some((s, base, dims)) = self.array_dims(e, sid)? else { return Ok(None) };
         let mut elems = vec![base];
         for &d in &dims {
             elems = elems.into_iter().flat_map(|x| dim_indexes(d).map(move |v| index_expr(&x, v))).collect();
         }
-        Ok(Some((s, dims.iter().map(|d| d.1).collect(), elems)))
+        Ok(Some(ArrayElems { sig: Some(s), width: self.sig(s).width, shape: dims.iter().map(|d| d.1).collect(), elems }))
     }
 
-    /// `array_elems` also of a whole fixed-size array property (no signal): (the signal,
-    /// the element width, the shape, the elements).
-    #[allow(clippy::type_complexity)]
-    pub(crate) fn any_array_elems(&mut self, e: &Expr, sid: usize) -> R<Option<(Option<u32>, u32, Vec<u32>, Vec<Expr>)>> {
-        if let Some((s, shape, elems)) = self.array_elems(e, sid)? {
-            return Ok(Some((Some(s), self.sig(s).width, shape, elems)));
+    /// `array_elems` also of a whole fixed-size array property (then without a signal).
+    pub(crate) fn any_array_elems(&mut self, e: &Expr, sid: usize) -> R<Option<ArrayElems>> {
+        if let Some(x) = self.array_elems(e, sid)? {
+            return Ok(Some(x));
         }
         let Some((w, dims)) = self.prop_array_dims(e, sid)? else { return Ok(None) };
         let mut elems = vec![e.clone()];
         for &d in &dims {
             elems = elems.into_iter().flat_map(|x| dim_indexes(d).map(move |v| index_expr(&x, v))).collect();
         }
-        Ok(Some((None, w, dims.iter().map(|d| d.1).collect(), elems)))
+        Ok(Some(ArrayElems { sig: None, width: w, shape: dims.iter().map(|d| d.1).collect(), elems }))
     }
 
     /// The unpacked array, subarray or slice named by `e`: its signal, the expression its
     /// elements index (`e` itself, or the array a slice selects from) and the dimensions it
     /// spans, each (lowest index, size, descending).
-    #[allow(clippy::type_complexity)]
-    pub(crate) fn array_dims(&mut self, e: &Expr, sid: usize) -> R<Option<(u32, Expr, Vec<(i64, u32, bool)>)>> {
+    pub(crate) fn array_dims(&mut self, e: &Expr, sid: usize) -> R<Option<(u32, Expr, Vec<UnpackedDim>)>> {
         if let ExprKind::Range(a, _, _) | ExprKind::IndexedRange(a, _, _, _) = &e.kind {
             if matches!(a.kind, ExprKind::Range(..) | ExprKind::IndexedRange(..)) {
                 return Ok(None); // a slice of a slice
@@ -374,7 +371,7 @@ impl<'a> Compiler<'a> {
     /// `lhs = '{...}` for an unpacked array (or subarray) indexed by `lhs` spanning `dims`: one
     /// assignment per element into `out` (IEEE 1800-2017 10.9.1: positional items left to
     /// right, index keys, `default:` for the rest; nested patterns for the inner dimensions).
-    pub(crate) fn pattern_pairs(&mut self, lhs: &Expr, dims: &[(i64, u32, bool)], items: &[PatItem], sid: usize, out: &mut Vec<(Expr, Expr)>) -> R<()> {
+    pub(crate) fn pattern_pairs(&mut self, lhs: &Expr, dims: &[UnpackedDim], items: &[PatItem], sid: usize, out: &mut Vec<(Expr, Expr)>) -> R<()> {
         let items = &self.expand_pattern(items, sid)?[..];
         let idx: Vec<i64> = dim_indexes(dims[0]).collect();
         let mut vals: Vec<Option<&Expr>> = vec![None; idx.len()];
@@ -419,7 +416,7 @@ impl<'a> Compiler<'a> {
     /// The assignments of value `v` to element `el` of an array pattern, `el` spanning the
     /// unpacked dimensions `dims` (none: a single element). A `default:` value that is not
     /// itself an array goes to every element below `el`.
-    fn elem_pairs(&mut self, el: Expr, dims: &[(i64, u32, bool)], v: &Expr, default: bool, sid: usize, out: &mut Vec<(Expr, Expr)>) -> R<()> {
+    fn elem_pairs(&mut self, el: Expr, dims: &[UnpackedDim], v: &Expr, default: bool, sid: usize, out: &mut Vec<(Expr, Expr)>) -> R<()> {
         if dims.is_empty() {
             out.push((el, v.clone()));
             return Ok(());
@@ -484,7 +481,7 @@ impl<'a> Compiler<'a> {
     }
 
     pub(crate) fn array_pairs(&mut self, lhs: &Expr, rhs: &Expr, sid: usize) -> R<Option<Vec<(Expr, Expr)>>> {
-        let Some((ls, lw, lshape, li)) = self.any_array_elems(lhs, sid)? else { return Ok(None) };
+        let Some(ArrayElems { sig: ls, width: lw, shape: lshape, elems: li }) = self.any_array_elems(lhs, sid)? else { return Ok(None) };
         if let ExprKind::Pattern(None, items) = &rhs.kind {
             let (base, dims) = match self.array_dims(lhs, sid)? {
                 Some((_, base, dims)) => (base, dims),
@@ -517,7 +514,7 @@ impl<'a> Compiler<'a> {
                 _ => "?".into(),
             },
         };
-        let Some((rs, rw, rshape, ri)) = self.any_array_elems(rhs, sid)? else {
+        let Some(ArrayElems { sig: rs, width: rw, shape: rshape, elems: ri }) = self.any_array_elems(rhs, sid)? else {
             return self.err(format!("array '{}' assigned from something that is not an array of the same shape", name(self, ls, lhs)));
         };
         if lshape != rshape || lw != rw {
@@ -1058,7 +1055,7 @@ pub(crate) fn merge_ranges(mut f: Vec<(u32, u32)>) -> Vec<(u32, u32)> {
 }
 
 /// The indexes of an unpacked dimension (lowest index, size, descending) from left to right.
-fn dim_indexes((lo, n, desc): (i64, u32, bool)) -> impl Iterator<Item = i64> {
+fn dim_indexes((lo, n, desc): UnpackedDim) -> impl Iterator<Item = i64> {
     let n = n as i64;
     (0..n).map(move |k| if desc { lo + n - 1 - k } else { lo + k })
 }

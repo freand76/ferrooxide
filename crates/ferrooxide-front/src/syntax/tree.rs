@@ -183,9 +183,16 @@ pub enum PortHeader {
     /// nothing but the name (everything inherited)
     None,
     /// a net type and/or data type: `wire logic [3:0]`, `var int`, `[7:0]`, `signed`
-    Data { net: Option<NetTypeKw>, var: bool, ty: DataType },
+    Data {
+        net: Option<NetTypeKw>,
+        var: bool,
+        ty: DataType,
+    },
     /// interface port: `bus_if b`, `bus_if.master b`, `interface b`, `interface.mp b`
-    Interface { name: Option<String>, modport: Option<String> },
+    Interface {
+        name: Option<String>,
+        modport: Option<String>,
+    },
 }
 
 // ---------------------------------------------------------------- types
@@ -235,7 +242,11 @@ pub enum TypeKind {
     /// a type name, possibly scoped (`p::T`, `C#(int)::T`, `$unit::T`)
     Named(Box<Name>),
     /// `virtual [interface] bus_if #(...) .mp`
-    VirtualInterface { name: String, params: Option<Vec<ParamArg>>, modport: Option<String> },
+    VirtualInterface {
+        name: String,
+        params: Option<Vec<ParamArg>>,
+        modport: Option<String>,
+    },
     /// `type(expr)` / `type(data_type)`
     TypeOf(Box<Expr>),
 }
@@ -347,7 +358,11 @@ pub enum Item {
     Modport(Vec<Modport>, Loc),
     Clocking(Box<ClockingDecl>),
     /// `default clocking name;` / `global clocking name;` referencing a block
-    ClockingRef { global: bool, name: String, loc: Loc },
+    ClockingRef {
+        global: bool,
+        name: String,
+        loc: Loc,
+    },
     /// `default disable iff (e);`
     DefaultDisable(Expr, Loc),
     /// a concurrent assertion item (`assert property ...` at module level)
@@ -362,11 +377,24 @@ pub enum Item {
     Bind(Box<Bind>),
     /// a module/interface/program declared inside another
     Module(Box<ModuleDecl>),
-    Timeunits { unit: Option<(f64, i32)>, precision: Option<(f64, i32)>, loc: Loc },
+    Timeunits {
+        unit: Option<(f64, i32)>,
+        precision: Option<(f64, i32)>,
+        loc: Loc,
+    },
     /// `$error(...)` & co. as an elaboration-time item
-    ElabTask { name: String, args: Vec<Arg>, loc: Loc },
+    ElabTask {
+        name: String,
+        args: Vec<Arg>,
+        loc: Loc,
+    },
     /// `nettype T name [with f];`
-    Nettype { ty: DataType, name: String, resolve: Option<Name>, loc: Loc },
+    Nettype {
+        ty: DataType,
+        name: String,
+        resolve: Option<Name>,
+        loc: Loc,
+    },
     Directive(Directive, Loc),
     /// a lone `;`
     Empty(Loc),
@@ -451,9 +479,14 @@ pub struct PortDecl {
 #[derive(Clone, Debug)]
 pub enum ParamKind {
     /// `parameter [type] a = 1, b = 2`
-    Value { ty: DataType, assigns: Vec<Declarator> },
+    Value {
+        ty: DataType,
+        assigns: Vec<Declarator>,
+    },
     /// `parameter type T = int, U`
-    Type { assigns: Vec<(String, Option<DataType>, Loc)> },
+    Type {
+        assigns: Vec<(String, Option<DataType>, Loc)>,
+    },
 }
 
 #[derive(Clone, Debug)]
@@ -467,11 +500,26 @@ pub struct ParamDecl {
 
 #[derive(Clone, Debug)]
 pub enum Typedef {
-    Type { ty: DataType, name: String, dims: Vec<Dim>, loc: Loc },
+    Type {
+        ty: DataType,
+        name: String,
+        dims: Vec<Dim>,
+        loc: Loc,
+    },
     /// `typedef [enum|struct|union|class|interface class] name;`
-    Forward { kind: Option<Kw>, interface_class: bool, name: String, loc: Loc },
+    Forward {
+        kind: Option<Kw>,
+        interface_class: bool,
+        name: String,
+        loc: Loc,
+    },
     /// `typedef iface_inst.T name;`
-    IfaceType { iface: String, ty: String, name: String, loc: Loc },
+    IfaceType {
+        iface: String,
+        ty: String,
+        name: String,
+        loc: Loc,
+    },
 }
 
 #[derive(Clone, Debug)]
@@ -650,11 +698,19 @@ pub struct Modport {
 #[derive(Clone, Debug)]
 pub enum ModportPort {
     /// `input a, .b(expr)` (expr for an explicit port)
-    Simple { dir: Dir, name: String, expr: Option<Expr> },
+    Simple {
+        dir: Dir,
+        name: String,
+        expr: Option<Expr>,
+    },
     /// `clocking cb`
     Clocking(String),
     /// `import f, task t(...)` / `export ...`
-    Tf { import: bool, name: String, proto: Option<Box<Subroutine>> },
+    Tf {
+        import: bool,
+        name: String,
+        proto: Option<Box<Subroutine>>,
+    },
 }
 
 #[derive(Clone, Debug)]
@@ -704,9 +760,17 @@ pub enum SpecifyItem {
     Specparam(ParamDecl),
     Path(Box<SpecPath>),
     /// `$setup(data, posedge clk, 3, notifier);` & co.: the arguments as written
-    TimingCheck { name: String, args: Vec<Option<TimingCheckArg>>, loc: Loc },
+    TimingCheck {
+        name: String,
+        args: Vec<Option<TimingCheckArg>>,
+        loc: Loc,
+    },
     /// `pulsestyle_onevent a;`, `showcancelled b;` ...
-    Pulse { kw: Kw, names: Vec<String>, loc: Loc },
+    Pulse {
+        kw: Kw,
+        names: Vec<String>,
+        loc: Loc,
+    },
 }
 
 #[derive(Clone, Debug)]
@@ -789,39 +853,105 @@ pub enum AssignOp {
 pub enum StmtKind {
     Null,
     /// `begin` / `fork`: declarations, then statements
-    Block { fork: Option<Join>, name: Option<String>, decls: Vec<Item>, stmts: Vec<Stmt> },
+    Block {
+        fork: Option<Join>,
+        name: Option<String>,
+        decls: Vec<Item>,
+        stmts: Vec<Stmt>,
+    },
     /// blocking (`op` Eq or compound) assignment
-    Assign { lhs: Expr, op: AssignOp, timing: Option<Timing>, rhs: Expr },
-    NonBlocking { lhs: Expr, timing: Option<Timing>, rhs: Expr },
+    Assign {
+        lhs: Expr,
+        op: AssignOp,
+        timing: Option<Timing>,
+        rhs: Expr,
+    },
+    NonBlocking {
+        lhs: Expr,
+        timing: Option<Timing>,
+        rhs: Expr,
+    },
     /// an expression statement: a subroutine call, `x++`, `void'(f())`, `obj.randomize() with {}`
     Expr(Expr),
-    If { qual: Qualifier, cond: Expr, then_: Box<Stmt>, else_: Option<Box<Stmt>> },
-    Case { qual: Qualifier, kw: CaseKw, expr: Expr, mode: CaseMode, items: Vec<CaseItem> },
-    For { init: Vec<ForInit>, cond: Option<Expr>, step: Vec<Stmt>, body: Box<Stmt> },
-    Foreach { array: Expr, vars: Vec<Option<String>>, body: Box<Stmt> },
-    While { cond: Expr, body: Box<Stmt> },
-    DoWhile { body: Box<Stmt>, cond: Expr },
-    Repeat { count: Expr, body: Box<Stmt> },
+    If {
+        qual: Qualifier,
+        cond: Expr,
+        then_: Box<Stmt>,
+        else_: Option<Box<Stmt>>,
+    },
+    Case {
+        qual: Qualifier,
+        kw: CaseKw,
+        expr: Expr,
+        mode: CaseMode,
+        items: Vec<CaseItem>,
+    },
+    For {
+        init: Vec<ForInit>,
+        cond: Option<Expr>,
+        step: Vec<Stmt>,
+        body: Box<Stmt>,
+    },
+    Foreach {
+        array: Expr,
+        vars: Vec<Option<String>>,
+        body: Box<Stmt>,
+    },
+    While {
+        cond: Expr,
+        body: Box<Stmt>,
+    },
+    DoWhile {
+        body: Box<Stmt>,
+        cond: Expr,
+    },
+    Repeat {
+        count: Expr,
+        body: Box<Stmt>,
+    },
     Forever(Box<Stmt>),
-    Timed { timing: Timing, body: Box<Stmt> },
-    Wait { cond: Expr, body: Box<Stmt> },
+    Timed {
+        timing: Timing,
+        body: Box<Stmt>,
+    },
+    Wait {
+        cond: Expr,
+        body: Box<Stmt>,
+    },
     WaitFork,
-    WaitOrder { events: Vec<Expr>, action: Box<ActionBlock> },
+    WaitOrder {
+        events: Vec<Expr>,
+        action: Box<ActionBlock>,
+    },
     /// `-> e` / `->> [timing] e`
-    Trigger { nonblocking: bool, timing: Option<Timing>, target: Expr },
+    Trigger {
+        nonblocking: bool,
+        timing: Option<Timing>,
+        target: Expr,
+    },
     Disable(Expr),
     DisableFork,
     /// `assign` / `deassign` / `force` / `release` (rhs None for the latter two)
-    ProcCont { kw: Kw, lhs: Expr, rhs: Option<Expr> },
+    ProcCont {
+        kw: Kw,
+        lhs: Expr,
+        rhs: Option<Expr>,
+    },
     Return(Option<Expr>),
     Break,
     Continue,
     RandCase(Vec<(Expr, Stmt)>),
-    RandSequence { start: Option<String>, prods: Vec<Production> },
+    RandSequence {
+        start: Option<String>,
+        prods: Vec<Production>,
+    },
     /// immediate, deferred or concurrent assertion statement
     Assertion(Box<Assertion>),
     /// `expect (property) action`
-    Expect { prop: Prop, action: Box<ActionBlock> },
+    Expect {
+        prop: Prop,
+        action: Box<ActionBlock>,
+    },
     /// clocking drive `cb.x <= ##2 v;` is a NonBlocking with timing Cycle
     /// a statement that is only a declaration-like item in a statement position (`let`)
     Item(Box<Item>),
@@ -841,7 +971,13 @@ pub struct CaseItem {
 #[derive(Clone, Debug)]
 pub enum ForInit {
     /// `int i = 0` (the type given, or inherited from the previous one in the list)
-    Decl { var: bool, ty: Option<DataType>, name: String, init: Expr, loc: Loc },
+    Decl {
+        var: bool,
+        ty: Option<DataType>,
+        name: String,
+        init: Expr,
+        loc: Loc,
+    },
     Assign(Stmt),
 }
 
@@ -898,7 +1034,10 @@ pub enum AssertKind {
 #[derive(Clone, Debug)]
 pub enum AssertBody {
     /// immediate: `assert (e)`; deferred: `assert #0 (e)` / `assert final (e)`
-    Immediate { deferred: Option<Deferral>, expr: Expr },
+    Immediate {
+        deferred: Option<Deferral>,
+        expr: Expr,
+    },
     /// `assert property (p)`
     Property(Prop),
     /// `cover sequence (s)`
@@ -939,11 +1078,24 @@ pub enum ProdItem {
     Call(String, Vec<Arg>),
     /// `{ code }`
     Code(Vec<Item>, Vec<Stmt>),
-    If { cond: Expr, then_: Box<ProdItem>, else_: Option<Box<ProdItem>> },
-    Repeat { count: Expr, item: Box<ProdItem> },
-    Case { expr: Expr, items: Vec<(Vec<Expr>, ProdItem)> },
+    If {
+        cond: Expr,
+        then_: Box<ProdItem>,
+        else_: Option<Box<ProdItem>>,
+    },
+    Repeat {
+        count: Expr,
+        item: Box<ProdItem>,
+    },
+    Case {
+        expr: Expr,
+        items: Vec<(Vec<Expr>, ProdItem)>,
+    },
     /// `rand join [(e)] a b c`
-    RandJoin { weight: Option<Expr>, items: Vec<ProdItem> },
+    RandJoin {
+        weight: Option<Expr>,
+        items: Vec<ProdItem>,
+    },
 }
 
 // ---------------------------------------------------------------- expressions
@@ -1095,13 +1247,26 @@ pub enum ExprKind {
     Range(Box<Expr>, RangeKind, Box<Expr>, Box<Expr>),
     /// `f(args)`, `a.b.f(args)`, `p::f(args)`, `x.m() with (e)`, `arr.find(x) with (x > 1)`,
     /// a call without parentheses has `parens: false`
-    Call { func: Box<Expr>, args: Vec<Arg>, parens: bool, with_: Option<Box<With>> },
-    SysCall { name: String, args: Vec<Arg>, parens: bool },
+    Call {
+        func: Box<Expr>,
+        args: Vec<Arg>,
+        parens: bool,
+        with_: Option<Box<With>>,
+    },
+    SysCall {
+        name: String,
+        args: Vec<Arg>,
+        parens: bool,
+    },
     Unary(UnOp, Box<Expr>),
     Binary(BinOp, Box<Expr>, Box<Expr>),
     Cond(Box<Expr>, Box<Expr>, Box<Expr>),
     /// `++x` / `x--` (prefix, op '+' or '-')
-    IncDec { prefix: bool, inc: bool, e: Box<Expr> },
+    IncDec {
+        prefix: bool,
+        inc: bool,
+        e: Box<Expr>,
+    },
     /// an assignment in an expression `(a = b)`, `(a += 1)`
     Assign(AssignOp, Box<Expr>, Box<Expr>),
     Inside(Box<Expr>, Vec<ValueRange>),
@@ -1114,18 +1279,32 @@ pub enum ExprKind {
     Repl(Box<Expr>, Vec<Expr>),
     /// `{<< [slice] {items}}`: left (`<<`) or right, the slice (expression or type), the items
     /// with optional `with [range]`
-    Stream { left: bool, slice: Option<Box<Expr>>, items: Vec<(Expr, Option<Box<Expr>>)> },
+    Stream {
+        left: bool,
+        slice: Option<Box<Expr>>,
+        items: Vec<(Expr, Option<Box<Expr>>)>,
+    },
     /// `'{...}` (ty None) or `T'{...}`
-    Pattern { ty: Option<Box<DataType>>, items: PatternItems },
+    Pattern {
+        ty: Option<Box<DataType>>,
+        items: PatternItems,
+    },
     Cast(CastTarget, Box<Expr>),
     /// min:typ:max
     MinTypMax(Box<Expr>, Box<Expr>, Box<Expr>),
     /// `tagged Name [expr]`
     Tagged(String, Option<Box<Expr>>),
     /// `new`, `new(args)`, `new[n]`, `new[n](init)`, `new obj` (copy)
-    New { size: Option<Box<Expr>>, args: Option<Vec<Arg>>, copy: Option<Box<Expr>> },
+    New {
+        size: Option<Box<Expr>>,
+        args: Option<Vec<Arg>>,
+        copy: Option<Box<Expr>>,
+    },
     /// `C::new`, `C::new(args)`: a constructor call of a named class type
-    TypedNew { class: Box<Name>, args: Option<Vec<Arg>> },
+    TypedNew {
+        class: Box<Name>,
+        args: Option<Vec<Arg>>,
+    },
     /// a data type where an expression may be one (`$bits(T)`, parameter values, `type(T)`)
     Type(Box<DataType>),
     /// a property/sequence expression in an expression position (assertion arguments)
@@ -1267,9 +1446,17 @@ pub struct Skew {
 #[derive(Clone, Debug)]
 pub enum ClockingItem {
     /// `default input #1 output #2;`
-    Default { input: Option<Skew>, output: Option<Skew> },
+    Default {
+        input: Option<Skew>,
+        output: Option<Skew>,
+    },
     /// `input #1 a, b = top.x;` (dir Input / Output / Inout; skews for input and output)
-    Signals { dir: Dir, input: Option<Skew>, output: Option<Skew>, names: Vec<(String, Option<Expr>)> },
+    Signals {
+        dir: Dir,
+        input: Option<Skew>,
+        output: Option<Skew>,
+        names: Vec<(String, Option<Expr>)>,
+    },
     Item(Item),
 }
 
@@ -1292,7 +1479,10 @@ pub struct ClassDecl {
 #[derive(Clone, Debug)]
 pub enum ClassItem {
     /// a property with its qualifiers (rand, randc, static, local, protected, const)
-    Property { quals: Vec<Kw>, decl: Item },
+    Property {
+        quals: Vec<Kw>,
+        decl: Item,
+    },
     Method(Box<Subroutine>),
     Constraint(Box<ConstraintDecl>),
     Item(Item),
@@ -1312,7 +1502,10 @@ pub struct ConstraintDecl {
 
 #[derive(Clone, Debug)]
 pub enum ConstraintItem {
-    Expr { soft: bool, expr: Expr },
+    Expr {
+        soft: bool,
+        expr: Expr,
+    },
     /// `e -> constraint_set`
     Implies(Expr, Vec<ConstraintItem>),
     If(Expr, Vec<ConstraintItem>, Option<Vec<ConstraintItem>>),
@@ -1349,7 +1542,11 @@ pub enum CoverEvent {
 #[derive(Clone, Debug)]
 pub enum CoverItem {
     /// `option.x = v;` / `type_option.x = v;`
-    Option { type_option: bool, name: String, value: Expr },
+    Option {
+        type_option: bool,
+        name: String,
+        value: Expr,
+    },
     Coverpoint(Box<Coverpoint>),
     Cross(Box<Cross>),
 }
@@ -1373,6 +1570,14 @@ pub struct Cross {
     pub loc: Loc,
 }
 
+/// One step of a cover bin transition: the values, and the repetition after them
+/// (`[*n]`, `[->n]`, `[=n]`).
+#[derive(Debug, Clone)]
+pub struct TransItem {
+    pub values: Vec<ValueRange>,
+    pub repeat: Option<(RepeatKind, CycleRange)>,
+}
+
 #[derive(Clone, Debug)]
 pub enum BinsValues {
     Ranges(Vec<ValueRange>),
@@ -1381,7 +1586,7 @@ pub enum BinsValues {
     Default,
     DefaultSequence,
     /// `(1 => 2 => 3[*2]), (...)`: transitions, each a list of (ranges, repetition)
-    Trans(Vec<Vec<(Vec<ValueRange>, Option<(RepeatKind, CycleRange)>)>>),
+    Trans(Vec<Vec<TransItem>>),
     /// cross bins: `binsof(a) intersect {...} && ...`
     Select(Expr),
 }

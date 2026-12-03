@@ -111,7 +111,7 @@ fn interactive_restart() {
     let v = std::fs::read_to_string(&vcd).unwrap();
     let _ = std::fs::remove_file(&vcd);
     assert_eq!(v.matches("$enddefinitions").count(), 1, "{v}");
-    assert_eq!(v.lines().filter(|l| l.starts_with('#')).last(), Some("#30000"), "{v}");
+    assert_eq!(v.lines().rfind(|l| l.starts_with('#')), Some("#30000"), "{v}");
 }
 
 /// MCP server: a scripted JSON-RPC session (initialize, tools/list, load, watch, break, run,

@@ -8,24 +8,41 @@ use std::collections::BTreeMap;
 use std::fs::File;
 use std::io::{BufWriter, Write};
 
+/// A VCD file being written (`$dumpvars`, `--vcd`).
 pub struct Vcd {
+    /// the file
     out: BufWriter<File>,
     /// per signal: VCD identifier codes (several names may alias one signal)
     pub ids: Vec<Vec<String>>,
     /// per traced signal: offset of the planes last written in `last_buf` (u32::MAX: not
     /// traced), and whether anything was written yet
     last_off: Vec<u32>,
+    /// (see `last_off`)
     last_buf: Vec<u64>,
+    /// (see `last_off`)
     written: Vec<bool>,
+    /// the time of the last "#t" line written
     last_time: Option<u64>,
     /// the time of the next value written (its "#t" line is written with it)
     time: u64,
+    /// a reusable buffer for one value line
     line: Vec<u8>,
-    pub enabled: bool,
-    /// per signal: 0 vector, 1 real, 2 event
-    kinds: Vec<u8>,
+    /// per signal: how its values are written
+    kinds: Vec<VarKind>,
 }
 
+/// How a VCD variable's values are written.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum VarKind {
+    /// binary digits (`b...`, or one digit for a 1-bit scalar)
+    Vector,
+    /// `r<value>`
+    Real,
+    /// `1<code>` when triggered (an `event`)
+    Event,
+}
+
+/// The VCD identifier code of the `v`-th variable (base 94 in the printable characters).
 fn ident(mut v: usize) -> String {
     let mut s = String::new();
     loop {
@@ -38,13 +55,17 @@ fn ident(mut v: usize) -> String {
     s
 }
 
+/// A scope of the VCD header: its variables and sub-scopes.
 #[derive(Default)]
 struct Scope {
+    /// (name, signal, identifier code)
     vars: Vec<(String, u32, String)>,
+    /// sub-scopes by name
     subs: BTreeMap<String, Scope>,
 }
 
 impl Vcd {
+    /// A VCD of all signals: writes the header.
     pub fn create(path: &str, prog: &Program) -> std::io::Result<Vcd> {
         Self::create_filtered(path, prog, &|_| true)
     }
@@ -122,10 +143,11 @@ impl Vcd {
             }
         }
         let written = vec![false; ids.len()];
-        let kinds = prog.signals.iter().map(|i| if i.real { 1 } else if i.event { 2 } else { 0 }).collect();
-        Ok(Vcd { out, ids, last_off, last_buf, written, last_time: None, time: 0, line: Vec::new(), enabled: true, kinds })
+        let kinds = prog.signals.iter().map(|i| if i.real { VarKind::Real } else if i.event { VarKind::Event } else { VarKind::Vector }).collect();
+        Ok(Vcd { out, ids, last_off, last_buf, written, last_time: None, time: 0, line: Vec::new(), kinds })
     }
 
+    /// Write the value of `sig` at the current time, if it changed since the last write.
     pub fn write_value(&mut self, sig: u32, mem: &[u64], slot: u32, w: u32) {
         let codes = &self.ids[sig as usize];
         if codes.is_empty() {
@@ -151,11 +173,11 @@ impl Vcd {
         let (va, vb) = (&cur[..n], &cur[n..]);
         let line = &mut self.line;
         line.clear();
-        if self.kinds[sig as usize] == 1 {
+        if self.kinds[sig as usize] == VarKind::Real {
             line.push(b'r');
             line.extend_from_slice(real_text(f64::from_bits(va[0])).as_bytes());
             line.push(b' ');
-        } else if self.kinds[sig as usize] == 2 {
+        } else if self.kinds[sig as usize] == VarKind::Event {
             // an event: every trigger (and every full dump) is a `1`
             line.push(b'1');
         } else if w == 1 {
@@ -197,6 +219,7 @@ impl Vcd {
         self.written.iter_mut().for_each(|w| *w = false);
     }
 
+    /// Begin the `$dumpvars` block.
     pub fn begin_dumpvars(&mut self) {
         self.begin_block("$dumpvars");
     }
@@ -215,11 +238,11 @@ impl Vcd {
     pub fn dump_off(&mut self, widths: &[u32]) {
         self.begin_block("$dumpoff");
         for (sig, codes) in self.ids.iter().enumerate() {
-            if codes.is_empty() || self.kinds[sig] == 2 {
+            if codes.is_empty() || self.kinds[sig] == VarKind::Event {
                 continue;
             }
             let v = match (self.kinds[sig], widths[sig]) {
-                (1, _) => "rNaN ".to_string(),
+                (VarKind::Real, _) => "rNaN ".to_string(),
                 (_, 1) => "x".to_string(),
                 _ => "bx ".to_string(),
             };
@@ -230,10 +253,12 @@ impl Vcd {
         let _ = writeln!(self.out, "$end");
         self.reset_values();
     }
+    /// End a block of values.
     pub fn end_dumpvars(&mut self) {
         let _ = writeln!(self.out, "$end");
     }
 
+    /// Write out what is buffered.
     pub fn flush(&mut self) {
         let _ = self.out.flush();
     }

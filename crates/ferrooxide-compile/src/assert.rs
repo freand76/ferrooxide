@@ -233,7 +233,7 @@ impl<'a> Compiler<'a> {
         let counter = |c: &mut Self, what: &str| -> R<(String, u32)> {
             let name = format!("$assert{id}{what}");
             let full = format!("{}.{name}", c.scopes[sid].name);
-            let s = c.new_signal(full, 32, false, 0, 31, 0, 0, SigKind::Reg);
+            let s = c.new_var(full, 32, false);
             c.prog.names.pop();
             c.scopes[sid].syms.insert(name.clone(), Sym::Sig(s));
             Ok((name, c.sig(s).slot))
@@ -724,7 +724,7 @@ impl<'a> Compiler<'a> {
         for i in 0..n {
             let name = format!("$past{id}_{k}_{i}");
             let full = format!("{}.{name}", self.scopes[sid].name);
-            let s = self.new_signal(full, w, signed, 0, w as i64 - 1, 0, 0, SigKind::Reg);
+            let s = self.new_var(full, w, signed);
             self.prog.names.pop();
             if two_state {
                 self.zero_init(s);
@@ -754,7 +754,7 @@ impl<'a> Compiler<'a> {
         let k = self.prog.procs.len();
         let name = format!("$deferred{k}");
         let full = format!("{}.{name}", self.scopes[sid].name);
-        let s = self.new_signal(full, 1, false, 0, 0, 0, 0, SigKind::Reg);
+        let s = self.new_var(full, 1, false);
         self.prog.names.pop();
         self.scopes[sid].syms.insert(name.clone(), Sym::Sig(s));
         let one = || -> Expr { ExprKind::Num(Number { size: Some(1), signed: false, base: 2, based: true, digits: "1".into(), fill: false }).into() };

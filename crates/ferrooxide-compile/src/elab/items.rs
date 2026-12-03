@@ -98,7 +98,7 @@ impl<'a> Compiler<'a> {
         }
         // function and task ports declared without a range that get one later: warned about
         // (as the reference does) by subroutine name
-        let mut subs: Vec<&SubroutineDecl> = items.iter().filter_map(|it| if let Item::Subroutine(f) = it { Some(f) } else { None }).collect();
+        let mut subs: Vec<&SubroutineDecl> = items.iter().filter_map(|it| if let Item::Subroutine(f) = it { Some(&**f) } else { None }).collect();
         subs.sort_by(|a, b| a.name.cmp(&b.name));
         for f in subs {
             let written = if f.decls_written.is_empty() { &f.decls } else { &f.decls_written };
