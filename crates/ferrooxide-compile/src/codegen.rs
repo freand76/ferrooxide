@@ -172,6 +172,7 @@ impl<'a> Compiler<'a> {
     pub(crate) fn begin_proc(&mut self, name: String, class: ProcClass) -> u32 {
         let id = self.prog.procs.len() as u32;
         self.code.proc_scope.push(self.code.job_scope);
+        self.code.proc_seq.push(self.code.job_seq);
         self.prog.procs.push(ProcDef { name, code: Vec::new(), class, parent: NONE, fusible: false, kick0: false, frame: Vec::new(), capture: false, fused: false });
         self.code.pb.push(PState { proc: id, ..Default::default() });
         self.subr.proc_base.push(self.subr.inline_stack.len());
@@ -739,7 +740,14 @@ impl<'a> Compiler<'a> {
             }
         }
         let mut drv_strength: HashMap<u32, (u8, u8)> = HashMap::new();
-        for (jk, job) in jobs.iter().enumerate() {
+        // the processes with named blocks that declare variables first: their names exist
+        // before other processes refer to them (`blk.v`); the start order stays the source
+        // order (`proc_seq`)
+        let mut order: Vec<usize> = (0..jobs.len()).collect();
+        order.sort_by_key(|&k| !matches!(&jobs[k], Job::Proc { body, .. } if declares_block(body)));
+        for jk in order {
+            let job = &jobs[jk];
+            self.code.job_seq = if matches!(job, Job::Proc { .. }) { jk } else { 0 };
             self.nets.redirect.clear();
             for s in self.job_targets(job) {
                 if multi.contains(&s) {
@@ -769,6 +777,7 @@ impl<'a> Compiler<'a> {
             if late.is_empty() {
                 break;
             }
+            self.code.job_seq = 0;
             for job in &late {
                 self.codegen_job(job)?;
             }
@@ -1087,5 +1096,25 @@ impl<'a> Compiler<'a> {
             ExprKind::Concat(v) => v.iter().try_for_each(|x| self.check_const_selects(x, sid)),
             _ => Ok(()),
         }
+    }
+}
+
+/// A statement holds a named block that declares variables (outside subroutines).
+fn declares_block(st: &Stmt) -> bool {
+    match st {
+        Stmt::Block { name: Some(_), decls, .. } if !decls.is_empty() => true,
+        Stmt::Block { stmts, .. } => stmts.iter().any(declares_block),
+        Stmt::If { then_s, else_s, .. } => declares_block(then_s) || else_s.as_deref().is_some_and(declares_block),
+        Stmt::IfMatches { .. } | Stmt::CaseMatches { .. } => st.match_bodies().into_iter().any(declares_block),
+        Stmt::Case { arms, default, .. } => arms.iter().any(|a| declares_block(&a.1)) || default.as_deref().is_some_and(declares_block),
+        Stmt::For { init, step, body, .. } => declares_block(init) || declares_block(step) || declares_block(body),
+        Stmt::While { body, .. }
+        | Stmt::DoWhile { body, .. }
+        | Stmt::Repeat { body, .. }
+        | Stmt::Forever { body, .. }
+        | Stmt::Foreach { body, .. }
+        | Stmt::Timed { body, .. }
+        | Stmt::Wait { body, .. } => declares_block(body),
+        _ => false,
     }
 }

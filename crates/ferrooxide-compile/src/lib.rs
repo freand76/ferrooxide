@@ -490,6 +490,12 @@ pub(crate) struct Code<'a> {
     pub(crate) job_scope: usize,
     /// (see `job_scope`)
     pub(crate) proc_scope: Vec<usize>,
+    /// the source position of the initial / always block being compiled (its job's index; 0
+    /// for other jobs), and per process that of the block it was created for: the start
+    /// order within a scope (processes compile out of source order, `codegen_jobs`)
+    pub(crate) job_seq: usize,
+    /// (see `job_seq`)
+    pub(crate) proc_seq: Vec<usize>,
     /// UDP name -> index of its runtime table
     pub(crate) udp_index: HashMap<String, u32>,
     /// drive strength of the continuous assignment of each job (by index)
@@ -632,15 +638,15 @@ pub(crate) struct Sigs {
     /// associative array variables with a struct, enum or class key: the key type as
     /// written and the scope it is resolved in
     pub(crate) assoc_keys: HashMap<u32, (Rc<DataType>, usize)>,
+    /// the types of `KeyKind::Value` keys, by layout (`Program::key_layouts`): the target
+    /// type of an assignment pattern written as a key
+    pub(crate) key_types: Vec<types::Packed>,
     /// the arrays that are elements of arrays (`Elem::nested`): their kind and element type
     pub(crate) nested: Vec<(types::DynKind, types::Elem)>,
     /// the struct members holding arrays being changed (`DynHome::Member`): the member
     /// select and its scope
     pub(crate) member_homes: Vec<(Expr, usize)>,
     /// the arrays holding arrays elements of which are being changed (`DynHome::Elem`)
-    /// the types of `KeyKind::Value` keys, by layout (`Program::key_layouts`): the target
-    /// type of an assignment pattern written as a key
-    pub(crate) key_types: Vec<types::Packed>,
     pub(crate) outers: Vec<(heap::DynArr, u32)>,
 }
 

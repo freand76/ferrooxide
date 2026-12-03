@@ -79,7 +79,7 @@ impl<'a> Compiler<'a> {
             }
         };
         let mut order: Vec<u32> = (0..self.prog.procs.len() as u32).collect();
-        order.sort_by_key(|&p| (key(p as usize), p));
+        order.sort_by_key(|&p| (key(p as usize), self.code.proc_seq.get(p as usize).copied().unwrap_or(0), p));
         self.prog.start_order = order;
     }
 
