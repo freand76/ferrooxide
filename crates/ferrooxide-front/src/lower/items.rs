@@ -54,7 +54,7 @@ impl Lower {
                 for e in v {
                     out.push(self.expr(e)?);
                 }
-                Ok(ExprKind::SysCall("$__delays".into(), out).into())
+                Ok(ExprKind::DelayList { delays: out, lsb_picks: false }.into())
             }
         }
     }

@@ -1324,6 +1324,14 @@ pub enum Stmt {
         /// where it is in the source
         line: Loc,
     },
+    /// no branch of a `unique` / `priority` if or case statement was taken (IEEE 1800-2017
+    /// 12.4.2, 12.5.3): a warning at run time
+    NoMatch {
+        /// a case statement (else an if statement)
+        case: bool,
+        /// where it is in the source
+        line: Loc,
+    },
     /// a deferred immediate assertion (IEEE 1800-2017 16.4): the condition is evaluated
     /// here, the action runs in the Reactive region (`#0`) or the Postponed region (`final`)
     /// of the time step, once for the last evaluation in it
@@ -1454,7 +1462,11 @@ impl Expr {
                 f(lhs);
                 f(rhs);
             }
-            K::Concat(v) | K::Call(_, v) | K::SysCall(_, v) | K::New(v) | K::NewTyped(_, v) | K::StaticCall(_, _, v) => v.iter_mut().for_each(f),
+            K::Concat(v) | K::Call(_, v) | K::SysCall(_, v) | K::New(v) | K::NewTyped(_, v) | K::StaticCall(_, _, v) | K::DelayList { delays: v, .. } => v.iter_mut().for_each(f),
+            K::SizeCast { width, e, .. } => {
+                f(width);
+                f(e);
+            }
             K::Stream { slice, items, .. } => {
                 if let Some(s) = slice {
                     f(s);
@@ -1537,7 +1549,11 @@ impl Expr {
                     f(a);
                 }
             }
-            K::Concat(v) | K::Call(_, v) | K::SysCall(_, v) | K::New(v) | K::NewTyped(_, v) | K::StaticCall(_, _, v) => v.iter().for_each(f),
+            K::Concat(v) | K::Call(_, v) | K::SysCall(_, v) | K::New(v) | K::NewTyped(_, v) | K::StaticCall(_, _, v) | K::DelayList { delays: v, .. } => v.iter().for_each(f),
+            K::SizeCast { width, e, .. } => {
+                f(width);
+                f(e);
+            }
             K::Stream { slice, items, .. } => {
                 if let Some(s) = slice {
                     f(s);
@@ -1724,6 +1740,25 @@ pub enum ExprKind {
     Call(String, Vec<Expr>),
     /// a system function call
     SysCall(String, Vec<Expr>),
+    /// `N'(e)` (IEEE 1800-2017 6.24.1): `e` as a value of `width` bits (a constant
+    /// expression), signed as `sign` says; also what the compiler makes of `T'(e)` for an
+    /// integral type T
+    SizeCast {
+        /// the width
+        width: Box<Expr>,
+        /// the sign of the result
+        sign: CastSign,
+        /// the operand
+        e: Box<Expr>,
+    },
+    /// a delay list `#(rise, fall[, turn-off])` (each a delay expression)
+    DelayList {
+        /// the delays
+        delays: Vec<Expr>,
+        /// the delay of a multi-bit module path output: the transition of its LSB picks
+        /// the delay of all bits
+        lsb_picks: bool,
+    },
     /// a data type where a value can be a type (a type parameter's value)
     Type(std::rc::Rc<DataType>),
     /// `T'(e)` (IEEE 1800-2017 6.24.1): `e` converted to type T
@@ -1834,6 +1869,17 @@ pub enum ExprKind {
     /// `a &&& e matches p ... ? x : y` (IEEE 1800-2017 12.6.3): the pattern variables are
     /// visible in `x`
     CondMatches(Vec<CondPart>, Box<Expr>, Box<Expr>),
+}
+
+/// The sign of the result of a size cast.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CastSign {
+    /// unsigned
+    Unsigned,
+    /// signed
+    Signed,
+    /// that of the operand
+    Operand,
 }
 
 /// A pattern (IEEE 1800-2017 12.6).

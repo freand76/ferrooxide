@@ -201,6 +201,10 @@ fn this_expr_here(e: &mut Expr, c: &Ctx, locals: &[String]) {
         ExprKind::Concat(v) | ExprKind::SysCall(_, v) | ExprKind::New(v) | ExprKind::NewTyped(_, v) | ExprKind::StaticCall(_, _, v) => {
             v.iter_mut().for_each(|a| this_expr(a, c, locals))
         }
+        ExprKind::SizeCast { width, e, .. } => {
+            this_expr(width, c, locals);
+            this_expr(e, c, locals);
+        }
         ExprKind::Repl(n, v) => {
             this_expr(n, c, locals);
             v.iter_mut().for_each(|a| this_expr(a, c, locals));

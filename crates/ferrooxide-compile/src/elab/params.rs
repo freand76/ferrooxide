@@ -425,6 +425,10 @@ impl<'a> Compiler<'a> {
                 v.iter().for_each(sub);
             }
             ExprKind::Concat(v) | ExprKind::Call(_, v) | ExprKind::SysCall(_, v) => v.iter().for_each(sub),
+            ExprKind::SizeCast { width, e, .. } => {
+                sub(width);
+                sub(e);
+            }
             _ => {}
         }
     }

@@ -181,6 +181,15 @@ pub fn expr(e: &Expr) -> String {
         ExprKind::Repl(n, es) => format!("{{{}{{{}}}}}", expr(n), list(es)),
         ExprKind::Call(n, args) => format!("{n}({})", list(args)),
         ExprKind::SysCall(n, args) => format!("{n}({})", list(args)),
+        ExprKind::SizeCast { width, sign, e } => {
+            let c = format!("{}'({})", expr(width), expr(e));
+            match sign {
+                CastSign::Operand => c,
+                CastSign::Signed => format!("signed'({c})"),
+                CastSign::Unsigned => format!("unsigned'({c})"),
+            }
+        }
+        ExprKind::DelayList { delays, .. } => format!("({})", list(delays)),
         ExprKind::Type(t) => format!("type({})", data_type(t)),
         ExprKind::Cast(t, x) => format!("{}'({})", data_type(t), expr(x)),
         ExprKind::Member(a, m) => format!("{}.{m}", expr(a)),
@@ -336,6 +345,7 @@ fn strength(s: Option<(u8, u8)>) -> String {
 /// A delay ` #(d)` (empty for none).
 fn delay(d: Option<&Expr>) -> String {
     match d {
+        Some(d @ Expr { kind: ExprKind::DelayList { .. }, .. }) => format!(" #{}", expr(d)),
         Some(d) => format!(" #({})", expr(d)),
         None => String::new(),
     }
@@ -973,6 +983,7 @@ impl Printer {
             Stmt::Discard { e: e @ Expr { kind: ExprKind::ArrayWith { .. }, .. }, .. } => self.line(format!("{};", expr(e))),
             Stmt::Discard { e, .. } => self.line(format!("void'({});", expr(e))),
             Stmt::WaitFork { .. } => self.line("wait fork;"),
+            Stmt::NoMatch { case, .. } => self.line(format!("/* no branch of a unique or priority {} taken */;", if *case { "case" } else { "if" })),
             Stmt::Deferred { final_, cover, cond, pass, fail, .. } => {
                 let kw = if *cover { "cover" } else { "assert" };
                 self.line(format!("{kw} {} ({})", if *final_ { "final" } else { "#0" }, expr(cond)));

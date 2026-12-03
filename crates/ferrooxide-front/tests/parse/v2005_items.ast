@@ -12,13 +12,13 @@ module m (a, b, y, q);
   localparam real R = 1500.0;
   var integer i;
   var reg[7:0] mem[0:15];
-  assign #($__delays(1, 2)) y = ((&a) | (^b));
+  assign #(1, 2) y = ((&a) | (^b));
   and #(2) g1(wa, a[0], b[0]);
   buf bb[1:0](t, a[1:0]);
   sub #(.W(N)) u1(.x(a), .y(), .z(q[0]));
   sub u2[1:0](a, , b);
   defparam u1.W = 3;
-  specify (a => y) = $__delays(1, 2);
+  specify (a => y) = (1, 2);
   genvar g;
   for (g = 0; (g < N); g = (g + 1)) begin : gl
     wire x = (a[g] ^ b[g]);

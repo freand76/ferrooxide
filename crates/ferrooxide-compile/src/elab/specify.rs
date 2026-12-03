@@ -94,7 +94,7 @@ impl<'a> Compiler<'a> {
             // (rise, fall, turn-off) of each path
             let comps = |d: &Expr| -> [Expr; 3] {
                 match &d.kind {
-                    ExprKind::SysCall(n, v) if n == "$__delays" => {
+                    ExprKind::DelayList { delays: v, .. } => {
                         let t = v.get(2).cloned().unwrap_or_else(|| {
                             ExprKind::Cond(
                                 Box::new(ExprKind::Binary(BinOp::Lt, Box::new(v[0].clone()), Box::new(v[1].clone())).into()),
@@ -126,7 +126,7 @@ impl<'a> Compiler<'a> {
                     self.diag.warnings.push(w);
                 }
             }
-            let delay = ExprKind::SysCall(if multi { "$__pathdelays" } else { "$__delays" }.into(), sel.to_vec());
+            let delay = ExprKind::DelayList { delays: sel.to_vec(), lsb_picks: multi };
             self.push_job(Job::Assign {
                 lhs: ExprKind::Ident(pname).into(),
                 rhs: ExprKind::Ident(dst.clone()).into(),

@@ -1077,7 +1077,7 @@ pub enum SpecifyItem {
         /// the keyword
         kw: Kw,
         /// the outputs it applies to
-        names: Vec<String>,
+        outputs: Vec<Expr>,
         /// where it starts
         loc: Loc,
     },

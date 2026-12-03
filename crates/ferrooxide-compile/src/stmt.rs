@@ -1570,6 +1570,20 @@ impl<'a> Compiler<'a> {
                 }
                 self.self_expr(e, sid)?;
             }
+            Stmt::NoMatch { case, line } => {
+                self.line = *line;
+                let what = if *case {
+                    "value is unhandled for priority or unique case statement"
+                } else {
+                    "no condition is true in a priority or unique if statement"
+                };
+                let msg = format!("WARNING: {}: {what}\n         Time: %0d  Scope: %m", self.loc());
+                let a = [Some(ExprKind::Str(msg).into()), Some(ExprKind::SysCall("$__ticks".into(), Vec::new()).into())];
+                let args = self.fmt_args(&a, sid)?;
+                let texp = self.texp(sid);
+                let scope = self.scopes[sid].name.clone();
+                self.emit(Instr::Sys(Box::new(SysTask::Display { nl: true, args, scope, fd: None, texp, radix: 'd' })));
+            }
             Stmt::Deferred { final_, cover, cond, pass, fail, line } => {
                 self.line = *line;
                 self.deferred(*final_, *cover, cond, pass, fail, sid)?;
@@ -1900,18 +1914,6 @@ impl<'a> Compiler<'a> {
                 let h = self.here();
                 self.patch(skip, h);
             }
-            "$__unhandled_case" | "$__unhandled_if" => {
-                let what = if name == "$__unhandled_if" {
-                    "no condition is true in a priority or unique if statement"
-                } else {
-                    "value is unhandled for priority or unique case statement"
-                };
-                let msg = format!("WARNING: {}: {what}\n         Time: %0d  Scope: %m", self.loc());
-                let a = [Some(ExprKind::Str(msg).into()), Some(ExprKind::SysCall("$__ticks".into(), Vec::new()).into())];
-                let args = self.fmt_args(&a, sid)?;
-                let texp = self.texp(sid);
-                self.emit(sys(SysTask::Display { nl: true, args, scope, fd: None, texp, radix: 'd' }));
-            }
             "$fdisplay" | "$fwrite" => {
                 let Some(Some(fd)) = args.first() else { return self.err(format!("{name} needs a file descriptor")) };
                 let (fs, fw, _) = self.self_expr(fd, sid)?;
@@ -2217,7 +2219,7 @@ impl<'a> Compiler<'a> {
     /// (`reads_stmt`; `locals`: the variables of the blocks inside)
     fn reads_stmt_inner(&self, st: &Stmt, sid: usize, out: &mut Vec<(u32, u32)>, locals: &mut Vec<u32>) {
         match st {
-            Stmt::Null | Stmt::Disable { .. } | Stmt::Trigger { .. } | Stmt::Break { .. } | Stmt::Continue { .. } | Stmt::WaitFork { .. } => {}
+            Stmt::Null | Stmt::Disable { .. } | Stmt::Trigger { .. } | Stmt::Break { .. } | Stmt::Continue { .. } | Stmt::WaitFork { .. } | Stmt::NoMatch { .. } => {}
             Stmt::Discard { e, .. } => self.reads_expr(e, sid, out),
             // (the action runs in a process of its own)
             Stmt::Deferred { cond, .. } => self.reads_expr(cond, sid, out),

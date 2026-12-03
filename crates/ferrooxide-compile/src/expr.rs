@@ -12,7 +12,7 @@ pub(crate) fn has_call(e: &Expr) -> bool {
         ExprKind::Call(..) | ExprKind::MethodCall(..) | ExprKind::StaticCall(..) | ExprKind::IncDec { .. } | ExprKind::AssignExpr { .. } => true,
         ExprKind::Index(a, b) | ExprKind::Binary(_, a, b) => has_call(a) || has_call(b),
         ExprKind::Range(a, b, c) | ExprKind::Cond(a, b, c) | ExprKind::IndexedRange(a, b, c, _) => has_call(a) || has_call(b) || has_call(c),
-        ExprKind::Unary(_, a) | ExprKind::Cast(_, a) => has_call(a),
+        ExprKind::Unary(_, a) | ExprKind::Cast(_, a) | ExprKind::SizeCast { e: a, .. } => has_call(a),
         ExprKind::Concat(v) | ExprKind::SysCall(_, v) => v.iter().any(has_call),
         ExprKind::Repl(n, v) => has_call(n) || v.iter().any(has_call),
         _ => false,
@@ -26,7 +26,7 @@ pub(crate) fn may_read_objects(e: &Expr) -> bool {
         ExprKind::Member(..) | ExprKind::Call(..) | ExprKind::MethodCall(..) | ExprKind::StaticCall(..) | ExprKind::ArrayWith { .. } => true,
         ExprKind::Index(a, b) | ExprKind::Binary(_, a, b) => may_read_objects(a) || may_read_objects(b),
         ExprKind::Range(a, b, c) | ExprKind::Cond(a, b, c) | ExprKind::IndexedRange(a, b, c, _) => may_read_objects(a) || may_read_objects(b) || may_read_objects(c),
-        ExprKind::Unary(_, a) | ExprKind::Cast(_, a) => may_read_objects(a),
+        ExprKind::Unary(_, a) | ExprKind::Cast(_, a) | ExprKind::SizeCast { e: a, .. } => may_read_objects(a),
         ExprKind::Concat(v) | ExprKind::SysCall(_, v) => v.iter().any(may_read_objects),
         ExprKind::Repl(n, v) => may_read_objects(n) || v.iter().any(may_read_objects),
         _ => false,
@@ -456,10 +456,11 @@ impl<'a> Compiler<'a> {
             ExprKind::Concat(v) => v.iter().all(|x| self.is_const(x, sid)),
             ExprKind::Stream { items, .. } => items.iter().all(|x| self.is_const(x, sid)),
             ExprKind::Repl(n, v) => self.is_const(n, sid) && v.iter().all(|x| self.is_const(x, sid)),
-            ExprKind::Call(..) => false,
+            ExprKind::Call(..) | ExprKind::DelayList { .. } => false,
+            ExprKind::SizeCast { width, e, .. } => self.is_const(width, sid) && self.is_const(e, sid),
             ExprKind::SysCall(n, args) => {
                 (n == "$bits" && matches!(args.first().map(|a| &a.kind), Some(ExprKind::Type(_))))
-                    || matches!(n.as_str(), "$clog2" | "$signed" | "$unsigned" | "$bits" | "$__cast" | "$__str" | "$isunbounded")
+                    || matches!(n.as_str(), "$clog2" | "$signed" | "$unsigned" | "$bits" | "$__str" | "$isunbounded")
                         && args.iter().all(|x| self.is_const(x, sid))
             }
         }
@@ -1032,6 +1033,19 @@ impl<'a> Compiler<'a> {
                 Ok(self.resize(d, rw, w, s && rs))
             }
             ExprKind::SysCall(name, args) => self.sys_func(name, args, sid, w, s),
+            ExprKind::SizeCast { e: x, .. } => {
+                // the operand is evaluated as if assigned to a variable of the cast's width
+                let (cw, _) = self.type_of(e, sid)?.ws();
+                let (ew, es) = match self.type_of(x, sid)? {
+                    Type::Real => (cw, true),
+                    t => t.ws(),
+                };
+                let ctx = cw.max(ew);
+                let v = self.expr(x, sid, ctx, es)?;
+                let v = self.resize(v, ctx, cw, false);
+                Ok(self.resize(v, cw, w, s))
+            }
+            ExprKind::DelayList { .. } => self.err("a delay list is not a value"),
         }
     }
 
@@ -1620,18 +1634,6 @@ impl<'a> Compiler<'a> {
                 let x = ExprKind::Num(ferrooxide_front::ast::Number { size: Some(1), signed: false, base: 2, based: true, digits: "x".into(), fill: false });
                 let e = ExprKind::Binary(BinOp::CaseEq, Box::new(ExprKind::Unary(UnOp::RedXor, Box::new(a.clone())).into()), Box::new(x.into())).into();
                 self.expr(&e, sid, w, s)
-            }
-            "$__cast" => {
-                // the operand is evaluated as if assigned to a variable of the cast's width
-                let (cw, _) = self.type_of(&Expr::from(ExprKind::SysCall(name.into(), args.to_vec())), sid)?.ws();
-                let (ew, es) = match self.type_of(&args[2], sid)? {
-                    Type::Real => (cw, true),
-                    t => t.ws(),
-                };
-                let ctx = cw.max(ew);
-                let v = self.expr(&args[2], sid, ctx, es)?;
-                let v = self.resize(v, ctx, cw, false);
-                Ok(self.resize(v, cw, w, s))
             }
             "$countones" | "$onehot" | "$onehot0" => {
                 let Some(a) = args.first() else { return self.err(format!("{name} needs an argument")) };
@@ -2969,7 +2971,8 @@ impl<'a> Compiler<'a> {
                 self.reads_expr(b, sid, out);
                 self.reads_expr(c, sid, out);
             }
-            ExprKind::Unary(_, a) | ExprKind::Cast(_, a) => self.reads_expr(a, sid, out),
+            ExprKind::Unary(_, a) | ExprKind::Cast(_, a) | ExprKind::SizeCast { e: a, .. } => self.reads_expr(a, sid, out),
+            ExprKind::DelayList { delays, .. } => delays.iter().for_each(|x| self.reads_expr(x, sid, out)),
             ExprKind::Binary(_, a, b) => {
                 self.reads_expr(a, sid, out);
                 self.reads_expr(b, sid, out);
@@ -3283,11 +3286,9 @@ impl<'a> Compiler<'a> {
 
     /// A delay in the scope's time unit converted to simulation ticks (slot of a 64-bit value).
     pub(crate) fn delay_ticks(&mut self, d: &Expr, sid: usize) -> R<u32> {
-        if let ExprKind::SysCall(n, v) = &d.kind {
-            if n == "$__delays" || n == "$__pathdelays" {
-                // (rise, fall, ...) where one delay is needed: the first
-                return self.delay_ticks(&v[0], sid);
-            }
+        if let ExprKind::DelayList { delays, .. } = &d.kind {
+            // (rise, fall, ...) where one delay is needed: the first
+            return self.delay_ticks(&delays[0], sid);
         }
         let exp = self.texp(sid);
         // a real delay is rounded to the module's precision, then scaled to simulation ticks
@@ -3321,8 +3322,7 @@ impl<'a> Compiler<'a> {
     /// a missing turn-off delay is all ones (the runtime takes the smaller of rise and fall).
     pub(crate) fn delays3(&mut self, d: &Expr, sid: usize) -> R<u32> {
         let (ds, lsb_rule): (Vec<Expr>, bool) = match &d.kind {
-            ExprKind::SysCall(n, v) if n == "$__delays" => (v.clone(), false),
-            ExprKind::SysCall(n, v) if n == "$__pathdelays" => (v.clone(), true),
+            ExprKind::DelayList { delays, lsb_picks } => (delays.clone(), *lsb_picks),
             _ => (vec![d.clone()], false),
         };
         let out = self.tmp(256);

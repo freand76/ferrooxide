@@ -1292,16 +1292,15 @@ impl Parser {
                 }
                 T::Kw(k @ (Kw::PulsestyleOnevent | Kw::PulsestyleOndetect | Kw::Showcancelled | Kw::Noshowcancelled)) => {
                     self.bump();
-                    let mut names = Vec::new();
+                    let mut outputs = Vec::new();
                     loop {
-                        let e = self.postfix_expr()?;
-                        names.push(format!("{e:?}"));
+                        outputs.push(self.postfix_expr()?);
                         if !self.eat_p(",") {
                             break;
                         }
                     }
                     self.expect_p(";")?;
-                    v.push(SpecifyItem::Pulse { kw: k, names, loc: l });
+                    v.push(SpecifyItem::Pulse { kw: k, outputs, loc: l });
                 }
                 T::SysIdent(name) => {
                     self.bump();

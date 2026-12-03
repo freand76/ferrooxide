@@ -237,7 +237,7 @@ impl Lower {
                 t::CastTarget::Size(s) => {
                     let s = self.expr(s)?;
                     let x = self.expr(x)?;
-                    cast(s, x, 2)
+                    cast(s, x, CastSign::Operand)
                 }
                 t::CastTarget::Signed => ExprKind::SysCall("$signed".into(), vec![self.expr(x)?]).into(),
                 t::CastTarget::Unsigned => ExprKind::SysCall("$unsigned".into(), vec![self.expr(x)?]).into(),

@@ -379,6 +379,20 @@ impl<'a> Compiler<'a> {
                 }
                 self.func_ret_type(f, fs)?
             }
+            // SV cast N'(e)
+            ExprKind::SizeCast { width, sign, e } => {
+                let w = self.const_int(width, sid)?;
+                if !(1..=1 << 20).contains(&w) {
+                    return self.err(format!("bad cast width {w}"));
+                }
+                let sg = match sign {
+                    CastSign::Unsigned => false,
+                    CastSign::Signed => true,
+                    CastSign::Operand => self.type_of(e, sid)?.signed(),
+                };
+                v(w as u32, sg)
+            }
+            ExprKind::DelayList { .. } => return self.err("a delay list is not a value"),
             ExprKind::SysCall(name, args) => match name.as_str() {
                 "$sformatf" | "$psprintf" | "$__tostring" | "$__process_get_randstate" => Type::Str,
                 n if REAL_FUNCS.contains(&n) => Type::Real,
@@ -395,19 +409,6 @@ impl<'a> Compiler<'a> {
                 "$clog2" | "$bits" => v(32, false),
                 "$isunbounded" => v(1, false),
                 "$q_full" => v(32, true),
-                // SV cast T'(e) / N'(e): (width, sign: 0, 1, 2 = the expression's, e)
-                "$__cast" => {
-                    let w = self.const_int(&args[0], sid)?;
-                    if !(1..=1 << 20).contains(&w) {
-                        return self.err(format!("bad cast width {w}"));
-                    }
-                    let sg = match self.const_int(&args[1], sid)? {
-                        0 => false,
-                        1 => true,
-                        _ => self.type_of(&args[2], sid)?.signed(),
-                    };
-                    v(w as u32, sg)
-                }
                 "$__pattern" => return self.err("an assignment pattern needs a known target type here"),
                 // (an enum's .name())
                 "$__str" => Type::Str,
@@ -724,9 +725,9 @@ pub(crate) fn strip_tag_checks(mut e: Expr) -> Expr {
     e
 }
 
-/// `$__cast(width, unsigned, v)`: `v` as a value of `w` bits.
+/// `v` as an unsigned value of `w` bits.
 fn cast(w: i64, v: Expr) -> Expr {
-    ExprKind::SysCall("$__cast".into(), vec![num(w), num(0), v]).into()
+    ExprKind::SizeCast { width: Box::new(num(w)), sign: CastSign::Unsigned, e: Box::new(v) }.into()
 }
 
 /// A member chain of a signal with a struct type in its flat form.

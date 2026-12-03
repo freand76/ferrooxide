@@ -119,9 +119,9 @@ pub fn minus_one(w: Expr) -> Expr {
     sub(w, num(1))
 }
 
-/// `$__cast(width, sign, e)`: sign 0 unsigned, 1 signed, 2 the expression's.
-pub fn cast(width: Expr, e: Expr, sign: u64) -> Expr {
-    ExprKind::SysCall("$__cast".into(), vec![width, ExprKind::Num(dec(sign)).into(), e]).into()
+/// `width'(e)`, signed as `sign` says.
+pub fn cast(width: Expr, e: Expr, sign: CastSign) -> Expr {
+    ExprKind::SizeCast { width: Box::new(width), sign, e: Box::new(e) }.into()
 }
 
 /// The type of a value parameter.

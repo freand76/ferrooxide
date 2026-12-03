@@ -1383,6 +1383,7 @@ impl<'a> Compiler<'a> {
             ExprKind::Ident(n) => !matches!(self.lookup(n, sid), Some(Sym::Sig(s)) if !self.sigs.const_arrays.contains(&s)),
             ExprKind::Hier(p) => !matches!(self.lookup_hier(p, sid), Some(Sym::Sig(s)) if !self.sigs.const_arrays.contains(&s)),
             ExprKind::Unary(_, a) | ExprKind::Cast(_, a) | ExprKind::Member(a, _) => self.is_const_expr(a, sid),
+            ExprKind::SizeCast { width, e, .. } => self.is_const_expr(width, sid) && self.is_const_expr(e, sid),
             ExprKind::Binary(_, a, b) | ExprKind::Index(a, b) => self.is_const_expr(a, sid) && self.is_const_expr(b, sid),
             ExprKind::Cond(a, b, c) | ExprKind::Range(a, b, c) | ExprKind::IndexedRange(a, b, c, _) => {
                 self.is_const_expr(a, sid) && self.is_const_expr(b, sid) && self.is_const_expr(c, sid)

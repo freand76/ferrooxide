@@ -239,7 +239,7 @@ impl<'a> Compiler<'a> {
             stmts.push(Stmt::If { cond: not(ident(&flag)), then_s: Box::new(arm), else_s: None, line: it.line });
         }
         // a value no item matches is reported at run time (not for unique0)
-        let unhandled = Stmt::SysTask { name: "$__unhandled_case".into(), args: Vec::new(), line };
+        let unhandled = Stmt::NoMatch { case: true, line };
         let default = match default {
             Some(d) => Some(d.clone()),
             None if unique => Some(unhandled),

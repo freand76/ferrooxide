@@ -366,15 +366,33 @@ machinery must not assume static targets only (A3).
       lookups: the genvar checks (a loop variable declared as a genvar before, not reused
       by a nested loop) and the modport names an interface declares. R4 is done.
 
-2. **Documentation and code quality.** Before more features: every item (module,
-   type, field, variant, function, method, constant) gets a doc comment that says what it
-   is or does and the invariants a caller needs; `clippy::missing_docs_in_private_items`
-   is enabled for the workspace (`[workspace.lints]`) so new code keeps it. Alongside,
-   fix what reads as non-idiomatic or non-ideal: the clippy warnings (complex types get
-   type aliases, long argument lists a struct where it helps, manual reimplementations of
-   std methods), and review larger patterns (pseudo calls `$__*` between the lowering and
-   the compiler, stringly-typed keys, panics on user input). No behaviour change; suite,
-   `cargo test` and sv-tests unchanged; benchmark cycles unchanged.
+2. **Documentation and code quality.** DONE 2026-12-03. Every item (module, type, field,
+   variant, function, method, constant) has a doc comment; `missing_docs` and
+   `clippy::missing_docs_in_private_items` are enabled for the workspace
+   (`[workspace.lints]`), so new code keeps it (`cargo clippy` warns). The default clippy
+   lints pass. Cleaned up on the way: nested tuples became named types (edge groups,
+   inertial updates, array elements, event controls, block declarations, cover bin
+   transitions), oversized AST variants are boxed, the AST re-exports the syntax tree's
+   identical enums, duplicated helpers are shared, dead code went (a display prefix, a JIT
+   callback, VCD and edge-group fields), stale or misplaced docs are fixed, and the
+   lowering no longer hands the compiler pseudo calls: `ExprKind::SizeCast` (was
+   `$__cast`), `ExprKind::DelayList` (`$__delays`, `$__pathdelays`) and `Stmt::NoMatch`
+   (`$__unhandled_if/case`) are AST nodes.
+   Left (to do when the code around them changes):
+   - compiler-internal pseudo calls the compiler makes and reads itself: `$__ticks`,
+     `$__str`, `$__strbits`, `$__toreal`, `$__tostring`, `$__tag_check`, `$__pattern`
+     (`$__process_*` stay: the `std` package's interface to the simulator);
+   - expressions compared through their `Debug` text (`format!("{e:?}")`: assertion leaves
+     and `$past` registers, the pairing of `c ? a : b` array elements, constraint
+     variables): `Expr` needs `Eq`/`Hash` without locations (its `f64` literal is the
+     obstacle);
+   - specializations keyed by text (`Classes::specs`) and raw pointers as identity keys
+     (`*const Stmt`, `*const Expr`, `*const Declarator` in `Code` and `Subr`);
+   - process-global state in the front end (`FILES`, `LINE_MAPS`): fine for one design per
+     process, in the way of compiling two in one;
+   - `#[allow(clippy::too_many_arguments)]` on functions whose arguments are the operands
+     of one instruction (VM stores, heap and associative-array ops, `new_signal`,
+     `sub_call`, `scan`).
 
 3. **sv-tests features, by tests won**, in this order (84 left; about 11 are not to be
    won: they need what the standard forbids or their files are missing):

@@ -35,7 +35,7 @@ pub(crate) fn side_effects(e: &Expr) -> bool {
         ExprKind::IncDec { .. } | ExprKind::AssignExpr { .. } => true,
         ExprKind::Index(a, b) | ExprKind::Binary(_, a, b) => side_effects(a) || side_effects(b),
         ExprKind::Range(a, b, c) | ExprKind::IndexedRange(a, b, c, _) | ExprKind::Cond(a, b, c) => side_effects(a) || side_effects(b) || side_effects(c),
-        ExprKind::Unary(_, a) | ExprKind::Cast(_, a) | ExprKind::Member(a, _) => side_effects(a),
+        ExprKind::Unary(_, a) | ExprKind::Cast(_, a) | ExprKind::Member(a, _) | ExprKind::SizeCast { e: a, .. } => side_effects(a),
         ExprKind::Concat(v) | ExprKind::Call(_, v) | ExprKind::SysCall(_, v) | ExprKind::StaticCall(_, _, v) => v.iter().any(side_effects),
         _ => false,
     }
@@ -330,7 +330,7 @@ impl Lower {
                     fn last_else(s: &mut Stmt, line: Loc) {
                         if let Stmt::If { else_s, .. } = s {
                             match else_s {
-                                None => *else_s = Some(Box::new(Stmt::SysTask { name: "$__unhandled_if".into(), args: Vec::new(), line })),
+                                None => *else_s = Some(Box::new(Stmt::NoMatch { case: false, line })),
                                 Some(e) => last_else(e, line),
                             }
                         }
@@ -381,7 +381,7 @@ impl Lower {
                 }
                 // a value no item matches is reported at run time (not for unique0)
                 if matches!(qual, Some(Kw::Unique | Kw::Priority)) && default.is_none() {
-                    default = Some(Box::new(Stmt::SysTask { name: "$__unhandled_case".into(), args: Vec::new(), line }));
+                    default = Some(Box::new(Stmt::NoMatch { case: true, line }));
                 }
                 Stmt::Case { kind, expr: e, arms, default, line }
             }

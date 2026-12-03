@@ -304,7 +304,7 @@ impl<'a> Compiler<'a> {
                     _ => EnumOf::No,
                 }
             }
-            ExprKind::SysCall(n, _) if n == "$__cast" => EnumOf::Cast,
+            ExprKind::SizeCast { .. } => EnumOf::Cast,
             ExprKind::Cast(..) => EnumOf::Cast,
             ExprKind::Call(n, _) => match self.lookup_func(n, sid) {
                 Some((f, fs)) => self.ret_enum(f, fs),
@@ -509,7 +509,7 @@ impl<'a> Compiler<'a> {
             })
         };
         let x: Expr = ExprKind::Num(Number { size: Some(w), signed: false, base: 2, based: true, digits: "x".into(), fill: true }).into();
-        let x: Expr = ExprKind::SysCall("$__cast".into(), vec![ExprKind::Num(dec(w as u64)).into(), ExprKind::Num(dec(2)).into(), x]).into();
+        let x: Expr = ExprKind::SizeCast { width: bx(ExprKind::Num(dec(w as u64)).into()), sign: CastSign::Operand, e: bx(x) }.into();
         Ok(Some(match m.as_str() {
             "first" => const_lit(&vals[0].0),
             "last" => const_lit(&vals[n - 1].0),

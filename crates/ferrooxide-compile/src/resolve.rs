@@ -779,7 +779,7 @@ impl<'a> Compiler<'a> {
     }
 
     /// `T'(x)` (IEEE 1800-2017 6.24.1) as the conversion it is: to a string, to a real, else
-    /// `$__cast(width, sign, x)` with the assignment patterns of `x` of type T. None if `e`
+    /// a size cast with the assignment patterns of `x` of type T. None if `e`
     /// is no cast to a type.
     pub(crate) fn type_cast(&mut self, e: &Expr, sid: usize) -> R<Option<Expr>> {
         let ExprKind::Cast(t, x) = &e.kind else { return Ok(None) };
@@ -794,8 +794,9 @@ impl<'a> Compiler<'a> {
                     Type::Vec { signed, .. } => signed,
                     _ => r.packed.signed,
                 };
-                let num = |v: i64| Expr::from(ExprKind::Num(dec(v as u64)));
-                call("$__cast", vec![num(r.packed.width()), num(signed as i64), typed_patterns(x, t)])
+                let width = Box::new(Expr::from(ExprKind::Num(dec(r.packed.width() as u64))));
+                let sign = if signed { CastSign::Signed } else { CastSign::Unsigned };
+                Expr::new(ExprKind::SizeCast { width, sign, e: Box::new(typed_patterns(x, t)) }, e.line)
             }
         }))
     }

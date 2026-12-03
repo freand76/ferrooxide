@@ -17,7 +17,7 @@ module top (clk);
     u.s.hi = s.hi;
     arr[1].lo = e;
     i = (int'(s) + p.dbl(3));
-    bv = $__cast(8, 2, i);
+    bv = 8'(i);
     e = e.next();
     str = "abc";
   end
