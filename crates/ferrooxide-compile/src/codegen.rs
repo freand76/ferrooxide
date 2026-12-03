@@ -129,7 +129,8 @@ impl<'a> Compiler<'a> {
             self.file = self.scopes[sid].file.clone();
             self.line = f.line;
             self.begin_proc(String::new(), ProcClass::Normal);
-            let key = format!("{}$check", f.name);
+            // (an automatic instance's key holds '#': its block variables are automatic)
+            let key = format!("{}{}check", f.name, if f.automatic { "#" } else { "$" });
             r = self.func_instance(f, sid, &key).and_then(|_| {
                 let (fscope, ret) = {
                     let fi = &self.subr.func_inst[&(sid, key.clone())];
