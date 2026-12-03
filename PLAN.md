@@ -97,7 +97,7 @@ first, time-0 processes by scope, `always_comb` after all others at time 0 (9.2.
   requirements in a scratch venv).
 
 ## Next (in priority order)
-UVM must run eventually (item 6): new work keeps it possible. In particular, class
+UVM must run eventually (item 7): new work keeps it possible. In particular, class
 features must work per specialization and for classes declared later, and the event/wait
 machinery must not assume static targets only (A3).
 
@@ -366,10 +366,20 @@ machinery must not assume static targets only (A3).
       lookups: the genvar checks (a loop variable declared as a genvar before, not reused
       by a nested loop) and the modport names an interface declares. R4 is done.
 
-2. **sv-tests features, by tests won**, in this order (84 left; about 11 are not to be
+2. **Documentation and code quality.** Before more features: every item (module,
+   type, field, variant, function, method, constant) gets a doc comment that says what it
+   is or does and the invariants a caller needs; `clippy::missing_docs_in_private_items`
+   is enabled for the workspace (`[workspace.lints]`) so new code keeps it. Alongside,
+   fix what reads as non-idiomatic or non-ideal: the clippy warnings (complex types get
+   type aliases, long argument lists a struct where it helps, manual reimplementations of
+   std methods), and review larger patterns (pseudo calls `$__*` between the lowering and
+   the compiler, stringly-typed keys, panics on user input). No behaviour change; suite,
+   `cargo test` and sv-tests unchanged; benchmark cycles unchanged.
+
+3. **sv-tests features, by tests won**, in this order (84 left; about 11 are not to be
    won: they need what the standard forbids or their files are missing):
    - invalid code accepted (2): an automatic variable in an NBA's event control in a
-     subroutine never called (item 4), a non-constant attribute value (attributes are
+     subroutine never called (item 5), a non-constant attribute value (attributes are
      dropped by the lexer).
    - data types: queues, dynamic and associative arrays as members of unpacked structs
      (4; they need a deep copy on every struct copy), a name of a block variable used
@@ -382,26 +392,26 @@ machinery must not assume static targets only (A3).
    - assertions (~16): sequence local variables (the automata cannot hold them: an
      engine with attempt threads), `expect`, clocks inside sequences, `until`, assertions
      in procedures, `bind`, `@seq`.
-   - real subroutine calls (item 5): `ref` of waiting tasks, `process::suspend`.
+   - real subroutine calls (item 6): `ref` of waiting tasks, `process::suspend`.
    - checkers, covergroups, `extern forkjoin`.
    - DPI (7) needs a C interface: last.
    `let` works in modules only (not in packages or blocks).
-3. **Known bugs**: DONE 2026-12-03: 2-state members of a 4-state unpacked struct start as
+4. **Known bugs**: DONE 2026-12-03: 2-state members of a 4-state unpacked struct start as
    0 and stores turn x/z into 0 (`Sigs::two_state_parts`, also in class properties);
    selects of a vector class property with a range other than `[w-1:0]` go through its
    layout (`$flat:n`, the bits as `[w-1:0]`). Left: a part-select of such a member
    (`s.i[3:0] = 'x` keeps x), and bit selects of the elements of an array property
    (rejected as before).
-4. **sv-tests invalid code** (3 accepted that must fail, see item 2): errors in
+5. **sv-tests invalid code** (3 accepted that must fail, see item 3): errors in
    subroutines and class methods that are never called (they are never compiled: check
    them without emitting code, or compile and drop).
-5. **Real subroutine calls and dynamic waiters** (A3): needed for `ref` as a real
+6. **Real subroutine calls and dynamic waiters** (A3): needed for `ref` as a real
    reference, `process::suspend`/`resume`, recursion from `join_any`/`join_none` branches
    with shared variables (see Unsupported), waits on run-time
    targets other than event properties (`vif.clk`), VPI callbacks and MCP conditional
    breakpoints. The gate for UVM. (Event properties wait through per-object waiter lists,
    `EvOp::Arm`.)
-6. **UVM** (157 sv-tests, run with `-DUVM_NO_DPI`). The package compiles in about 2 s
+7. **UVM** (157 sv-tests, run with `-DUVM_NO_DPI`). The package compiles in about 2 s
    (calls deeper than 4 go through subroutines, static initializers share a process).
    The whole library compiles; the first UVM tests pass (a run compiles for about 12 s:
    large processes, see A3). A fork that a recursive call reaches again (`start` forks
@@ -420,16 +430,16 @@ machinery must not assume static targets only (A3).
    in the test file are reported far past its end (line numbers after the library's
    includes). Fix the blockers one at a time, each with a test. Reproduce with the command `tests/svtests.py` builds for a `uvm` test (e.g.
    chapter-16/16.10--property-local-var-uvm.sv).
-7. **Deviations copied from Icarus** (`DEVIATIONS.md`): switch to the standard where a test
+8. **Deviations copied from Icarus** (`DEVIATIONS.md`): switch to the standard where a test
    needs it.
-8. **Debug front ends**: report the Surfer bugs upstream; MCP over HTTP, MCP history queries,
+9. **Debug front ends**: report the Surfer bugs upstream; MCP over HTTP, MCP history queries,
    CDSP arrays, port directions and diagnostics; interactive watch/conditional breakpoints.
-9. **Performance** (one instructions check after runtime changes; deeper work when speed
+10. **Performance** (one instructions check after runtime changes; deeper work when speed
    matters again): `notify` (largest item), a timing wheel for `Sim::future`, wide ops that
    leave the JIT, inline resolution of multi-driver nets, the A3 instance checks.
-10. **Outputs and Verilog-2005 rest**: FST, VCD of arrays, `$dumpvars` arguments; VPI (A4),
+11. **Outputs and Verilog-2005 rest**: FST, VCD of arrays, `$dumpvars` arguments; VPI (A4),
     configurations and libraries, timing checks, SDF.
-11. **Multi-threading** (A5): last; pays off only on large designs.
+12. **Multi-threading** (A5): last; pays off only on large designs.
 
 ## Architecture changes ahead
 - **A3. Real calls, dynamic waiters.** NEXT (decided 2026-11-27), in this order:
