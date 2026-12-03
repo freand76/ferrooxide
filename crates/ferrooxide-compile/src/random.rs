@@ -31,6 +31,10 @@ pub(crate) const CONSTRAINT_MODE: &str = "$constraint_mode:";
 /// Attempts per phase (with soft constraints, without them).
 const TRIES: i64 = 1000;
 
+/// Rounds of new values for the objects of rand handles that the constraints name, while
+/// the rest has no solution.
+const EARLY_ROUNDS: i64 = 20;
+
 /// A random variable: how constraints name it (`this.p`, `obj.p`, `this.a[2]`, `x`) and where
 /// its value lives.
 #[derive(Clone)]
@@ -503,8 +507,10 @@ impl<'a> Compiler<'a> {
             items.push(Item { it: CItem::If(on.into(), k.items.clone(), vec![]), sid: self.classes.list[c as usize].init_scope });
         }
         items.extend(with.iter().flat_map(|w| w.iter()).map(|it| Item { it: it.clone(), sid }));
-        // (the objects of rand handles are randomized on their own: constraints that name
-        // their members are not supported)
+        // (the objects of rand handles are randomized on their own; those whose members the
+        // constraints name first, these members being state variables then: IEEE 1800-2017
+        // 18.5.9 solves them together, this gives one of those solutions where it can)
+        let mut early: Vec<bool> = Vec::new();
         for (n, _, _) in &subs {
             let is_sub = |x: &Expr| -> bool {
                 let ExprKind::Member(o, _) = &x.kind else { return false };
@@ -515,9 +521,7 @@ impl<'a> Compiler<'a> {
                 }
             };
             let names_sub = |e: &Expr| Self::any_expr(e, &is_sub);
-            if items.iter().any(|i| names_sub(&Self::item_expr(&i.it))) {
-                return self.err(format!("a constraint on members of the rand object property '{n}' is not supported"));
-            }
+            early.push(items.iter().any(|i| names_sub(&Self::item_expr(&i.it))));
         }
         // the random arrays: constraints may name their sizes only (one on their elements is
         // not supported); a size is one more variable, at least 0
@@ -573,33 +577,53 @@ impl<'a> Compiler<'a> {
             let scope = self.class_scope(owner);
             self.call_resolved(f, scope, "pre_randomize", Some(h), &[], sid)?;
         }
+        // the objects of rand handles the constraints name, first (`res` = 0 if one fails)
+        // (again with new values of theirs while there is no solution: a few rounds)
+        let early_ok = self.ptmp(32);
+        let one32 = self.const_slot(&Const::from_i64(1, 32, true));
+        self.emit(Instr::Copy { d: early_ok, s: one32, w: 32 });
+        let rounds = self.ptmp(32);
+        let zero32 = self.const_slot(&Const::zero(32));
+        self.emit(Instr::Copy { d: rounds, s: zero32, w: 32 });
+        let round = self.here();
+        if early.contains(&true) {
+            for ((n, psid, mode), _) in subs.iter().zip(&early).filter(|x| *x.1) {
+                self.rand_sub(n, *psid, mode.as_ref(), h, early_ok, None)?;
+            }
+            // (`this` of each class's constraints again)
+            for &c in &chain {
+                let t = self.classes.list[c as usize].init_this;
+                let ts = self.sig(t).slot;
+                self.emit(Instr::Copy { d: ts, s: h, w: 64 });
+            }
+        }
         let outer = self.code.rand_obj.replace(h);
-        let r = self.solve(&rv, &items, Some(h), res, &at);
+        let quiet = early.contains(&true);
+        let r = self.solve(&rv, &items, Some(h), res, if quiet { "" } else { &at });
         let r = r.and_then(|_| self.rand_arrays(&dyns, h, res));
         self.code.rand_obj = outer;
         r?;
-        // the objects of the rand handles that are not null, after a success
-        if !subs.is_empty() {
-            let r = (|| -> R<()> {
-                for (n, psid, mode) in &subs {
-                    let skip = self.emit(Instr::Jz { c: res, w: 32, to: 0 });
-                    let off = self.mode_skip(mode.as_ref(), Some(h))?;
-                    let m = Expr::from(ExprKind::Member(Box::new(ExprKind::Ident("this".into()).into()), n.clone()));
-                    // (`this` of the class's constraints is the object here)
-                    let ps = self.sig(self.classes.list[self.class_of_scope(*psid).unwrap() as usize].init_this).slot;
-                    self.emit(Instr::Copy { d: ps, s: h, w: 64 });
-                    let sh = self.handle_value(&m, *psid)?;
-                    let nn = self.tmp(1);
-                    self.emit(Instr::Red { op: rt::RedOp::Bool, d: nn, s: sh, w: 64 });
-                    let null = self.emit(Instr::Jz { c: nn, w: 1, to: 0 });
-                    let call = Expr::from(ExprKind::Randomize { obj: Some(Box::new(m)), vars: vec![], with: None, std: false, only: None });
-                    let r2 = self.randomize(&call, *psid)?;
-                    self.emit(Instr::Copy { d: res, s: r2, w: 32 });
-                    self.patch_all([skip, null].into_iter().chain(off).collect());
-                }
-                Ok(())
-            })();
-            r?;
+        if quiet {
+            self.emit(Instr::Bin { op: rt::BinOp::And, d: res, a: res, b: early_ok, w: 32 });
+            let done = self.emit(Instr::Jz { c: res, w: 32, to: 0 });
+            let to_end = self.emit(Instr::Jmp { to: 0 });
+            self.patch_all(vec![done]);
+            self.emit(Instr::Bin { op: rt::BinOp::Add, d: rounds, a: rounds, b: one32, w: 32 });
+            let limit = self.const_slot(&Const::from_i64(EARLY_ROUNDS, 32, true));
+            let more = self.tmp(1);
+            self.emit(Instr::Cmp { op: rt::CmpOp::LtS, d: more, a: rounds, b: limit, w: 32 });
+            let stop = self.emit(Instr::Jz { c: more, w: 1, to: 0 });
+            self.emit(Instr::Jmp { to: round });
+            self.patch_all(vec![stop]);
+            if !at.is_empty() {
+                let msg = format!("{at}: warning: randomize() found no values that satisfy the constraints");
+                self.emit(Instr::Sys(Box::new(rt::SysTask::Display { nl: true, args: vec![rt::FmtArg::Lit(msg)], scope: String::new(), fd: None, texp: 0, radix: 'd' })));
+            }
+            self.patch_all(vec![to_end]);
+        }
+        // the objects of the other rand handles that are not null, after a success
+        for ((n, psid, mode), _) in subs.iter().zip(&early).filter(|x| !*x.1) {
+            self.rand_sub(n, *psid, mode.as_ref(), h, res, Some(res))?;
         }
         if let Some((f, owner)) = self.find_method(d, "post_randomize") {
             let skip = self.emit(Instr::Jz { c: res, w: 32, to: 0 });
@@ -971,6 +995,27 @@ impl<'a> Compiler<'a> {
         })
     }
 
+    /// `this.n.randomize()` of rand handle property `n` (declared in the class of scope
+    /// `psid`) of the object in slot `h`, unless the handle is null or its rand_mode is off:
+    /// its result into `out`. `only_if`: nothing unless this slot (32 bits) is not 0.
+    fn rand_sub(&mut self, n: &str, psid: usize, mode: Option<&Home>, h: u32, out: u32, only_if: Option<u32>) -> R<()> {
+        let skip = only_if.map(|c| self.emit(Instr::Jz { c, w: 32, to: 0 }));
+        let off = self.mode_skip(mode, Some(h))?;
+        let m = Expr::from(ExprKind::Member(Box::new(ExprKind::Ident("this".into()).into()), n.to_string()));
+        // (`this` of the class's constraints is the object here)
+        let ps = self.sig(self.classes.list[self.class_of_scope(psid).unwrap() as usize].init_this).slot;
+        self.emit(Instr::Copy { d: ps, s: h, w: 64 });
+        let sh = self.handle_value(&m, psid)?;
+        let nn = self.tmp(1);
+        self.emit(Instr::Red { op: rt::RedOp::Bool, d: nn, s: sh, w: 64 });
+        let null = self.emit(Instr::Jz { c: nn, w: 1, to: 0 });
+        let call = Expr::from(ExprKind::Randomize { obj: Some(Box::new(m)), vars: vec![], with: None, std: false, only: None });
+        let r2 = self.randomize(&call, psid)?;
+        self.emit(Instr::Copy { d: out, s: r2, w: 32 });
+        self.patch_all(skip.into_iter().chain([null]).chain(off).collect());
+        Ok(())
+    }
+
     /// A jump (to patch) taken when the `rand_mode()` or `constraint_mode()` bit at `mode`
     /// is 0 (None: no bit, no jump).
     fn mode_skip(&mut self, mode: Option<&Home>, h: Option<u32>) -> R<Option<usize>> {
@@ -1159,9 +1204,11 @@ impl<'a> Compiler<'a> {
         }
         let z = self.const_slot(&Const::zero(32));
         self.emit(Instr::Copy { d: res, s: z, w: 32 });
-        let msg = format!("{at}: warning: randomize() found no values that satisfy the constraints");
-        let scope = String::new();
-        self.emit(Instr::Sys(Box::new(rt::SysTask::Display { nl: true, args: vec![rt::FmtArg::Lit(msg)], scope, fd: None, texp: 0, radix: 'd' })));
+        if !at.is_empty() {
+            let msg = format!("{at}: warning: randomize() found no values that satisfy the constraints");
+            let scope = String::new();
+            self.emit(Instr::Sys(Box::new(rt::SysTask::Display { nl: true, args: vec![rt::FmtArg::Lit(msg)], scope, fd: None, texp: 0, radix: 'd' })));
+        }
         let fail_end = self.emit(Instr::Jmp { to: 0 });
         self.patch_all(vec![done]);
         for v in rv {
