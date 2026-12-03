@@ -1,8 +1,8 @@
 # ferrooxide — plan
 
 ## Status (2026-12-03)
-- sv-tests 5055/5112 (98.9%), baseline `target/svtests-baseline.res`; chapters 5, 6, 11, 20
-  complete outside UVM. 57 left, ~11 unwinnable (need what the standard forbids, or files
+- sv-tests 5056/5112 (98.9%), baseline `target/svtests-baseline.res`; chapters 5, 6, 11, 20
+  complete outside UVM. 56 left, ~11 unwinnable (need what the standard forbids, or files
   missing).
 - Speed vs Icarus (cycles, `speed` profile): cpuish 13x, mixed 19x, real design 10-13x.
 - Debug: `-i`, `--mcp` (JSON-RPC stdio), `--cdsp` (CXXRTL protocol, value history in
@@ -30,7 +30,6 @@ Keep UVM possible: class features per specialization and for classes declared la
 wait machinery must not assume static targets (A3).
 
 1. **sv-tests by tests won**:
-   - randomization: rand struct members (no sv-test left).
    - assertions (~16): sequence/property local variables (needs an engine with attempt
      threads), `expect`, clocks inside sequences, `until`, assertions in procedures,
      `bind`, `@seq`.
@@ -132,7 +131,10 @@ Data / testbench:
   declared in a class.
 - Randomization: soft constraints that conflict are all dropped (no priorities, except
   `disable soft`); objects of rand handles that constraints name are randomized first,
-  their members then state variables (a few rounds; no joint solution); `disable soft` under conditions on random variables; `rand_mode()` of
+  their members then state variables (a few rounds; no joint solution); rand members of
+  packed structs and unions, randc unpacked struct members, rand arrays of unpacked
+  structs; a rand array member of a struct is one variable (constraints on its elements are
+  only checked); `disable soft` under conditions on random variables; `rand_mode()` of
   an element of a rand array.
 - randsequence: productions returning values or recursive; `rand join` with arguments,
   alternatives, `return`; `rand join` weight ignored.

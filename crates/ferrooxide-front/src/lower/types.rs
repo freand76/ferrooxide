@@ -267,9 +267,10 @@ impl Lower {
             t::TypeKind::Struct(st) => {
                 let mut members = Vec::new();
                 for m in &st.members {
-                    if m.rand.is_some() {
-                        return self.unsupported(m.loc, "a rand struct member");
+                    if m.rand.is_some() && (st.packed || st.union) {
+                        return self.unsupported(m.loc, "a rand member of a packed struct or of a union");
                     }
+                    let rand = m.rand.map(|q| q == crate::syntax::kw::Kw::Randc);
                     let mdt = match self.data_type(&m.ty)? {
                         Some(d) => d,
                         // a void member of a tagged union: no value (0 bits)
@@ -286,7 +287,7 @@ impl Lower {
                             Some(e) => Some(self.expr(e)?),
                         };
                         let name = self.name(&d.name, d.loc);
-                        let mut member = StructMember { name, ty: mdt.clone(), dims: vec![], heap: vec![], default, line: d.loc };
+                        let mut member = StructMember { name, ty: mdt.clone(), dims: vec![], heap: vec![], default, rand, line: d.loc };
                         if !d.dims.is_empty() {
                             // an array member of an unpacked struct
                             if st.packed {

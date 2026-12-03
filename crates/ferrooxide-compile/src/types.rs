@@ -502,6 +502,8 @@ pub(crate) struct Fields {
     pub(crate) fields: Vec<(String, Packed)>,
     /// the members' defaults (of an unpacked struct, IEEE 1800-2017 7.2.2)
     pub(crate) defaults: Vec<Option<Expr>>,
+    /// per member: declared `rand` (false) / `randc` (true) (IEEE 1800-2017 18.4)
+    pub(crate) rand: Vec<Option<bool>>,
 }
 
 impl Fields {

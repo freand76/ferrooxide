@@ -290,6 +290,9 @@ pub struct StructMember {
     pub heap: Vec<HeapKind>,
     /// the default value of a member of an unpacked struct (IEEE 1800-2017 7.2.2)
     pub default: Option<Expr>,
+    /// declared `rand` (false) / `randc` (true), a member of an unpacked struct (IEEE
+    /// 1800-2017 18.4)
+    pub rand: Option<bool>,
     /// where it is in the source
     pub line: Loc,
 }

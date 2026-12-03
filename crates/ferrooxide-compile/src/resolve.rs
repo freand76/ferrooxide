@@ -259,7 +259,7 @@ impl<'a> Compiler<'a> {
             TypeKind::Event => plain(Type::Event, Packed::vector(vec![], false, false)),
             // (a member of a tagged union without a value: 0 bits)
             TypeKind::Void => {
-                let p = Packed { fields: Some(Rc::new(Fields { union: false, tagged: false, packed: true, fields: vec![], defaults: vec![] })), two_state: true, ..Packed::vector(vec![], false, false) };
+                let p = Packed { fields: Some(Rc::new(Fields { union: false, tagged: false, packed: true, fields: vec![], defaults: vec![], rand: vec![] })), two_state: true, ..Packed::vector(vec![], false, false) };
                 vec_of(p)
             }
             TypeKind::Struct(st) => {
@@ -304,7 +304,8 @@ impl<'a> Compiler<'a> {
                 }
                 let two_state = fields.iter().all(|x| x.1.two_state);
                 let defaults = st.members.iter().map(|m| m.default.clone()).collect();
-                let f = Fields { union: st.union, tagged: st.tagged, packed: st.packed, fields, defaults };
+                let rand = st.members.iter().map(|m| m.rand).collect();
+                let f = Fields { union: st.union, tagged: st.tagged, packed: st.packed, fields, defaults, rand };
                 vec_of(Packed { fields: Some(Rc::new(f)), two_state, ..Packed::vector(packed, t.signed.unwrap_or(false), false) })
             }
             TypeKind::Enum(et) => {

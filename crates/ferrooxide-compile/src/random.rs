@@ -454,6 +454,18 @@ impl<'a> Compiler<'a> {
                 Type::Vec { w, signed } => (w, signed),
                 _ => return self.err(format!("rand property '{n}': only integral properties can be random (others are not supported)")),
             };
+            // an unpacked struct (IEEE 1800-2017 18.4): its rand and randc members are random
+            if let Some(layout) = p.layout.as_ref().filter(|l| l.fields.as_ref().is_some_and(|f| !f.packed)) {
+                if !p.dims.is_empty() {
+                    return self.err(format!("rand property '{n}': a rand array of unpacked structs is not supported"));
+                }
+                let mut bases = vec![ExprKind::Member(Box::new(ExprKind::Ident("this".into()).into()), n.clone()).into()];
+                if let Some(o) = obj {
+                    bases.push(ExprKind::Member(Box::new(o.clone()), n.clone()).into());
+                }
+                self.rand_members(layout, p.off as i64, &bases, &mode, &mut rv)?;
+                continue;
+            }
             if *cyclic && w > 64 {
                 return self.err(format!("randc property '{n}': a randc variable of more than 64 bits is not supported"));
             }
@@ -631,6 +643,38 @@ impl<'a> Compiler<'a> {
             self.call_resolved(f, scope, "post_randomize", Some(h), &[], sid)?;
             let here = self.here();
             self.patch(skip, here);
+        }
+        Ok(())
+    }
+
+    /// The random variables of the rand and randc members of an unpacked struct of type `t`
+    /// at bit `off` of the object, which constraints name as members of one of `bases`
+    /// (nested unpacked structs declared rand: their members in turn).
+    fn rand_members(&self, t: &crate::types::Packed, off: i64, bases: &[Expr], mode: &Option<Home>, rv: &mut Vec<RVar>) -> R<()> {
+        let Some(f) = &t.fields else { return Ok(()) };
+        let mut o = off;
+        for ((name, ft), rand) in f.fields.iter().zip(&f.rand).rev() {
+            let at = o;
+            o += ft.width();
+            let Some(cyclic) = *rand else { continue };
+            let sub: Vec<Expr> = bases.iter().map(|b| ExprKind::Member(Box::new(b.clone()), name.clone()).into()).collect();
+            if ft.fields.as_ref().is_some_and(|x| !x.packed) && ft.dims.is_empty() {
+                if cyclic {
+                    return self.err(format!("randc member '{name}': a randc unpacked struct is not supported"));
+                }
+                self.rand_members(ft, at, &sub, mode, rv)?;
+                continue;
+            }
+            let plain = ft.leaf == crate::types::Leaf::Bits && ft.class.is_none() && ft.dyn_arr.is_none() && ft.fields.as_ref().is_none_or(|x| x.packed);
+            if !plain {
+                return self.err(format!("rand member '{name}': only integral struct members can be random (others are not supported)"));
+            }
+            let w = ft.width() as u32;
+            if cyclic && w > 64 {
+                return self.err(format!("randc member '{name}': a randc variable of more than 64 bits is not supported"));
+            }
+            let at = at as u32;
+            rv.push(RVar { names: sub.iter().map(key).collect(), w, signed: ft.signed, home: Home::Prop { off: at }, cyc: cyclic.then_some(at), mode: mode.clone() });
         }
         Ok(())
     }
