@@ -1,93 +1,63 @@
 # ferrooxide
 
-4-state, event-driven Verilog simulator in Rust with a Cranelift JIT. One command parses,
-elaborates, compiles and simulates: `target/release/ferrooxide [opts] files... [+plusargs]`.
-Goal: the behaviour the standard (IEEE 1364-2005 / 1800-2017) gives, measured with chipsalliance
-sv-tests; ≥10x the speed of Icarus Verilog (the speed baseline only, not a reference for
-behaviour). Plan and status: `PLAN.md`.
+4-state event-driven Verilog/SystemVerilog simulator in Rust, Cranelift JIT.
+`target/release/ferrooxide [opts] files... [+plusargs]` parses, elaborates, compiles, simulates.
+Behaviour: IEEE 1364-2005 / 1800-2017 (SV rules by default, `-g2005` for Verilog-2005),
+measured with sv-tests. Speed: ≥10x Icarus (speed baseline only). Plan/status: `PLAN.md`.
 
 ## Layout
-- `crates/ferrooxide-front`: preprocessor, lexer, parser, AST (UDP tables are lexed as raw text).
-  `syntax/`: the IEEE 1800 parser (keywords, tokens, syntax tree; it knows nothing but type
-  names); `lower/`: syntax tree -> AST, names and types as written (it desugars: expansions,
-  time literals, out-of-class bodies merged into their classes), reporting what it cannot
-  do at its line.
-- `crates/ferrooxide-compile`: `lib.rs` (compiler state in sub-structs, scopes, name lookup,
-  constant evaluation), `types.rs` (`Type` per signal, `type_of(expr)`, packed layouts,
-  struct member chains, assignment patterns), `elab/` (hierarchy, params, declarations, the
-  item walk, nets with several drivers and links, UDPs, specify), codegen to `Instr` bytecode
-  (`codegen.rs`, `expr.rs`, `stmt.rs`, `strings.rs`, `heap.rs` queues/dynamic/associative
-  arrays, `class.rs`, `vif.rs` virtual interfaces), `konst.rs`, `lint.rs`.
-- `crates/ferrooxide-rt`: `vm.rs` (scheduler + interpreter), `fast.rs` (lowering to `Op`),
-  `jit.rs` (Cranelift, one function per process *shape*), `fuse.rs`, `ops.rs`, `fmt.rs`, `vcd.rs`,
-  `history.rs` (value change log for the debug front ends).
-- `crates/ferrooxide`: CLI (`main.rs`, `session.rs`), `-i` (`console.rs`, `repl.rs`), `mcp.rs`,
-  `cdsp.rs`. `tests/suite/<area>/`: own test suite. `bench/`: benchmarks.
+- `crates/ferrooxide-front`: preprocessor, lexer, `syntax/` (IEEE 1800 parser; resolves only
+  type names), `lower/` (syntax tree -> AST, desugars, names/types as written).
+- `crates/ferrooxide-compile`: `lib.rs` (state, scopes, lookup, const eval), `types.rs`,
+  `elab/`, codegen (`codegen.rs`, `expr.rs`, `stmt.rs`, `heap.rs`, `class.rs`, `vif.rs`,
+  `unit.rs`), `konst.rs`, `lint.rs`.
+- `crates/ferrooxide-rt`: `vm.rs` (scheduler + interpreter), `fast.rs`, `jit.rs`, `fuse.rs`,
+  `ops.rs`, `fmt.rs`, `vcd.rs`, `history.rs`.
+- `crates/ferrooxide`: CLI, `-i` console, `mcp.rs`, `cdsp.rs`. Tests: `tests/suite/<area>/`.
 
 ## Commands
 ```sh
 cargo build --release
-tests/suite.sh [-v] [files|dirs]     # own suite (tests/suite/<area>), all three modes, no iverilog
-cargo test --release                 # own suite + lint test + parser snapshots
-FX_BLESS=1 cargo test --release -p ferrooxide-front --test parse   # rewrite parser snapshots
-tests/parsecheck.py [--baseline]     # parser (--parse-only) over sv-tests, the regression
-                                     # suite, tests/ and real designs; changes vs the baseline
-tests/svtests.py [--baseline] [--tags]  # sv-tests as its ferrooxide runner runs them (all
-                                     # modes, :assert: checks); changes vs the baseline
-cargo build --profile speed          # with LTO, for speed measurements only (target/speed/)
-perf stat -e cycles target/speed/ferrooxide bench/cpuish.v   # perf works on this machine
+tests/suite.sh [-v] [files|dirs]     # own suite, all three modes
+cargo test --release                 # suite + lint + parser snapshots
+FX_BLESS=1 cargo test --release -p ferrooxide-front --test parse   # rewrite snapshots
+tests/svtests.py [--baseline] [--filter RE]   # sv-tests vs baseline
+tests/parsecheck.py [--baseline]     # parser over sv-tests and corpora
+cargo build --profile speed && perf stat -e instructions,cycles target/speed/ferrooxide bench/cpuish.v
 ```
-Debug: `--dump-ast` (parsed tree, Verilog-like), `--dump-code`, `--stats`, `FX_TRACE=<time>`
-(activations), `FX_GENSTATS=1` (generic-path instructions, notifies), `FX_MAX_MEM_MB` (design
-memory limit, default 2048), `FX_MEM_LIMIT_MB` (address-space cap of the process, default
-4096, 0: none).
+Debug: `--dump-ast`, `--dump-code`, `--stats`, `--parse-only`, `--elab-only`,
+`FX_TRACE=<time>`, `FX_GENSTATS=1`, `FX_MAX_MEM_MB` (2048), `FX_MEM_LIMIT_MB` (4096, 0: none).
 
 ## Rules
-- Every new feature gets a small test that passes in all three modes (default, `--no-jit`,
-  `--no-fuse`): in `tests/suite/<area>/` (self-checking, or `// expected` with a checked-in
-  `.expected`; behaviour from the standard, never from another simulator; `// args: +x=1`
-  passes plusargs). The goal is passing sv-tests: run `tests/svtests.py` after each step,
-  no test worse than the baseline.
-  New syntax also gets a parser snapshot in `crates/ferrooxide-front/tests/parse/` (a file,
-  or a directory for a multi-file unit, with its `.ast`); review the `.ast` diff when blessing.
-- Front end: the parser (`syntax/`) builds what the source says and resolves no names except
-  type names (needed to parse `T x;`, `T'(e)`, `$bits(T)`); the lowering (`lower/`) desugars
-  and resolves no names either: it writes names, types and scoped names (`P::x`,
-  `C #(..)::y`) as written, and the compiler gives them their meaning (types, members,
-  classes, packages, imports and exports). New syntax gets
-  its own tree node (`syntax/tree.rs`), never a `$__` pseudo call or a reuse of an unrelated
-  node. The lowering reports what it cannot handle as "X is not supported" at its line; it
-  never drops or approximates a construct silently. `--parse-only` / `tests/parsecheck.py`
-  check the parser on its own; `--elab-only` stops after elaboration and compilation.
-- Every item (also private ones and fields) has a doc comment: what it is or does and what a
-  caller must know. The `missing_docs` lints are on for the workspace; `cargo clippy
-  --release --all-targets` stays free of warnings.
-- Check benchmark cycles after scheduler/JIT changes (with the `speed` profile); don't regress them.
-- Memory: this machine has 14 GB and an out-of-memory crash kills the session (it has happened).
-  EVERY run of ferrooxide, iverilog/vvp (speed comparisons) or a test outside the scripts
-  goes under a limit: `(ulimit -v 2000000; timeout 60 target/release/ferrooxide ...)`.
-  ferrooxide caps itself at `FX_MEM_LIMIT_MB` (default 4096); suite.sh and svtests.py set
-  limits. Long or parallel jobs run in the background. Never wait for a build with
-  `pgrep -f "cargo build"` loops (they match themselves); just run `cargo build`.
-- Commit finished, tested steps locally; push only when asked.
-- Commit messages: title of about 50 characters (imperative, no period), blank line, body
-  wrapped at 70 columns. The body says clearly what was done and mostly why, not how; no
-  reasoning or narrative. Don't name other simulators or private designs.
+- Each feature: a small test in `tests/suite/<area>/` named `.v` (`.sv` is skipped),
+  passing in default, `--no-jit`, `--no-fuse`; self-checking (`PASSED`) or `// expected`
+  with a reviewed `.expected`; `// args: +x=1` for plusargs. Behaviour from the standard,
+  never another simulator. Then `tests/svtests.py`: nothing worse than the baseline;
+  refresh it with `--baseline` after committing.
+- New syntax: own node in `syntax/tree.rs` (no `$__` pseudo calls, no reused nodes) and a
+  parser snapshot in `crates/ferrooxide-front/tests/parse/` (review the `.ast` diff).
+- Front end resolves no names except type names; the compiler gives names meaning. The
+  lowering reports "X is not supported" at its line, never drops a construct silently.
+- Every item has a doc comment (`missing_docs` on); `cargo clippy --release --all-targets`
+  stays warning-free.
+- After scheduler/runtime changes: one instructions check on `bench/` (speed is not the
+  focus now).
+- Memory (14 GB; OOM kills the session): every ferrooxide/iverilog run outside the scripts
+  goes under `(ulimit -v 2000000; timeout 60 ...)`. Long jobs in the background. Don't
+  rebuild `target/release` while suite/svtests run. Never wait with `pgrep -f "cargo build"`.
+- Unsupported leftovers go to PLAN.md "Unsupported (known)".
+- Commit finished, tested steps locally; push only when asked. Message: title ≤50 chars,
+  imperative, no period; body wrapped at 70, says what and why, no narrative. Never name
+  other simulators or private designs.
 
-## Standard
-The standard is the reference for behaviour everywhere; where it leaves an order open,
-ferrooxide keeps the scheduling described below. ferrooxide defaults to SystemVerilog rules; `-g2005` selects Verilog-2005 where they differ.
-
-## Invariants worth knowing
-- Value = `nw` value words + `nw` unknown words (00=0, 10=1, 01=z, 11=x); bits above the width
-  are always 0. Slots below `Program::scratch_words` are shared temporaries, dead at every
-  suspension point (`ptmp` for values that live across waits).
-- Scheduling mimics Icarus where IEEE leaves order open: FIFO between active wakes and the
-  combinational settle (sequence numbers), newest waiter first (`wseq`), fork branches last to
-  first, combinational processes run before others at time 0.
-- Fusion (`fuse.rs`) only for pure combinational processes with blocking writes whose outputs
-  nothing else writes; otherwise it can loop.
-- Stores to forced signals must take the generic path (force mask); `fast::lower` checks
-  `SignalInfo::forced`.
-- JIT code reads `ProcRt` (pc@0, wait@4, wseq@8) and `Hot` field offsets directly; keep them in
-  sync with `jit.rs`.
+## Invariants
+- Value = `nw` value words + `nw` unknown words (00=0, 10=1, 01=z, 11=x); bits above width
+  are 0. Slots below `Program::scratch_words` are temporaries dead at every suspension
+  (`ptmp` lives across waits).
+- Where IEEE leaves order open: FIFO between active wakes and the combinational settle,
+  newest waiter first (`wseq`), fork branches last to first, combinational processes first
+  at time 0.
+- Fusion only for pure combinational processes with blocking writes to outputs nothing
+  else writes.
+- Stores to forced signals take the generic path (`SignalInfo::forced` in `fast::lower`).
+- JIT reads `ProcRt` (pc@0, wait@4, wseq@8) and `Hot` offsets directly: keep `jit.rs` in sync.
