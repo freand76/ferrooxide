@@ -102,7 +102,8 @@ features must work per specialization and for classes declared later, and the ev
 machinery must not assume static targets only (A3).
 
 1. **R4, the rest: the compiler resolves names and types; the lowering only desugars.**
-   NEXT (decided 2026-11-28). Today the lowering (`lower/`, ~8300 lines) keeps type,
+   DONE 2026-12-03 (decided 2026-11-28; the slices below say what moved, and what stays
+   in the lowering and why). Before it, the lowering (`lower/`, ~8300 lines) keeps type,
    variable, class and package tables and hands the compiler pre-resolved types
    (`lower::SvType`), `this.`-rewritten names, enum constants as `localparam`s, `C$x`
    statics, `C#1` specializations and `$unit` items copied into each module. The compiler
