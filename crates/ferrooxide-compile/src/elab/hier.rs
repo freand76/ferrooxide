@@ -169,8 +169,17 @@ impl<'a> Compiler<'a> {
                 // an array port: the element k above the lowest index is element k above the
                 // lowest index of the connected array, as the reference does (ICARUS_NOTES 10)
                 let (pl, pr) = (self.const_int(pl, sid)?, self.const_int(pr, sid)?);
+                // (`arr[m:l]`: those elements of the connected array)
+                let mut part = None;
                 let actual = match (port_conns.get(pn), parent_scope) {
                     (Some(Some(e)), Some(ps)) => {
+                        let e = match &e.kind {
+                            ExprKind::Range(a, m, l) => {
+                                part = Some((self.const_int(m, ps)?, self.const_int(l, ps)?));
+                                &**a
+                            }
+                            _ => e,
+                        };
                         let parts: Vec<String> = match &e.kind {
                             ExprKind::Ident(n) => vec![n.clone()],
                             ExprKind::Hier(p) => p.clone(),
@@ -197,10 +206,17 @@ impl<'a> Compiler<'a> {
                     }
                     _ => None,
                 };
-                let Some((as_, an, (al, ar))) = actual else {
+                let Some((as_, an, (mut al, mut ar))) = actual else {
                     let of = if iface.is_empty() { "interface".to_string() } else { format!("'{iface}'") };
                     return self.err(format!("interface port '{pn}' of '{}' must be connected to an array of {of} instances", m.name));
                 };
+                if let Some((m, l)) = part {
+                    let inside = |x: i64| x >= al.min(ar) && x <= al.max(ar);
+                    if !inside(m) || !inside(l) {
+                        return self.err(format!("[{m}:{l}] is outside the range [{al}:{ar}] of '{an}'"));
+                    }
+                    (al, ar) = (m, l);
+                }
                 let n = (pl - pr).abs() + 1;
                 if (al - ar).abs() + 1 != n {
                     return self.err(format!(

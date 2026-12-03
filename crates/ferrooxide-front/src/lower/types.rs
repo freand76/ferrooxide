@@ -474,7 +474,13 @@ impl Lower {
                 }
                 Ok(())
             }
-            t::Typedef::IfaceType { loc, .. } => self.unsupported(*loc, "a typedef of an interface port's type"),
+            t::Typedef::IfaceType { iface, ty, name, loc } => {
+                let name = self.name(name, *loc);
+                let dt = DataType::of(TypeKind::IfaceMember { port: iface.clone(), name: ty.clone() }, *loc);
+                self.new_typedefs.push(Rc::new(Typedef { name: name.clone(), ty: dt, dims: vec![], heap: vec![], line: *loc }));
+                self.types.insert(name, Rc::new(TypeName::default()));
+                Ok(())
+            }
             t::Typedef::Type { ty, name, dims, loc } => {
                 if self.early.contains(&(td as *const t::Typedef as usize)) {
                     return Ok(());

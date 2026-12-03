@@ -375,6 +375,25 @@ impl<'a> Compiler<'a> {
                             }
                         };
                         let e = match e {
+                            // an interface port (IEEE 1800-2017 23.3.3.5): an interface
+                            // instance array as large connects element by element, from the
+                            // left; any other interface instance connects to every instance
+                            Some(e) if m.iface_ports.iter().any(|p| p.0 == port && p.2.is_none()) => {
+                                let arr = match &e.kind {
+                                    ExprKind::Ident(an) => self.inst_array_of(an, sid).map(|lr| (an.clone(), lr)),
+                                    _ => None,
+                                };
+                                match arr {
+                                    Some((an, (al, ar))) => {
+                                        if (al - ar).abs() + 1 != n as i64 {
+                                            return self.err(format!("interface port '{port}' of instance array '{}': the connected '{an}' has {} elements, the instance array {n}", inst.name, (al - ar).abs() + 1));
+                                        }
+                                        let ai = if al <= ar { al + k as i64 } else { al - k as i64 };
+                                        Some(ExprKind::Ident(format!("{an}[{ai}]")).into())
+                                    }
+                                    None => Some(e.clone()),
+                                }
+                            }
                             Some(e) => {
                                 let pw = pws.get(&port).copied().unwrap_or(1);
                                 let tw = self.type_of(e, sid)?.width();
@@ -461,5 +480,17 @@ impl<'a> Compiler<'a> {
             return self.err(format!("'{name}' is already declared in this scope"));
         }
         Ok(())
+    }
+}
+
+impl<'a> Compiler<'a> {
+    /// The range of the instance array `name` visible from scope `sid`.
+    fn inst_array_of(&self, name: &str, mut sid: usize) -> Option<(i64, i64)> {
+        loop {
+            if let Some(&lr) = self.hier.inst_arrays.get(&(sid, name.to_string())) {
+                return Some(lr);
+            }
+            sid = self.scopes[sid].parent?;
+        }
     }
 }

@@ -353,6 +353,12 @@ machinery must not assume static targets only (A3).
       Docs DONE 2026-12-03: the lowering's module doc, CLAUDE.md and the Architecture
       picture describe the new split; `FX_R4CHECK` and `tests/r4check.py` are gone (they
       compared nothing any more); no AST field is unused. Left: the tables named above.
+      Interface port types DONE 2026-12-03: `typedef port.T name;` is `TypeKind::
+      IfaceMember`, resolved in the scope of the interface instance the port connects;
+      an array of instances takes one interface instance for every element, or an
+      interface instance array as large element by element, and an interface array port
+      a part of an interface array (`arr[m:l]`). tnoc now elaborates, then runs out of
+      memory inlining its nested function calls in codegen (not looked into yet).
 
 2. **sv-tests features, by tests won**, in this order (84 left; about 11 are not to be
    won: they need what the standard forbids or their files are missing):

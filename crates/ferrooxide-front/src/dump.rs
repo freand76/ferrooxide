@@ -285,6 +285,7 @@ pub fn data_type(t: &DataType) -> String {
             format!("{}{name} #({})", scope.as_ref().map(|p| format!("{p}::")).unwrap_or_default(), args.iter().map(conn).collect::<Vec<_>>().join(", "))
         }
         TypeKind::VirtualInterface(n) => format!("virtual {n}"),
+        TypeKind::IfaceMember { port, name } => format!("{port}.{name}"),
         TypeKind::TypeOf(e) => format!("type({})", expr(e)),
     };
     match t.signed {

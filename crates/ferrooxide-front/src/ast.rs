@@ -187,6 +187,9 @@ pub enum TypeKind {
     Spec { scope: Option<String>, name: String, args: std::rc::Rc<Vec<Conn>> },
     /// `virtual interface X` (a modport only restricts access)
     VirtualInterface(String),
+    /// `port.T` (`typedef port.T name;`, IEEE 1800-2017 6.18): type T of the interface
+    /// instance that interface port `port` connects
+    IfaceMember { port: String, name: String },
     /// `type(e)` of an expression (`type(data_type)` is that type)
     TypeOf(Box<Expr>),
 }

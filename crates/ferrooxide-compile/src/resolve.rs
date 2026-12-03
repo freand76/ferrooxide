@@ -429,7 +429,25 @@ impl<'a> Compiler<'a> {
                 }
             }
             TypeKind::TypeOf(e) => self.typeof_resolved(e, sid)?,
+            TypeKind::IfaceMember { port, name } => {
+                let Some(is) = self.iface_port_scope(port, sid) else {
+                    return self.err(format!("'{port}' is not an interface port here"));
+                };
+                let named = DataType { kind: TypeKind::Named { scope: None, name: name.clone() }, ..t.clone() };
+                return self.resolve_dt(&named, is);
+            }
         })
+    }
+
+    /// The scope of the interface instance that interface port `port` of the module around
+    /// scope `sid` connects.
+    fn iface_port_scope(&self, port: &str, mut sid: usize) -> Option<usize> {
+        loop {
+            if let Some(&c) = self.scopes[sid].children.get(port) {
+                return Some(c);
+            }
+            sid = self.scopes[sid].parent?;
+        }
     }
 }
 
@@ -593,6 +611,10 @@ impl<'a> Compiler<'a> {
             TypeKind::SpecMember { class, name } => {
                 let named = DataType { kind: TypeKind::Named { scope: Some(self.class_ref_ro(class, sid)?), name: name.clone() }, ..t.clone() };
                 self.type_origin(&named, sid)
+            }
+            TypeKind::IfaceMember { port, name } => {
+                let named = DataType { kind: TypeKind::Named { scope: None, name: name.clone() }, ..t.clone() };
+                self.type_origin(&named, self.iface_port_scope(port, sid)?)
             }
             _ => None,
         }
