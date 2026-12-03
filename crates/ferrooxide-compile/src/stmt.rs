@@ -1365,6 +1365,9 @@ impl<'a> Compiler<'a> {
             }
             Stmt::MethodCall { obj, name, args, line } => {
                 self.line = *line;
+                if self.mode_method(obj, name, args, sid)?.is_some() {
+                    return Ok(());
+                }
                 // a static property through a handle (`h.sp.m()`)
                 if let Some((n, _)) = self.static_via_handle(obj, sid, true) {
                     let st = Stmt::MethodCall { obj: n, name: name.clone(), args: args.clone(), line: *line };

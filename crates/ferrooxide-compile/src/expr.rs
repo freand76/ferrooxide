@@ -2181,6 +2181,14 @@ impl<'a> Compiler<'a> {
         as_task: bool,
     ) -> R<(Option<u32>, u32, bool)> {
         let Some((f, fs_def)) = self.lookup_func(name, sid) else {
+            // `x.rand_mode()`, `c.constraint_mode(0)` of a member named without `this`
+            if let Some((base, m)) = name.rsplit_once('.').filter(|(_, m)| *m == "rand_mode" || *m == "constraint_mode") {
+                let parts: Vec<String> = base.split('.').map(String::from).collect();
+                let obj = if parts.len() == 1 { ExprKind::Ident(base.to_string()) } else { ExprKind::Hier(parts) };
+                if let Some(r) = self.mode_method(&obj.into(), m, args, sid)? {
+                    return Ok(r);
+                }
+            }
             // a method through a handle in another scope (`inst.obj.m()`)
             if let Some((obj, m)) = self.hier_handle(name, sid) {
                 return self.method_call(&obj, &m, args, sid);

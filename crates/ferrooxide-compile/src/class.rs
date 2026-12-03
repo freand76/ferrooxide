@@ -9,6 +9,7 @@
 use crate::resolve::DeclTy;
 use crate::types::{DynKind, Type};
 use crate::*;
+use crate::random::{CONSTRAINT_MODE, RAND_MODE};
 use rt::ObjOp;
 
 /// A class of the design (`Program::classes` has the same index).
@@ -478,6 +479,28 @@ impl<'a> Compiler<'a> {
                 props.extend(flat);
             }
         }
+        // the modes of the rand properties and constraints (IEEE 1800-2017 18.8, 18.9):
+        // a bit of the object each, starting at 1 (on); of a static one, a variable of the
+        // class's scope
+        let statics: HashSet<&str> = c.static_props.iter().filter_map(|it| if let Item::Decl(d) = it { Some(d) } else { None }).flat_map(|d| d.names.iter().map(|n| n.name.as_str())).collect();
+        let mut modes: Vec<(String, bool)> = c.rand.iter().map(|(n, _)| (format!("{RAND_MODE}{n}"), statics.contains(n.as_str()))).collect();
+        modes.extend(c.constraints.iter().map(|k| (format!("{CONSTRAINT_MODE}{}", k.name), k.static_)));
+        let mut ones: Vec<u32> = Vec::new();
+        for (name, is_static) in modes {
+            if is_static {
+                let s = self.new_var(format!("{path}.{name}"), 1, false);
+                self.prog.names.pop();
+                let slot = self.sig(s).slot as usize;
+                self.prog.mem[slot] = 1;
+                self.prog.mem[slot + 1] = 0;
+                self.scopes[scope].syms.insert(name, Sym::Sig(s));
+                continue;
+            }
+            ones.push(width);
+            let ty = Type::vec(1, false);
+            props.push(Prop { name, off: width, ty, dims: vec![], desc: vec![], enum_id: NONE, layout: None });
+            width += 1;
+        }
         let n = rt::nw(width.max(1));
         let mut init = match base {
             // the base class's start values, widened
@@ -502,7 +525,10 @@ impl<'a> Compiler<'a> {
             init[(b / 64) as usize] &= !(1 << (b % 64));
             init[n + (b / 64) as usize] &= !(1 << (b % 64));
         }
-        self.prog.classes[id as usize] = rt::ClassDef { name: name.to_string(), width, init, events };
+        for b in ones {
+            init[(b / 64) as usize] |= 1 << (b % 64);
+        }
+        self.prog.classes[id as usize] =rt::ClassDef { name: name.to_string(), width, init, events };
         let init_scope = self.new_scope(format!("{path}.$init"), Some(scope), file);
         let init_this = self.new_var(format!("{path}.$init.this"), 64, false);
         self.prog.names.pop();
@@ -1455,6 +1481,8 @@ impl<'a> Compiler<'a> {
             // (a character of a string property: a byte)
             ExprKind::Index(a, _) if matches!(a.kind, ExprKind::Member(..)) && matches!(self.type_of(a, sid), Ok(Type::Str)) => Ok(Some(Type::vec(8, false))),
             ExprKind::Index(..) => Ok(self.prop_elem(e, sid)?.map(|(_, p, _)| p.ty)),
+            // (`x.rand_mode()`, `c.constraint_mode()`: int)
+            ExprKind::MethodCall(_, m, _) if m == "rand_mode" || m == "constraint_mode" => Ok(Some(Type::vec(32, true))),
             ExprKind::MethodCall(o, m, _) => {
                 let Some(c) = self.handle_class(o, sid)? else {
                     // (a method of an array property: `heap.rs`)
@@ -1965,6 +1993,9 @@ impl<'a> Compiler<'a> {
 
     /// `obj.m(args)`: (result slot, width, signed).
     pub(crate) fn method_call(&mut self, obj: &Expr, m: &str, args: &[Expr], sid: usize) -> R<(Option<u32>, u32, bool)> {
+        if let Some(r) = self.mode_method(obj, m, args, sid)? {
+            return Ok(r);
+        }
         // a static property through a handle (`h.sp.m()`)
         if let Some((n, _)) = self.static_via_handle(obj, sid, true) {
             return self.method_call(&n, m, args, sid);

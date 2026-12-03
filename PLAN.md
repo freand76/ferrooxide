@@ -1,8 +1,8 @@
 # ferrooxide — plan
 
 ## Status (2026-12-03)
-- sv-tests 5038/5112 (98.6%), baseline `target/svtests-baseline.res`; chapters 5, 6, 11, 20
-  complete outside UVM. 74 left, ~11 unwinnable (need what the standard forbids, or files
+- sv-tests 5049/5112 (98.8%), baseline `target/svtests-baseline.res`; chapters 5, 6, 11, 20
+  complete outside UVM. 63 left, ~11 unwinnable (need what the standard forbids, or files
   missing).
 - Speed vs Icarus (cycles, `speed` profile): cpuish 13x, mixed 19x, real design 10-13x.
 - Debug: `-i`, `--mcp` (JSON-RPC stdio), `--cdsp` (CXXRTL protocol, value history in
@@ -30,9 +30,8 @@ Keep UVM possible: class features per specialization and for classes declared la
 wait machinery must not assume static targets (A3).
 
 1. **sv-tests by tests won**:
-   - randomization (~15): `rand_mode`, `constraint_mode`, `randomize(null)`, `disable
-     soft`, whole-array constraints, constraints on members of rand objects (18.5.9), rand
-     struct members.
+   - randomization (~6): `randomize(null)`, whole-array constraints, constraints on
+     members of rand objects (18.5.9), rand struct members.
    - assertions (~16): sequence/property local variables (needs an engine with attempt
      threads), `expect`, clocks inside sequences, `until`, assertions in procedures,
      `bind`, `@seq`.
@@ -132,6 +131,9 @@ Data / testbench:
   to properties; constraints on elements of rand darrays/queues; real/string rand
   properties; rand arrays of handles; plus the randomization items in Next 1. A class
   declared in a class.
+- Randomization: soft constraints that conflict are all dropped (no priorities, except
+  `disable soft`); `disable soft` under conditions on random variables; `rand_mode()` of
+  an element of a rand array.
 - randsequence: productions returning values or recursive; `rand join` with arguments,
   alternatives, `return`; `rand join` weight ignored.
 - Programs run in Active region; no implicit `$finish` when programs end.
