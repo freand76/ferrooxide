@@ -70,7 +70,7 @@ impl Lower {
             for it in &rest[..last] {
                 if let t::Item::Class(x) = it {
                     if !self.types.contains_key(&x.name) {
-                        self.types.insert(x.name.clone(), Self::class_type(&x.name));
+                        self.types.insert(x.name.clone(), Self::class_type());
                     }
                 }
             }
@@ -166,7 +166,7 @@ impl Lower {
             self.spec_of.push((spec.clone(), full.to_string()));
         }
         if !self.types.contains_key(&spec) {
-            self.types.insert(spec.clone(), Self::class_type(&spec));
+            self.types.insert(spec.clone(), Self::class_type());
         }
         spec
     }
@@ -203,7 +203,7 @@ impl Lower {
         let name = self.name(&c.name, c.loc);
         let mut names = ClassNames::default();
         // the class is a type from here on (also inside itself)
-        self.types.insert(name.clone(), Self::class_type(&name));
+        self.types.insert(name.clone(), Self::class_type());
         // (the class's parameters and typedefs, and those of its base class, stay inside)
         let saved_types = self.types.clone();
         // the parameter ports: constants of the class (`C::P`), type parameters
@@ -315,7 +315,7 @@ impl Lower {
             if let t::ClassItem::Item(t::Item::Class(k)) = it {
                 let d = self.class_decl(k, &[])?;
                 self.own_name(&mut own, &d.name, k.loc, &name)?;
-                let ty = Self::class_type(&d.name);
+                let ty = Self::class_type();
                 self.types.insert(d.name.clone(), ty.clone());
                 names.types.insert(d.name.clone(), ty);
                 nested.push(Item::Class(Rc::new(d)));
@@ -650,8 +650,8 @@ impl Lower {
         Ok(())
     }
 
-    /// The type name of class `name`.
-    pub(crate) fn class_type(name: &str) -> Rc<TypeName> {
-        Rc::new(TypeName::class(name))
+    /// The type name of a class.
+    pub(crate) fn class_type() -> Rc<TypeName> {
+        Rc::new(TypeName::class())
     }
 }

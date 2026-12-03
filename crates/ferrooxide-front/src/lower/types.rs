@@ -1,7 +1,6 @@
 //! Data types as written for the compiler (`ast::DataType`, resolved by it), typedefs,
-//! declaration heads and parameter types. Of a type name the lowering keeps only what its
-//! own tables need (`TypeName`: classes, type parameters, the kind of type a forward
-//! typedef names).
+//! declaration heads and parameter types. Of a type name the lowering keeps only the kind
+//! of type a forward typedef names (`TypeName`).
 
 use super::Lower;
 use crate::ast::*;
@@ -10,22 +9,16 @@ use crate::Result;
 use std::rc::Rc;
 
 /// What the lowering keeps of a type name (`Lower::types`): the kind of type, for forward
-/// typedefs and the names of classes and type parameters (the compiler resolves the type).
+/// typedefs (the compiler resolves the type).
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct TypeName {
     pub shape: Shape,
-    /// a class: its name
-    pub class: Option<String>,
-    /// a type parameter (or `type(e)`)
-    pub param: bool,
-    /// a packed range is written in the type (`Decl::range_written` of an enum of it)
-    pub ranged: bool,
 }
 
 impl TypeName {
-    /// Class `name`.
-    pub fn class(name: &str) -> TypeName {
-        TypeName { class: Some(name.to_string()), ..Default::default() }
+    /// A class (also a virtual interface's pseudo class).
+    pub fn class() -> TypeName {
+        TypeName { shape: Shape::Class }
     }
 }
 
@@ -35,8 +28,22 @@ pub enum Shape {
     Enum,
     Struct,
     Union,
+    Class,
     #[default]
     Other,
+}
+
+/// A packed range is written in declaration type `ty` (`Decl::range_written`): a struct, or
+/// an enum whose base type or itself has packed dimensions.
+fn range_written(ty: &t::DataType) -> bool {
+    match &ty.kind {
+        t::TypeKind::Struct(_) => true,
+        t::TypeKind::Enum(e) => {
+            !ty.packed.is_empty()
+                || e.base.as_ref().is_some_and(|b| matches!(b.kind, t::TypeKind::Int(t::IntKw::Logic | t::IntKw::Reg | t::IntKw::Bit) | t::TypeKind::Implicit | t::TypeKind::Named(_)) && !b.packed.is_empty())
+        }
+        _ => false,
+    }
 }
 
 /// A package: its items (with those of the packages it imports) and its typedefs.
@@ -288,14 +295,14 @@ impl Lower {
                 let dims = self.packed_dims(&ty.packed, ty.loc)?;
                 let dt = DataType { kind: TypeKind::Struct(Rc::new(StructType { union: st.union, tagged: st.tagged, packed: st.packed, members })), signed: ty.signed, packed: dims, line: ty.loc };
                 let shape = if st.union { Shape::Union } else { Shape::Struct };
-                Ok(Some((dt, TypeName { shape, ranged: true, ..Default::default() })))
+                Ok(Some((dt, TypeName { shape })))
             }
             t::TypeKind::Enum(et) => {
-                let (base, base_ranged) = match &et.base {
-                    None => (None, false),
-                    Some(b) => match self.data_type_name(b)? {
-                        Some((d, n)) => (Some(d), n.ranged),
-                        None if matches!(b.kind, t::TypeKind::Implicit) && b.packed.is_empty() => (Some(DataType { kind: TypeKind::Implicit, signed: b.signed, packed: vec![], line: b.loc }), false),
+                let base = match &et.base {
+                    None => None,
+                    Some(b) => match self.data_type(b)? {
+                        Some(d) => Some(d),
+                        None if matches!(b.kind, t::TypeKind::Implicit) && b.packed.is_empty() => Some(DataType { kind: TypeKind::Implicit, signed: b.signed, packed: vec![], line: b.loc }),
                         None => return self.unsupported(b.loc, "this enum base type"),
                     },
                 };
@@ -339,16 +346,13 @@ impl Lower {
                 }
                 // dimensions after the enum are outer to its base type's
                 let outer = self.packed_dims(&ty.packed, ty.loc)?;
-                let ranged = base_ranged || !outer.is_empty();
                 let dt = DataType { kind: TypeKind::Enum(Rc::new(EnumType { base, names: Rc::new(names), items })), signed: ty.signed, packed: outer, line: ty.loc };
-                Ok(Some((dt, TypeName { shape: Shape::Enum, ranged, ..Default::default() })))
+                Ok(Some((dt, TypeName { shape: Shape::Enum })))
             }
             t::TypeKind::Int(k) => {
                 let packed = self.packed_dims(&ty.packed, ty.loc)?;
-                // (an integer atom type has a range of its own, not written)
-                let ranged = !packed.is_empty() && matches!(k, t::IntKw::Logic | t::IntKw::Reg | t::IntKw::Bit);
                 let dt = DataType { kind: TypeKind::Int(*k), signed: ty.signed, packed, line: ty.loc };
-                Ok(Some((dt, TypeName { ranged, ..Default::default() })))
+                Ok(Some((dt, TypeName::default())))
             }
             t::TypeKind::Real(k) => {
                 if !ty.packed.is_empty() {
@@ -364,7 +368,7 @@ impl Lower {
                     return self.unsupported(ty.loc, "a virtual interface with parameter values");
                 }
                 let dt = DataType::of(TypeKind::VirtualInterface(name.clone()), ty.loc);
-                Ok(Some((dt, TypeName::class(&format!("virtual {name}")))))
+                Ok(Some((dt, TypeName::class())))
             }
             t::TypeKind::Named(n) => {
                 // `C #(..)`: a specialization of a parameterized class
@@ -418,8 +422,8 @@ impl Lower {
                         self.use_package(&s.name);
                         // a class of the package: named `P::C` for the compiler (visible
                         // where `P` is, e.g. as a type parameter's value in another package)
-                        if let Some(c) = t.class.as_deref().filter(|c| !c.contains("::")) {
-                            return Ok(Some((named(vec![]), TypeName::class(&format!("{}::{c}", s.name)))));
+                        if t.shape == Shape::Class {
+                            return Ok(Some((named(vec![]), TypeName::class())));
                         }
                         self.types.insert(n.name.clone(), t.clone());
                     }
@@ -429,10 +433,9 @@ impl Lower {
                     self.wild_ref(&n.name, ty.loc)?;
                 }
                 // (a name the lowering does not know: the compiler's)
-                let mut t = self.types.get(&n.name).map(|t| (**t).clone()).unwrap_or_default();
+                let t = self.types.get(&n.name).map(|t| (**t).clone()).unwrap_or_default();
                 // dimensions after a type name are outer to the type's own
                 let outer = self.packed_dims(&ty.packed, ty.loc)?;
-                t.ranged |= !outer.is_empty();
                 Ok(Some((named(outer), t)))
             }
             t::TypeKind::TypeOf(e) => {
@@ -444,7 +447,7 @@ impl Lower {
                     // (the type of an expression: the compiler's)
                     _ => {
                         let x = self.expr(e)?;
-                        Ok(Some((DataType::of(TypeKind::TypeOf(Box::new(x)), ty.loc), TypeName { param: true, ..Default::default() })))
+                        Ok(Some((DataType::of(TypeKind::TypeOf(Box::new(x)), ty.loc), TypeName::default())))
                     }
                 }
             }
@@ -479,7 +482,7 @@ impl Lower {
                         self.early.insert(def as *const t::Typedef as usize);
                     } else if find_class(rest, name) {
                         // a class declared later: its name is a class type from here on
-                        self.types.insert(name.clone(), Self::class_type(name));
+                        self.types.insert(name.clone(), Self::class_type());
                     } else {
                         // (IEEE 1800-2017 6.18: defined in the same scope)
                         return self.err(*loc, format!("'{name}' is declared by a forward typedef but not defined in its scope"));
@@ -490,7 +493,7 @@ impl Lower {
                         Some(Kw::Enum) => (t.shape == Shape::Enum, "enum"),
                         Some(Kw::Struct) => (t.shape == Shape::Struct, "struct"),
                         Some(Kw::Union) => (t.shape == Shape::Union, "union"),
-                        Some(Kw::Class) => (t.class.is_some(), "class"),
+                        Some(Kw::Class) => (t.shape == Shape::Class, "class"),
                         Some(_) => (false, "class"),
                         None => (true, ""),
                     };
@@ -542,7 +545,7 @@ impl Lower {
             Some(d) => Some(self.written(d)?),
             None => None,
         };
-        self.types.insert(name.clone(), Rc::new(TypeName { param: true, ..Default::default() }));
+        self.types.insert(name.clone(), Rc::new(TypeName::default()));
         Ok(Item::TypeParam { local, name, default, line: loc })
     }
 
@@ -637,12 +640,8 @@ impl Lower {
             None => None,
         };
         if self.is_sv_type(ty) {
-            let named = matches!(ty.kind, t::TypeKind::Named(_));
-            let (dt, t) = match self.data_type_name(ty)? {
-                Some(x) => x,
-                None => (self.data_type_req(ty)?, TypeName::default()),
-            };
-            let range_written = t.ranged && !named;
+            let dt = self.data_type_req(ty)?;
+            let range_written = range_written(ty);
             // (`wire T w`: a net of the type)
             let is_net = net.is_some_and(|n| n != t::NetTypeKw::Interconnect);
             let dt = Rc::new(dt);
