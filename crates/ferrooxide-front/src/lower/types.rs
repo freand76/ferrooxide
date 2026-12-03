@@ -397,35 +397,21 @@ impl Lower {
                     let kind = spec.clone().unwrap_or_else(|| TypeKind::Named { scope: n.scopes.first().map(|s| s.name.clone()), name: n.name.clone() });
                     DataType { kind, signed: ty.signed, packed, line: ty.loc }
                 };
+                // dimensions after a type name are outer to the type's own
+                let outer = self.packed_dims(&ty.packed, ty.loc)?;
+                // (`C::T` of a class: the compiler's)
                 if let Some(s) = n.scopes.first() {
-                    // `C::T`: a typedef of class C
-                    if let Some(t) = self.classes.get(&s.name).and_then(|c| c.types.get(&n.name)).cloned() {
-                        if !ty.packed.is_empty() {
-                            return self.unsupported(ty.loc, "packed dimensions after a class type");
-                        }
-                        return Ok(Some((named(vec![]), (*t).clone())));
-                    }
-                    // `C::T`: a type parameter of C (the compiler checks where it may be named,
-                    // IEEE 1800-2017 8.25.1)
-                    if let Some(t) = self.classes.get(&s.name).and_then(|c| c.type_params.get(&n.name)).cloned() {
-                        if !ty.packed.is_empty() {
-                            return self.unsupported(ty.loc, "packed dimensions after a type parameter of a class");
-                        }
-                        return Ok(Some((named(vec![]), (*t).clone())));
-                    }
                     // `pkg::T`: the package's type becomes visible here (inside `pkg` itself, its
-                    // own type, found below)
+                    // own type, found below; an unknown package or type: the compiler reports it)
                     if !self.pkg_ctx.as_ref().is_some_and(|c| c.name == s.name) {
-                        // (an unknown package or type: the compiler reports it)
-                        let Some(p) = self.packages.get(&s.name).cloned() else { return Ok(Some((named(vec![]), TypeName::default()))) };
-                        let Some(t) = p.types.get(&n.name) else { return Ok(Some((named(vec![]), TypeName::default()))) };
+                        let Some(t) = self.packages.get(&s.name).and_then(|p| p.types.get(&n.name)).cloned() else {
+                            return Ok(Some((named(outer), TypeName::default())));
+                        };
                         self.use_package(&s.name);
-                        // a class of the package: named `P::C` for the compiler (visible
-                        // where `P` is, e.g. as a type parameter's value in another package)
                         if t.shape == Shape::Class {
-                            return Ok(Some((named(vec![]), TypeName::class())));
+                            return Ok(Some((named(outer), TypeName::class())));
                         }
-                        self.types.insert(n.name.clone(), t.clone());
+                        self.types.insert(n.name.clone(), t);
                     }
                 }
                 self.note_ref(&n.name);
@@ -434,8 +420,6 @@ impl Lower {
                 }
                 // (a name the lowering does not know: the compiler's)
                 let t = self.types.get(&n.name).map(|t| (**t).clone()).unwrap_or_default();
-                // dimensions after a type name are outer to the type's own
-                let outer = self.packed_dims(&ty.packed, ty.loc)?;
                 Ok(Some((named(outer), t)))
             }
             t::TypeKind::TypeOf(e) => {

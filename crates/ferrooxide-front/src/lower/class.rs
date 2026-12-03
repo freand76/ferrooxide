@@ -19,8 +19,6 @@ use std::rc::Rc;
 pub(crate) struct ClassNames {
     /// typedefs declared in the class (`C::T`)
     pub types: HashMap<String, Rc<TypeName>>,
-    /// type parameters of the class and its base classes (types in a derived class too)
-    pub type_params: HashMap<String, Rc<TypeName>>,
 }
 
 impl Lower {
@@ -222,9 +220,6 @@ impl Lower {
                     }
                     Item::TypeParam { name: n, line, .. } => {
                         self.own_name(&mut own, n, *line, &name)?;
-                        if let Some(t) = self.types.get(n) {
-                            names.type_params.insert(n.clone(), t.clone());
-                        }
                     }
                     _ => {}
                 }
@@ -273,13 +268,6 @@ impl Lower {
                     bname = n.scopes.iter().map(|s| s.name.as_str()).chain([n.name.as_str()]).collect::<Vec<_>>().join("::");
                 }
                 names.types.extend(b.types.iter().map(|(k, v)| (k.clone(), v.clone())));
-                // (the base's type parameters, unless the class has its own of that name)
-                for (k, v) in &b.type_params {
-                    if !names.type_params.contains_key(k) {
-                        names.type_params.insert(k.clone(), v.clone());
-                        self.types.entry(k.clone()).or_insert_with(|| v.clone());
-                    }
-                }
                 let args = match args {
                     Some(a) => Some(self.call_args(a)?),
                     None => None,

@@ -367,8 +367,12 @@ impl<'a> Compiler<'a> {
                         *signed = s;
                     }
                 }
-                // dimensions after a type name are outer to the type's own
+                // dimensions after a type name are outer to the type's own (of a packed type
+                // only, IEEE 1800-2017 7.4.1)
                 if !packed.is_empty() {
+                    if !matches!(r.ty, Type::Vec { .. }) || !r.unpacked.is_empty() || !r.heap.is_empty() {
+                        return self.err(format!("packed dimensions after type '{name}', which is not a packed integral type"));
+                    }
                     let mut outer = packed;
                     r.packed.int_kind = false;
                     outer.append(&mut r.packed.dims);
