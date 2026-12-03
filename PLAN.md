@@ -12,8 +12,8 @@
 - One command, no intermediate files: `ferrooxide tb.v dut.v` parses, elaborates, compiles
   (milliseconds) and simulates.
 
-## Status (2026-11-28)
-- sv-tests: 5027 of 5112 (98.3%); all of chapters 5, 6, 11 and 20 outside UVM. Baseline in
+## Status (2026-12-03)
+- sv-tests: 5029 of 5112 (98.4%); all of chapters 5, 6, 11 and 20 outside UVM. Baseline in
   `target/svtests-baseline.res`.
 - Speed: 13x (cpuish) and 19x (mixed) fewer cycles than Icarus; the real-design benchmark
   10-13x.
@@ -92,312 +92,31 @@ first, time-0 processes by scope, `always_comb` after all others at time 0 (9.2.
   type parameters, bases specialized with the class's parameters or declared later,
   queues/associative arrays of queues and arrays of several dynamic dimensions, typedefs in
   subroutines, method calls on static calls' results.
+- R4 (2026-12-03): the compiler resolves all names and types (typedefs, enums, classes and
+  their specializations, packages, `$unit`, imports and exports, nettypes, interface port
+  types); the lowering only desugars, keeping no name tables but the genvar checks and the
+  modport names (source-order facts). AST nodes carry a `Loc` (file, line, column).
+- Known bugs (2026-12-03): 2-state members of 4-state unpacked structs (also in class
+  properties) start at 0 and drop x/z; selects of vector class properties with a range
+  other than `[w-1:0]` go through their layout.
+- Documentation and code quality (2026-12-03): every item has a doc comment, enforced by
+  `missing_docs` and `clippy::missing_docs_in_private_items` (`[workspace.lints]`); the
+  default clippy lints pass; tuples became named types, dead code and duplicated enums and
+  helpers went, and the lowering's pseudo calls are AST nodes (`ExprKind::SizeCast`,
+  `ExprKind::DelayList`, `Stmt::NoMatch`).
 - Process: own test suite in three modes (no other simulator needed), parser snapshots,
   sv-tests runner with baseline, regenerated sv-tests (`make generate-tests`, Python
   requirements in a scratch venv).
 
 ## Next (in priority order)
-UVM must run eventually (item 7): new work keeps it possible. In particular, class
+UVM must run eventually (item 5): new work keeps it possible. In particular, class
 features must work per specialization and for classes declared later, and the event/wait
 machinery must not assume static targets only (A3).
 
-1. **R4, the rest: the compiler resolves names and types; the lowering only desugars.**
-   DONE 2026-12-03 (decided 2026-11-28; the slices below say what moved, and what stays
-   in the lowering and why). Before it, the lowering (`lower/`, ~8300 lines) keeps type,
-   variable, class and package tables and hands the compiler pre-resolved types
-   (`lower::SvType`), `this.`-rewritten names, enum constants as `localparam`s, `C$x`
-   statics, `C#1` specializations and `$unit` items copied into each module. The compiler
-   already has scopes, lookup, `Type`/`Packed`; it takes over all of that. End state: the
-   AST keeps the statement and expression IR, declarations carry the syntax tree's
-   `t::DataType`, typedefs are items in compiler scopes, and the lowering does only
-   name-free expansions (case-inside, unique/priority, `iff`, `++`, foreach, named
-   sequences/properties, `let`, randsequence, `matches`), with no name tables. Errors keep
-   their line (better: a `Loc` with file and column, so lines in includes are right).
-
-   Rules for every slice: one commit (or a few) per slice; all of `tests/suite.sh`,
-   `cargo test --release` and `tests/svtests.py` unchanged or better at its end; no
-   behaviour change except bugs it fixes (each with a test); the UVM compile time
-   (`--elab-only` of chapter-16/16.12--property-uvm.sv) not more than 10% slower. Where a
-   slice moves a computation, run old and new side by side first behind an env var
-   (`FX_R4CHECK=1`: compare, report differences, run suite and sv-tests with it), then
-   switch, then delete the old code.
-
-   Slices, in order:
-   1. **Locations.** DONE 2026-11-28 (columns are recorded, messages still print
-      `file:line`). AST `Expr`/`Stmt` get a `Loc` (file index, line, column) instead of a
-      bare line; the lowering copies the syntax tree's `Loc` (add the column in the
-      lexer/parser if missing); `Compiler::line`/`file` set from it. Fixes the error lines
-      past the end of a file in UVM tests (includes map to their file). Needed first: the
-      later slices move errors from the lowering into the compiler.
-   2. **A type resolver in the compiler.** `types.rs`: `resolve_dt(&t::DataType, sid) ->
-      (Type, Option<Packed>)` from the syntax tree type: built-ins, packed dims, signing,
-      structs/unions (packed, unpacked, tagged, member defaults), enums, named types
-      looked up in compiler scopes, `type(e)`, type parameters, class and virtual
-      interface types, queue/dynamic/associative dims. Typedefs become `Item::Typedef {
-      name, ty: t::DataType }` in the AST (module, package, `$unit`, class, block,
-      subroutine), declared in the compiler scope like parameters (forward typedefs: a
-      placeholder). `Packed` gets a 2-state flag. Behind `FX_R4CHECK` compare with the
-      layout from the lowering's `SvType` for every declaration.
-      DONE 2026-12-02. The types are not `t::DataType` (its expressions are the syntax
-      tree's) but `ast::DataType`, a mirror with lowered expressions and names as written
-      (after `despec`), carried as `Decl::dt` / `SvType::dt` (`ast::Written`, left out of
-      `{:?}`: types serve as specialization keys); `Item::Typedef` and `typedefs` of
-      classes, blocks and subroutines, kept per scope in `Scope::typedefs` (not `syms`
-      yet); `compiler::resolve` (`resolve_dt`, `Packed::two_state`). `FX_R4CHECK=1`
-      compares module, package, block, subroutine and class property declarations: no
-      differences in the own suite and all of sv-tests (2.8M declarations, UVM included;
-      `tests/r4check.py`). Static properties (`C$x`) are checked in their class's scope.
-   3. **Declarations use it.** `Decl::ty` becomes the syntax tree type (plus the
-      declarator dims); the compiler derives kind, sign, ranges, layout, heap kinds from
-      `resolve_dt` (`decls.rs`, `stmt.rs` block decls, subroutine ports and returns,
-      class properties). The lowering's `decl_head`/`declarators` keep only names and
-      initializers. Fixes known bugs: 2-state members of unpacked structs (start at 0,
-      no x), selects of vector properties whose range is not `[w-1:0]`.
-      MOSTLY DONE 2026-12-02. `Decl::ty` is the `ast::DataType` as written (`Decl::is_net`,
-      `genvar` flags); `Compiler::decl_ty` (`resolve.rs`) gives kind, sign, packed ranges
-      and layout to module signals, block and subroutine variables, subroutine ports and
-      class properties; declarators carry their own dimensions only, the compiler adds a
-      typedef's (`full_declarator`), the declarator's outer (deviation 9 of DEVIATIONS.md
-      removed). Declarations the compiler makes of a type it resolved already use
-      `TypeKind::Resolved(SvType)` (goes with `SvType` in slice 4). A struct whose members
-      are all 2-state is 2-state. Left: 2-state members of a struct with 4-state ones
-      (per-member start values and masks), selects of vector properties whose range is
-      not `[w-1:0]` (reads ignore the range, part writes are rejected: the selects need
-      mapping through the declared range, e.g. a layout for such properties without the
-      struct walker re-walking its own flat select), function results (`ret_ty`, with
-      slice 4). `decl_head` still builds an `SvType` for the lowering's own tables (until
-      slices 4 and 6).
-   4. **Types in expressions.** Casts `T'(e)` (today `$__cast`), `$bits(T)`, `$typename`,
-      typed patterns `T'{...}`, `ExprKind::Type`, parameter types (`parameter T x`), type
-      parameter values, `new` of a typed class: all carry `t::DataType` and resolve in the
-      compiler. Then delete `SvType`, the lowering's `types` table, `data_type*`,
-      `typedef`, `qualify_type`/`qualify_expr`, `respec_type`, `decl_type`,
-      `later_typedefs`, `early`. Wins sv-test typedef_test_25 (undefined names in an
-      unused typedef are now reported).
-      DONE 2026-12-02 (but for the deletions, left for slices 6 and 8). `T'(e)` is `ExprKind::Cast` (string, real and other
-      conversions chosen in the compiler, `type_cast`), `$bits(T)`, typed patterns, type
-      keys, stream slices and `$typename` take their type from `Compiler::expr_dt` (the
-      type as written, resolved in the compiler; `FX_R4CHECK` found no differences in 73k
-      expression types of sv-tests). The AST still carries `Rc<SvType>` there (its `dt`).
-      Type parameter values (`Sym::Type`, `PVal::Type`) are the compiler's `Resolved`
-      (`type_value`, with the struct/enum `origin`), also as specialization keys;
-      `types_match` uses them. A specialization a type parameter's default names is
-      declared on demand (`spec_on_demand`). Bridges until the rest moves: `sv_of` (an
-      `SvType` of a `Resolved`, for `resolve_type` of the `SvType`s left). Value parameters carry their type
-      as written (`ParamDecl::ty`, `Compiler::param_ty`): a parameter of a type
-      parameter's type now takes that type. Function results too (`SubroutineDecl::ret`,
-      `Compiler::ret_ty`), associative array keys (`HeapKind::Assoc`: the lowering keeps
-      its own key type in `assoc_keys` for `foreach` until slice 6), and `C::T` naming a
-      class (`ClassDecl::types` is gone). The AST's types (casts, `ExprKind::Type`,
-      patterns, type keys, type parameter defaults) are `ast::DataType`; the compiler
-      takes no `SvType` but through `TypeKind::Resolved`, which only the lowering's types
-      of a variable or expression (`$typename(x)`) still use
-      (`FX_R4CHECK` reports each that reaches the compiler: only `$typename` in the suite
-      and sv-tests). `SvType` DONE 2026-12-03: the lowering resolves no type; it writes
-      every type as written (`data_type`) and keeps of a type name only what its tables
-      need (`TypeName`: class, type parameter, enum/struct/union for forward typedefs).
-      The checks that need a resolved type (packed struct members, enum base types, keys,
-      nets of class type, arrays of queue typedefs) are the compiler's; `TypeKind::
-      Resolved`, `Written` and the compiler's bridges (`resolve_type`, `sv_of`) are gone.
-      typedef_test_25 DONE 2026-12-03: the compiler resolves every typedef of a module,
-      package or generate scope after its declarations (an unused one is checked too),
-      and reports a typedef defined through itself.
-   5. **Enums in the compiler.** The constants are declared by the compiler when the
-      typedef or declaration with the enum type is elaborated (in that scope; `p::C`,
-      inherited ones in classes); the lowering's generated `localparam`s and `pending`
-      go. Enum methods (`first`, `next(n)`, `name`, `num`) compile from the `Type` of any
-      expression: fixes `p.status().name()` (known bug).
-      DONE 2026-12-02. `ast::EnumType::items` (the names expanded, the values as
-      written); the compiler declares the constants (`declare_enum`: base type, previous
-      plus 1, the 2-state and sized-value checks) where it walks the items of a module,
-      package or generate block (`Item::enums`: typedefs, declarations, parameters, type
-      parameter defaults, function results), and in order with the parameters of a class,
-      subroutine or block (`LocalConst::Enum`). Enums declared in blocks and subroutines
-      now work (their constants were lost before). The lowering only lists the constants'
-      names for its own tables (classes, packages, wildcard imports). Enum methods are
-      `ExprKind::MethodCall`, compiled from `enum_of` of any expression (elements of
-      arrays and queues, members, results, `with` iterators, chains, counts known at run
-      time; `.name()` is a string).
-   6. **Array queries, member types, struct details.** `$size`/`$left`/... /`$dimensions`,
-      `$bits(var)`, `member_chain_type`, `struct_defaults` from the compiler's types; the
-      lowering's `vars`/`declare_var`/`var_dims`/`array_query`/`expr_type` go.
-      DONE 2026-12-02 (but for `vars`, see the end). The array queries, `$bits` of
-      values and `$typename(e)` are the compiler's (`query.rs`: `query_dims` from the signal's dimensions and layout, a
-      struct member's layout, an object property's declaration; `typeof_resolved` for
-      `type(e)` and `$typename`, with unpacked dimensions and the 2-state rule of 11.8.1;
-      a variable or port declared after the parameter that asks is read from its
-      declaration). Fixes `$size(c[1])` of a multi-dimensional array and queries of
-      vector properties with their declared range. `foreach` is the compiler's for
-      every array (packed dimensions, strings, the loop variable of a struct, enum or
-      class key typed from `Sigs::assoc_keys`); the lowering no longer types `with`
-      iterators or loop variables: the compiler takes `v.m` / `v.m()` of an enum
-      variable as its method (`enum_call`) and `h.p` of a handle as a property. Pattern
-      matching is the compiler's (`Stmt::IfMatches`/`CaseMatches`, `ExprKind::
-      CondMatches` with `MatchPattern`s as written; `compile/matches.rs` makes the tests
-      from `typeof_resolved` of the value, pattern variables `type()` of their part):
-      now of any value (elements, members, properties), not only variables. Member
-      defaults of structs (7.2.2) are the compiler's: `Fields::defaults`, the start
-      value made in `full_declarator` (`init_of` for subroutine locals and class
-      properties). `expr_type` is gone: `type(e)` of an expression is a type the lowering
-      does not know (as a type parameter's), so `type(arr[1])`, `type(s.f)` now work.
-      What is left of `vars` lists package variables (slice 9); it goes with them.
-   7. **Class name resolution.** Inside a class, an unqualified name is looked up in the
-      class scope chain (own members, then base classes, then the enclosing scopes), in
-      the compiler (`lookup` gets a class step); `this_expr`/`this_stmt`, `ClassNames`,
-      `open_base`, `in_class`, the `C$x` static variables (static properties become
-      variables of the class scope), `class_statics`, `extern_bodies` matching and the
-      `with_obj` binding of `randomize() with` (and the `bound` flag) go. A class in a
-      class (a class scope inside a class scope) comes with it: sv-test
-      class_member_test_10.
-      Static properties DONE 2026-12-02: every class's are variables of its scope
-      (`ClassDecl::static_props`, no `C$x` next to the class): `x` in a method finds it by
-      scope lookup, `C::x` / `C.x` through the class's scope (`visible_class_scope`: the
-      class the name means there, not the first of that name), `h.x` through any handle
-      expression (`static_via_handle`, selects of it `static_root`).
-      `this.` DONE 2026-12-02: the lowering leaves member names as written; the compiler
-      makes them explicit when it declares a class (`this.rs`: `this.p`, `this.m(..)`,
-      static calls, unless a local hides the name), from the members it knows, also those
-      of a base given by a type parameter, and class scopes hide the enclosing scopes'
-      names of members in `lookup` (`Scope::members`). The rewritten declaration is shared
-      by specializations whose members have the same names (`Classes::explicit`).
-      `randomize() with` DONE 2026-12-02: names in its arguments and constraints stay as
-      written (`ExprKind::Randomize::only`: the identifier list; `local::x` keeps its
-      prefix); the compiler binds those the object has to it (`this::bind_with`), for any
-      object (also of a type parameter's class, with an identifier list), and a method
-      marks its own members there as `local::this.n` until then. `with_obj`, `bound` and
-      `open_base` are gone.
-      `C::x` DONE 2026-12-02: every `X::y` whose X is not a package (a class, a typedef or
-      type parameter naming one, `C::T`) is `ExprKind::ClassMember` / `StaticCall` as
-      written; the compiler decides between static property, static method and constant
-      (`class_member_ro`), checks 8.25.1 (a parameterized class's name needs parameter
-      values outside it; inside, it is the own specialization: `own_class`), and names
-      static properties used as variables (`C::q.size()`, `foreach (C::a[i])`) by their
-      variables (`statics_stmt`).
-      Class checks DONE 2026-12-03: name conflicts of interface classes (8.26.6), pure
-      constraints left (18.5.2, `ClassDecl::pure_constraints`) and the kind of base and
-      interface classes are the compiler's; a bare `randomize()` outside a class is
-      `std::randomize()` there; `C::T` of a type parameter is the compiler's, with the
-      8.25.1 check for type names (`check_class_prefix`). `in_class` is gone.
-      `ClassNames` DONE 2026-12-03: `C::T` and `C #(..)::x` as a type or a constant are the
-      compiler's (`names.rs`: `spec_member_value`, `class_type_member`, from the types the
-      class and its bases declare; `$bits(C #(4)::T)` read as an expression now works); the
-      lowering keeps only which names are classes. Kept in the lowering: `extern_bodies`,
-      the out-of-class bodies `C::f` matched to their prototypes by the class name as
-      written among the items of the same scope (a syntactic merge, not a lookup; moving it
-      would make the compiler rebuild the class declarations it borrows).
-      Dotted names DONE 2026-12-02: the compiler gives `a.b.c`, `a.b.f(..)` and `C::x`
-      their meaning (`names.rs`: members of a variable or struct parameter from the
-      longest prefix that is one, methods of handles and enum values, static properties;
-      a variable declared after the parameter that asks: `later_members`) before a
-      statement, continuous assignment, port connection, block variable initializer,
-      assertion leaf or constant expression is compiled. The lowering no longer uses the
-      types of variables for this (`is_class_var`, `nested_call` and the branches of
-      `chain` are gone); `vars` is left only for the package tables (slice 9).
-      Nested classes DONE 2026-12-02 (`ClassDecl::classes`, declared in the outer class's
-      scope; sv-test class_member_test_10).
-   8. **Specializations.** `C #(args)` is resolved where it is used, in the compiler
-      (one class instance per distinct parameter values); `despec`, `new_spec`,
-      `Item::ClassSpec`, `ClassDecl::specs` go.
-      Types DONE 2026-12-02: `C #(args)` written as a type is `TypeKind::Spec` (the
-      arguments as written) and the compiler specializes it where it resolves the type
-      (`Compiler::specialize`); a typedef of one is specialized with its scope's
-      specializations (`spec_typedefs`, for `T::f()` / `D::T::x`). Base classes too
-      (`ClassDecl::base_params`, specialized in the class's scope), and interface classes
-      (`ClassDecl::interfaces`).
-      Expressions DONE 2026-12-02: `C #(..)::x`, `C #(..)::f()`, `C #(..)::new`,
-      `C #(..)::T` (`TypeKind::SpecMember`) and `C #(..)::T::f()` carry the class as
-      written (`ast::ClassRef`); the compiler specializes it in the scope of the use
-      (`Compiler::class_ref`, once per name and scope), so the arguments may name a
-      block's or function's typedefs and parameters. `Item::ClassSpec`,
-      `ClassDecl::specs` and `spec_on_demand` are gone; a typedef of a specialization
-      names its class in any scope (`T::x`, `find_class`). The lowering still lists the
-      specializations each module, package and class names, as written with the typedefs
-      of the blocks and subroutines around them (`Item::SpecUse`,
-      `ClassDecl::spec_uses`): the compiler makes them before code is compiled, so that
-      virtual calls see them; this goes when virtual calls dispatch through tables (A3
-      (2)). `despec` DONE 2026-12-03: the lowering's `C#()` names are gone (a type
-      `C #(..)` is a class to its tables directly).
-   9. **Packages and `$unit`.** Packages are compiler scopes read from `Item::Package`
-      (no `pkg_modules`), `$unit` is one scope that modules import (no copies of
-      `unit_items` into each module); imports, exports and the 26.3 wildcard rule
-      (`WildCheck`) are checked in the compiler; the lowering's `Package` table and
-      `mod_pkgs`, `unit_*`, `type_scope`, `pkg_ctx` go. `let` and named
-      sequences/properties declared in packages then work (lookup in the package scope).
-      Started 2026-12-03: the lowering writes a type name it does not know as written (the
-      compiler reports unknown types); `later_typedefs` is gone. `T::new` and base and
-      interface classes the lowering does not know are the compiler's (a base class
-      declared later, `typedef class B;`, now works).
-      Imports by name DONE 2026-12-03: a module's or package's imports reach the compiler
-      as written (`Module::imports`: `P`, or `P::x` for one name, from the package that
-      declares it), as a block's do (`scope_imports`); `import p::a;` no longer makes p's
-      other names visible, and `p::x` no longer imports p (the compiler finds it in p's
-      scope; a package typedef's key type is the package's). `use_package` is gone.
-      `P::x` DONE 2026-12-03: the lowering writes `P::x` as written (a call `P.f(..)`), of
-      the package that declares x when P exports it; the compiler finds what it is in P's
-      scope (`P::f` without parentheses is a call: `pkg_func_name`). `Package::vars` and
-      `funcs` are gone; a method of a variable another package exports now works.
-      Exports and the wildcard rule DONE 2026-12-03: imports and exports reach the compiler
-      as written (`ast::Import`, `Module::imports` / `unit_imports` / `exports`); the
-      compiler checks `import P::x` (`scope_imports`), makes each package's export table
-      (`package_exports`, `Scope::exported`, which `P::x` and wildcard imports go through)
-      and checks the 26.3 wildcard rule (`check_wild_uses`) from the names the lowering
-      lists as written (`Module::refs` of a package, `Module::wild_uses` of a module). The
-      lowering's `Package` keeps only the kinds of the package's types (forward
-      typedefs); `P::C` naming no class is the compiler's error (a class another package
-      exports now works as a base, `extends q::D`). `$unit` is one scope already (the file-scope items
-      are not copied into modules).
-   10. **The rest and cleanup.** Whatever name table is left in `Lower` (genvar checks,
-      modports, nettypes, interface port types: a typedef of an interface port's type,
-      sv-test tnoc) moves to the compiler. `lower/mod.rs` doc and CLAUDE.md (Layout,
-      Rules: "the lowering resolves no names") are rewritten for the new split; dead AST
-      fields deleted. PLAN's Architecture picture updated.
-      Docs DONE 2026-12-03: the lowering's module doc, CLAUDE.md and the Architecture
-      picture describe the new split; `FX_R4CHECK` and `tests/r4check.py` are gone (they
-      compared nothing any more); no AST field is unused. Left: the tables named above.
-      Interface port types DONE 2026-12-03: `typedef port.T name;` is `TypeKind::
-      IfaceMember`, resolved in the scope of the interface instance the port connects;
-      an array of instances takes one interface instance for every element, or an
-      interface instance array as large element by element, and an interface array port
-      a part of an interface array (`arr[m:l]`). tnoc now elaborates, then runs out of
-      memory inlining its nested function calls in codegen (not looked into yet).
-      Nettypes DONE 2026-12-03: a nettype is a typedef with `Typedef::nettype`; the
-      compiler makes a declaration of it a net with one driver (`nettype_of`), so nettypes
-      of packages and imports work. Kept in the lowering, as source-order facts and not
-      lookups: the genvar checks (a loop variable declared as a genvar before, not reused
-      by a nested loop) and the modport names an interface declares. R4 is done.
-
-2. **Documentation and code quality.** DONE 2026-12-03. Every item (module, type, field,
-   variant, function, method, constant) has a doc comment; `missing_docs` and
-   `clippy::missing_docs_in_private_items` are enabled for the workspace
-   (`[workspace.lints]`), so new code keeps it (`cargo clippy` warns). The default clippy
-   lints pass. Cleaned up on the way: nested tuples became named types (edge groups,
-   inertial updates, array elements, event controls, block declarations, cover bin
-   transitions), oversized AST variants are boxed, the AST re-exports the syntax tree's
-   identical enums, duplicated helpers are shared, dead code went (a display prefix, a JIT
-   callback, VCD and edge-group fields), stale or misplaced docs are fixed, and the
-   lowering no longer hands the compiler pseudo calls: `ExprKind::SizeCast` (was
-   `$__cast`), `ExprKind::DelayList` (`$__delays`, `$__pathdelays`) and `Stmt::NoMatch`
-   (`$__unhandled_if/case`) are AST nodes.
-   Left (to do when the code around them changes):
-   - compiler-internal pseudo calls the compiler makes and reads itself: `$__ticks`,
-     `$__str`, `$__strbits`, `$__toreal`, `$__tostring`, `$__tag_check`, `$__pattern`
-     (`$__process_*` stay: the `std` package's interface to the simulator);
-   - expressions compared through their `Debug` text (`format!("{e:?}")`: assertion leaves
-     and `$past` registers, the pairing of `c ? a : b` array elements, constraint
-     variables): `Expr` needs `Eq`/`Hash` without locations (its `f64` literal is the
-     obstacle);
-   - specializations keyed by text (`Classes::specs`) and raw pointers as identity keys
-     (`*const Stmt`, `*const Expr`, `*const Declarator` in `Code` and `Subr`);
-   - process-global state in the front end (`FILES`, `LINE_MAPS`): fine for one design per
-     process, in the way of compiling two in one;
-   - `#[allow(clippy::too_many_arguments)]` on functions whose arguments are the operands
-     of one instruction (VM stores, heap and associative-array ops, `new_signal`,
-     `sub_call`, `scan`).
-
-3. **sv-tests features, by tests won**, in this order (84 left; about 11 are not to be
+1. **sv-tests features, by tests won**, in this order (83 left; about 11 are not to be
    won: they need what the standard forbids or their files are missing):
    - invalid code accepted (2): an automatic variable in an NBA's event control in a
-     subroutine never called (item 5), a non-constant attribute value (attributes are
+     subroutine never called (item 3), a non-constant attribute value (attributes are
      dropped by the lexer).
    - data types: queues, dynamic and associative arrays as members of unpacked structs
      (4; they need a deep copy on every struct copy), a name of a block variable used
@@ -410,26 +129,23 @@ machinery must not assume static targets only (A3).
    - assertions (~16): sequence local variables (the automata cannot hold them: an
      engine with attempt threads), `expect`, clocks inside sequences, `until`, assertions
      in procedures, `bind`, `@seq`.
-   - real subroutine calls (item 6): `ref` of waiting tasks, `process::suspend`.
+   - real subroutine calls (item 4): `ref` of waiting tasks, `process::suspend`.
    - checkers, covergroups, `extern forkjoin`.
    - DPI (7) needs a C interface: last.
    `let` works in modules only (not in packages or blocks).
-4. **Known bugs**: DONE 2026-12-03: 2-state members of a 4-state unpacked struct start as
-   0 and stores turn x/z into 0 (`Sigs::two_state_parts`, also in class properties);
-   selects of a vector class property with a range other than `[w-1:0]` go through its
-   layout (`$flat:n`, the bits as `[w-1:0]`). Left: a part-select of such a member
-   (`s.i[3:0] = 'x` keeps x), and bit selects of the elements of an array property
-   (rejected as before).
-5. **sv-tests invalid code** (3 accepted that must fail, see item 3): errors in
+2. **Known bugs**: a part-select of a vector member with a range other than `[w-1:0]` of
+   a class property (`s.i[3:0] = 'x` keeps x); bit selects of the elements of an array
+   property (rejected).
+3. **sv-tests invalid code** (3 accepted that must fail, see item 1): errors in
    subroutines and class methods that are never called (they are never compiled: check
    them without emitting code, or compile and drop).
-6. **Real subroutine calls and dynamic waiters** (A3): needed for `ref` as a real
+4. **Real subroutine calls and dynamic waiters** (A3): needed for `ref` as a real
    reference, `process::suspend`/`resume`, recursion from `join_any`/`join_none` branches
    with shared variables (see Unsupported), waits on run-time
    targets other than event properties (`vif.clk`), VPI callbacks and MCP conditional
    breakpoints. The gate for UVM. (Event properties wait through per-object waiter lists,
    `EvOp::Arm`.)
-7. **UVM** (157 sv-tests, run with `-DUVM_NO_DPI`). The package compiles in about 2 s
+5. **UVM** (157 sv-tests, run with `-DUVM_NO_DPI`). The package compiles in about 2 s
    (calls deeper than 4 go through subroutines, static initializers share a process).
    The whole library compiles; the first UVM tests pass (a run compiles for about 12 s:
    large processes, see A3). A fork that a recursive call reaches again (`start` forks
@@ -442,22 +158,37 @@ machinery must not assume static targets only (A3).
    interpreted), the run phase, which never starts (UVM's `PH_TIMEOUT` at 9200 after the
    connect phase: 16.7--sequence-uvm, 16.12--property-interface-uvm), a
    parameterized class first used after a virtual call that could
-   reach it was compiled (6: virtual calls through a table would remove this). Some
+   reach it was compiled (4: virtual calls through a table would remove this). Some
    compile to about 1.7 GB before stopping (over the 2 GB cap of `tests/svtests.py` they
    crash): the large processes need less memory. Error lines
    in the test file are reported far past its end (line numbers after the library's
    includes). Fix the blockers one at a time, each with a test. Reproduce with the command `tests/svtests.py` builds for a `uvm` test (e.g.
    chapter-16/16.10--property-local-var-uvm.sv).
-8. **Deviations copied from Icarus** (`DEVIATIONS.md`): switch to the standard where a test
+6. **Deviations copied from Icarus** (`DEVIATIONS.md`): switch to the standard where a test
    needs it.
-9. **Debug front ends**: report the Surfer bugs upstream; MCP over HTTP, MCP history queries,
+7. **Debug front ends**: report the Surfer bugs upstream; MCP over HTTP, MCP history queries,
    CDSP arrays, port directions and diagnostics; interactive watch/conditional breakpoints.
-10. **Performance** (one instructions check after runtime changes; deeper work when speed
+8. **Performance** (one instructions check after runtime changes; deeper work when speed
    matters again): `notify` (largest item), a timing wheel for `Sim::future`, wide ops that
    leave the JIT, inline resolution of multi-driver nets, the A3 instance checks.
-11. **Outputs and Verilog-2005 rest**: FST, VCD of arrays, `$dumpvars` arguments; VPI (A4),
+9. **Outputs and Verilog-2005 rest**: FST, VCD of arrays, `$dumpvars` arguments; VPI (A4),
     configurations and libraries, timing checks, SDF.
-12. **Multi-threading** (A5): last; pays off only on large designs.
+10. **Code quality leftovers** (when the code around them changes):
+    - compiler-internal pseudo calls the compiler makes and reads itself: `$__ticks`,
+      `$__str`, `$__strbits`, `$__toreal`, `$__tostring`, `$__tag_check`, `$__pattern`
+      (`$__process_*` stay: the `std` package's interface to the simulator);
+    - expressions compared through their `Debug` text (`format!("{e:?}")`: assertion leaves
+      and `$past` registers, the pairing of `c ? a : b` array elements, constraint
+      variables): `Expr` needs `Eq`/`Hash` without locations (its `f64` literal is the
+      obstacle);
+    - specializations keyed by text (`Classes::specs`) and raw pointers as identity keys
+      (`*const Stmt`, `*const Expr`, `*const Declarator` in `Code` and `Subr`);
+    - process-global state in the front end (`FILES`, `LINE_MAPS`): fine for one design per
+      process, in the way of compiling two in one;
+    - `#[allow(clippy::too_many_arguments)]` on functions whose arguments are the operands
+      of one instruction (VM stores, heap and associative-array ops, `new_signal`,
+      `sub_call`, `scan`).
+11. **Multi-threading** (A5): last; pays off only on large designs.
 
 ## Architecture changes ahead
 - **A3. Real calls, dynamic waiters.** NEXT (decided 2026-11-27), in this order:
