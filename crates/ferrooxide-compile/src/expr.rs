@@ -1050,17 +1050,15 @@ impl<'a> Compiler<'a> {
     }
 
     /// `e` is a replication with a zero count: an operand of a concatenation that adds
-    /// nothing. Its operands are evaluated all the same (function calls run, as in the
-    /// reference).
+    /// nothing. Its operands are checked but not evaluated (the replication is ignored,
+    /// IEEE 1800-2017 11.4.12.1: no function in it is called).
     fn zero_repl(&mut self, e: &Expr, sid: usize) -> R<bool> {
         let ExprKind::Repl(n, v) = &e.kind else { return Ok(false) };
         if self.const_int(n, sid)? != 0 {
             return Ok(false);
         }
         for x in v {
-            if !self.zero_repl(x, sid)? {
-                self.self_expr(x, sid)?;
-            }
+            self.type_of(x, sid)?;
         }
         Ok(true)
     }

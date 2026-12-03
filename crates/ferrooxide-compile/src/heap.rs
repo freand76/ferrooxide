@@ -318,7 +318,7 @@ impl<'a> Compiler<'a> {
     pub(crate) fn dyn_done(&mut self, a: &DynArr) -> R<()> {
         match a.home {
             DynHome::Sig(s) => {
-                self.emit(Instr::Touch { sig: s });
+                self.emit(Instr::Touch { sig: s, old: None });
             }
             DynHome::Prop { h, off } => {
                 self.emit(Instr::Obj { op: rt::ObjOp::Set, d: NONE, a: h, b: a.slot, off, w: 64 });
@@ -690,20 +690,13 @@ impl<'a> Compiler<'a> {
             }
             ExprKind::NewArray(n, init) => {
                 let size = self.expr(n, sid, 32, true)?;
-                // `new[n](v)` with a single real or string: every element is v (as in the
-                // reference; the standard wants an array, ICARUS_NOTES 16)
-                let (fill, src) = match init {
-                    Some(i) if !matches!(i.kind, ExprKind::Pattern(..) | ExprKind::Concat(_)) && !matches!(self.type_of(i, sid)?, Type::Dyn { .. }) => {
-                        if elem.leaf == Leaf::Bits {
-                            return self.err("`new[n](v)` with a value that is not an array is not supported for vector elements");
-                        }
-                        (self.elem_value(i, elem, None, sid)?, NONE)
-                    }
-                    Some(i) => (NONE, self.dyn_rhs(i, elem, sid)?.0),
-                    None => (NONE, NONE),
+                // `new[n](a)`: the initializer is an array (IEEE 1800-2017 7.5.1)
+                let src = match init {
+                    Some(i) => self.dyn_rhs(i, elem, sid)?.0,
+                    None => NONE,
                 };
                 let d = self.tmp(64);
-                self.heap_op(HeapOp::New, d, fill, size, src, elem);
+                self.heap_op(HeapOp::New, d, NONE, size, src, elem);
                 Ok((d, true))
             }
             ExprKind::Concat(_) | ExprKind::Pattern(None, _) => {

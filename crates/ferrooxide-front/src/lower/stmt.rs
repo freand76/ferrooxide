@@ -71,9 +71,8 @@ pub(crate) struct BlockDecls {
 
 impl Lower {
     /// An immediate assertion (IEEE 1800-2017 16.3): `assert`/`assume` run the pass action
-    /// when the expression is true, else the fail action (by default `$error`). `cover` does
-    /// nothing, as in the reference (ICARUS_NOTES 11). A label names a scope around it (for
-    /// `%m`).
+    /// when the expression is true, else the fail action (by default `$error`); `cover` runs
+    /// its statement when the expression is true. A label names a scope around it (for `%m`).
     fn immediate_assertion(&mut self, a: &t::Assertion, label: Option<&String>) -> Result<Stmt> {
         let line = a.loc;
         let expr = match &a.body {
@@ -84,9 +83,7 @@ impl Lower {
         if a.kind == t::AssertKind::Restrict {
             return self.unsupported(a.loc, "an immediate restrict");
         }
-        if a.kind == t::AssertKind::Cover {
-            return Ok(Stmt::Null);
-        }
+        let cover = a.kind == t::AssertKind::Cover;
         let cond = self.expr(expr)?;
         let pass = match &a.action.pass {
             Some(st) => self.stmt(st)?,
@@ -94,6 +91,7 @@ impl Lower {
         };
         let fail = match &a.action.fail {
             Some(st) => Some(self.stmt(st)?),
+            None if cover => None,
             None => Some(Stmt::SysTask { name: "$error".into(), args: Vec::new(), line }),
         };
         let st = Stmt::If { cond, then_s: Box::new(pass), else_s: fail.map(Box::new), line };

@@ -1,6 +1,6 @@
 // arrays of interface instances and interface port arrays (IEEE 1800 25.5): elements are
-// selected by constant indexes; an array port connects element by element (the reference
-// pairs the lowest indexes, ICARUS_NOTES 10; the test uses ranges where both rules agree)
+// selected by constant indexes; an array port connects element by element, from the left
+// (IEEE 1800-2017 23.3.3)
 interface bus_if;
   logic [7:0] data;
   modport src(output data);

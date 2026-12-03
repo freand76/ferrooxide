@@ -2199,7 +2199,7 @@ impl Sim {
     /// The offset an `Index` gives (None: unknown bits in it).
     #[inline]
     fn index(&self, ix: &Index) -> Option<i64> {
-        let v = ops::read_sel_index(&self.mem, ix.slot as usize, ix.w, ix.signed)?;
+        let v = ops::read_index(&self.mem, ix.slot as usize, ix.w, ix.signed)?;
         Some(if ix.neg { ix.k.saturating_sub(v) } else { v.saturating_add(ix.k) })
     }
 
@@ -2819,9 +2819,9 @@ impl Sim {
                         m!(d) = m!(f);
                         m!(d + 1) = m!(f + 1);
                     } else {
-                        // unknown condition: bits where both sides agree are kept
+                        // unknown condition: bits where both sides are the same 0 or 1 are kept, others x
                         let (ta, tb, fa, fb) = (m!(t), m!(t + 1), m!(f), m!(f + 1));
-                        let diff = (ta ^ fa) | (tb ^ fb);
+                        let diff = (ta ^ fa) | tb | fb;
                         m!(d) = ta | diff;
                         m!(d + 1) = tb | diff;
                     }
@@ -3359,10 +3359,10 @@ impl Sim {
                     }
                 }
                 Instr::ResolveStr { d, w, drv } => ops::resolve_strength(m, *d as usize, *w, drv),
-                Instr::Touch { sig } => {
+                Instr::Touch { sig, old } => {
                     let r = self.sigs[*sig as usize];
                     let cur = if r.depth == 0 { lsb_code(&self.mem, r.slot, r.width) } else { 0 };
-                    self.notify(*sig, cur);
+                    self.notify(*sig, old.unwrap_or(cur));
                 }
                 Instr::Kick { sig } => self.kick(*sig),
                 Instr::SaveFrame { ranges } => {
@@ -4755,7 +4755,7 @@ impl Sim {
                 let src = if c == NONE { &[][..] } else { self.harr(c) };
                 let mut data = Vec::with_capacity(size * n);
                 data.extend_from_slice(&src[..src.len().min(size * n)]);
-                let dv = if a == NONE { dflt(w) } else { elem(&self.mem, a) };
+                let dv = dflt(w);
                 while data.len() < size * n {
                     data.extend_from_slice(&dv);
                 }
@@ -5681,8 +5681,8 @@ fn urandom(seed: &mut i32, start: u32, end: u32) -> u32 {
 /// constant functions at elaboration time). Stores update memory without notifications.
 pub fn eval_const(code: &[Instr], mem: &mut [u64], sigs: &[SignalInfo]) -> Result<(), String> {
     let index = |m: &[u64], ix: &Index| -> Option<i64> {
-        let v = ops::read_sel_index(m, ix.slot as usize, ix.w, ix.signed)?;
-        Some(if ix.neg { ix.k - v } else { v + ix.k })
+        let v = ops::read_index(m, ix.slot as usize, ix.w, ix.signed)?;
+        Some(if ix.neg { ix.k.saturating_sub(v) } else { v.saturating_add(ix.k) })
     };
     let mut pc = 0usize;
     let mut steps = 0u64;

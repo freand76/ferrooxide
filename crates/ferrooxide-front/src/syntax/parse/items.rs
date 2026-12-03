@@ -571,13 +571,10 @@ impl Parser {
             let loc = self.loc();
             return Ok(DataType { kind: TypeKind::Implicit, signed: None, packed: vec![], loc });
         }
-        let mut t = self.data_type_or_implicit()?;
-        // `wire logic` / `wire real`: the data type after a net type, possibly after `logic`
-        if matches!(t.kind, TypeKind::Int(IntKw::Logic | IntKw::Reg)) && t.signed.is_none() && t.packed.is_empty() && !self.soft_name_here() {
-            if let Some(more) = self.data_type()? {
-                // `wire logic real` is not legal; keep the second type
-                t = more;
-            }
+        let t = self.data_type_or_implicit()?;
+        // `reg real x` / `logic T x`: a declaration has one data type (IEEE 1800-2017 A.2.1.3)
+        if matches!(t.kind, TypeKind::Int(IntKw::Logic | IntKw::Reg)) && t.signed.is_none() && t.packed.is_empty() && !self.soft_name_here() && self.data_type()?.is_some() {
+            return self.err("a second data type in a declaration");
         }
         Ok(t)
     }

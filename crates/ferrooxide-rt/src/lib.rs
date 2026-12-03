@@ -299,7 +299,7 @@ pub fn instr_sigs_mut(ins: &mut Instr, f: &mut impl FnMut(&mut u32)) {
     }
     match ins {
         Instr::Store { t, .. } | Instr::Unforce { t } => target(t, f),
-        Instr::ArrRead { sig, .. } | Instr::Kick { sig } | Instr::Touch { sig } => f(sig),
+        Instr::ArrRead { sig, .. } | Instr::Kick { sig } | Instr::Touch { sig, .. } => f(sig),
         Instr::SysF { f: SysFn::RandomSeed(sig) | SysFn::UrandomSeed(sig) | SysFn::Dist { seed: sig, .. }, .. } => f(sig),
         Instr::Sys(t) => match &mut **t {
             SysTask::ReadMem { sig, .. } | SysTask::WriteMem { sig, .. } => f(sig),
@@ -1226,7 +1226,7 @@ pub enum HeapOp {
     /// a[b] = c; b == size appends; outside: no change
     Set,
     /// d = a new array of b elements: those of array c (NONE: none) as far as it has them,
-    /// the rest default values (`new[b](c)`), or copies of element a (not NONE)
+    /// the rest default values (`new[b](c)`)
     New,
     /// d = a copy of array a
     Copy,
@@ -1748,10 +1748,13 @@ pub enum Instr {
         /// the results: (slot, words)
         srcs: Box<[(u32, u32)]>,
     },
-    /// a change event on `sig` without an edge (time-0 events of initial values, like Icarus)
+    /// a change event on `sig`: from the value `old` (an lsb code: 0, 1, 2 = z, 3 = x; the
+    /// time-0 events of initial values, which may be edges), or without an edge (None)
     Touch {
         /// the signal
         sig: u32,
+        /// (see above)
+        old: Option<u8>,
     },
     /// release / deassign: the bits of the target are no longer forced
     Unforce {

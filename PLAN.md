@@ -7,8 +7,8 @@
   baseline for speed only.
 - The standard is the reference for behaviour (since 2026-11-25; before, the output matched
   Icarus). Coverage is measured with chipsalliance *sv-tests* (`tests/svtests.py`), behaviour
-  is checked by our own suite (`tests/suite`). Where ferrooxide still copies an Icarus
-  deviation (`DEVIATIONS.md`) it changes to the standard when a test needs it.
+  is checked by our own suite (`tests/suite`). The departures from the standard once copied
+  from Icarus were all removed on 2026-12-03.
 - One command, no intermediate files: `ferrooxide tb.v dut.v` parses, elaborates, compiles
   (milliseconds) and simulates.
 
@@ -171,16 +171,14 @@ machinery must not assume static targets only (A3).
    in the test file are reported far past its end (line numbers after the library's
    includes). Fix the blockers one at a time, each with a test. Reproduce with the command `tests/svtests.py` builds for a `uvm` test (e.g.
    chapter-16/16.10--property-local-var-uvm.sv).
-5. **Deviations copied from Icarus** (`DEVIATIONS.md`): switch to the standard where a test
-   needs it.
-6. **Debug front ends**: report the Surfer bugs upstream; MCP over HTTP, MCP history queries,
+5. **Debug front ends**: report the Surfer bugs upstream; MCP over HTTP, MCP history queries,
    CDSP arrays, port directions and diagnostics; interactive watch/conditional breakpoints.
-7. **Performance** (one instructions check after runtime changes; deeper work when speed
+6. **Performance** (one instructions check after runtime changes; deeper work when speed
    matters again): `notify` (largest item), a timing wheel for `Sim::future`, wide ops that
    leave the JIT, inline resolution of multi-driver nets, the A3 instance checks.
-8. **Outputs and Verilog-2005 rest**: FST, VCD of arrays, `$dumpvars` arguments; VPI (A4),
+7. **Outputs and Verilog-2005 rest**: FST, VCD of arrays, `$dumpvars` arguments; VPI (A4),
     configurations and libraries, timing checks, SDF.
-9. **Code quality leftovers** (when the code around them changes):
+8. **Code quality leftovers** (when the code around them changes):
     - compiler-internal pseudo calls the compiler makes and reads itself: `$__ticks`,
       `$__str`, `$__strbits`, `$__toreal`, `$__tostring`, `$__tag_check`, `$__pattern`
       (`$__process_*` stay: the `std` package's interface to the simulator);
@@ -195,7 +193,7 @@ machinery must not assume static targets only (A3).
     - `#[allow(clippy::too_many_arguments)]` on functions whose arguments are the operands
       of one instruction (VM stores, heap and associative-array ops, `new_signal`,
       `sub_call`, `scan`).
-10. **Multi-threading** (A5): last; pays off only on large designs.
+9. **Multi-threading** (A5): last; pays off only on large designs.
 
 ## Architecture changes ahead
 - **A3. Real calls, dynamic waiters.** NEXT (decided 2026-11-27), in this order:
@@ -291,6 +289,8 @@ compare instructions too.
 Kept up to date as features stop short.
 
 SystemVerilog data and testbench:
+- `shortreal` in a struct member, class property or queue/dynamic/associative array
+  element: holds a double (only variables, arguments and results are single precision).
 - clocking blocks: an input skew of `#0` (Observed region), skews with an edge, outputs
   of expressions other than a variable's name (and of nets), properties and sequences
   declared in a clocking block, clocking blocks in modports; a process woken by the raw

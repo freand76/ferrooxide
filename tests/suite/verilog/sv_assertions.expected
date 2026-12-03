@@ -4,6 +4,7 @@ ERROR: sv_assertions.v:17:
        Time: 0  Scope: test
 pass 1
 fail 2
+covered
 ERROR: sv_assertions.v:22: named 1
        Time: 0  Scope: test.named
 WARNING: sv_assertions.v:11: check: v is 7

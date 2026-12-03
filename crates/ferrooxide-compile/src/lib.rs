@@ -129,8 +129,8 @@ pub(crate) struct Scope<'a> {
     pub funcs: HashMap<String, &'a SubroutineDecl>,
     /// declared [msb:lsb] of parameters with a range (for bit and part selects)
     pub param_ranges: HashMap<String, (i64, i64)>,
-    /// parameters whose value is a string literal: `$display(P)` prints them as text, as
-    /// the reference does
+    /// parameters whose value is a string literal (a string-valued expression for the
+    /// value of another parameter)
     pub str_params: HashSet<String>,
     /// parameters declared `string` (typed as strings; the value is the text as a vector)
     pub string_params: HashSet<String>,
@@ -478,10 +478,13 @@ pub(crate) struct Code<'a> {
     pub(crate) iter_scopes: HashMap<(*const Expr, usize), (usize, u32, u32)>,
     /// disable targets to resolve after code generation: (target, candidate paths, file, line)
     pub(crate) pending_disables: Vec<(u32, Vec<String>, String, Loc)>,
-    /// signals given an initial value before time 0 (declaration initializers, constant
-    /// continuous assignments): they get a change event at time 0, as with Icarus
+    /// variables given an initial value before time 0 by a declaration initializer: with
+    /// Verilog-2005 rules (an initializer is an assignment at time 0, 1364-2005 6.2.1) they
+    /// get a change event from x at time 0; SystemVerilog sets them without an event
+    /// (1800-2017 6.8)
     pub(crate) init_touch: Vec<u32>,
-    /// the same for nets with constant drivers (their events come first)
+    /// nets with constant drivers, set before time 0: a change event from z at time 0 (the
+    /// continuous assignment evaluated at time 0); they come first
     pub(crate) init_touch_net: Vec<u32>,
     /// the scope of the job being compiled, and per process the scope it was created in
     pub(crate) job_scope: usize,
@@ -590,6 +593,9 @@ pub(crate) struct Sigs {
     pub(crate) nba_events: HashSet<u32>,
     /// 2-state variables (bit, int, byte, ...): stores turn x/z into 0, they start at 0
     pub(crate) two_state: HashSet<u32>,
+    /// `shortreal` variables: stores round the value to single precision (IEEE 1800-2017
+    /// 6.12); the storage is an f64 like a `real`'s
+    pub(crate) short_reals: HashSet<u32>,
     /// the bit ranges (offset, width) of the 2-state members of 4-state unpacked structs
     /// (of each element of an array of them)
     pub(crate) two_state_parts: HashMap<u32, Vec<(i64, i64)>>,

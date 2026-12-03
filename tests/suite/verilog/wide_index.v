@@ -1,6 +1,6 @@
 // expected
-// An index wider than 32 bits counts by its low 32 bits (as the reference, ICARUS_NOTES 13);
-// it once overflowed the range check of a part select and crashed.
+// An index wider than 32 bits is out of range when its value is (x on read, no write:
+// IEEE 1364-2005 5.2.1); it once overflowed the range check of a part select and crashed.
 module top;
   reg [3:0] array [1:8];
   reg [127:0] b;

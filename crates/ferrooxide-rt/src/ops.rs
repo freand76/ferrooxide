@@ -106,21 +106,8 @@ pub fn read_u64(m: &[u64], s: usize, w: u32) -> Option<u64> {
     Some(m[s])
 }
 
-/// Read an index value as i64 (sign-extended if signed). Values that do not fit saturate.
-/// The index of a select or array word: as the reference, an index wider than 32 bits counts
-/// by its low 32 bits, read as a signed integer (ICARUS_NOTES 13); None if it has x/z bits.
-#[inline]
-pub fn read_sel_index(m: &[u64], s: usize, w: u32, signed: bool) -> Option<i64> {
-    if w <= 32 {
-        return read_index(m, s, w, signed);
-    }
-    if !is_known(m, s, w) {
-        return None;
-    }
-    Some(m[s] as u32 as i32 as i64)
-}
-
-/// The `w`-bit value at `s` as an index (None: unknown bits); saturates at the bounds of i64.
+/// The `w`-bit value at `s` as an index (None: unknown bits), sign-extended if signed;
+/// saturates at the bounds of i64, so an index too wide for the range stays out of it.
 pub fn read_index(m: &[u64], s: usize, w: u32, signed: bool) -> Option<i64> {
     if w <= 64 {
         if m[s + 1] != 0 {
@@ -872,8 +859,9 @@ pub fn mux(m: &mut [u64], d: usize, c: usize, cw: u32, t: usize, f: usize, w: u3
             let n = nw(w);
             for i in 0..n {
                 let (ta, tb, fa, fb) = (m[t + i], m[t + n + i], m[f + i], m[f + n + i]);
-                // bits where both sides agree (also z) are kept, the others become x
-                let diff = (ta ^ fa) | (tb ^ fb);
+                // bits where both sides are the same 0 or 1 are kept, the others become x
+                // (IEEE 1364-2005 table 5-21: z with z gives x)
+                let diff = (ta ^ fa) | tb | fb;
                 m[d + i] = ta | diff;
                 m[d + n + i] = tb | diff;
             }

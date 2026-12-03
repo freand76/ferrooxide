@@ -901,8 +901,8 @@ fn t_sig(t: &Target) -> u32 {
 /// The op of an instruction on ≤64-bit values (`Op::Gen` if none).
 fn lower_narrow(ins: &Instr, sigs: &[SignalInfo], elem_sig: &std::collections::HashMap<(u32, u32), u32>) -> Op {
     use crate::Instr as I;
-    // a plain index: offset = value (no negation, no offset), at most 32 bits (wider ones
-    // count by their low 32 bits: `read_sel_index`); a signed one only of 32 bits (read
+    // a plain index: offset = value (no negation, no offset), at most 32 bits (a wider one
+    // may be out of range above 32 bits); a signed one only of 32 bits (read
     // unsigned, a negative value is still out of range)
     let plain = |ix: &Index| !ix.neg && ix.k == 0 && (ix.w < 32 && !ix.signed || ix.w == 32);
     match *ins {

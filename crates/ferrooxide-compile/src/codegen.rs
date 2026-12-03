@@ -37,24 +37,6 @@ impl<'a> Compiler<'a> {
                     }
                 }
             }
-            // (a value converted from a real keeps its x from inf/nan, as in the reference
-            // simulator: ICARUS_NOTES.md)
-            let from_real = {
-                let code = &self.code.pb.last().unwrap().code;
-                let mut v = s;
-                let mut found = false;
-                for ins in code.iter().rev().take(4) {
-                    match *ins {
-                        Instr::Resize { d, s: x, .. } | Instr::Copy { d, s: x, .. } if d == v => v = x,
-                        Instr::RToI { d, .. } if d == v => {
-                            found = true;
-                            break;
-                        }
-                        _ => break,
-                    }
-                }
-                found
-            };
             // (a store into a 2-state member of a 4-state struct, `s.i = x`)
             let member_2state = match t {
                 Target::Part { lsb, w, .. } | Target::ElemPart { lsb, w, .. } => self
@@ -64,13 +46,21 @@ impl<'a> Compiler<'a> {
                     .is_some_and(|v| v.iter().any(|&(o, n)| lsb as i64 >= o && (lsb + w) as i64 <= o + n)),
                 _ => false,
             };
-            if (member_2state || self.sigs.two_state.contains(&self.canon(sig))) && !from_real {
+            if member_2state || self.sigs.two_state.contains(&self.canon(sig)) {
                 let w = match t {
                     Target::Part { w, .. } | Target::DynPart { w, .. } | Target::ElemPart { w, .. } | Target::ElemDynPart { w, .. } => w,
                     _ => self.sig(sig).width,
                 };
                 let d = self.tmp(w);
                 self.code.pb.last_mut().unwrap().code.push(Instr::Un { op: rt::UnOp::To2, d, s, w });
+                i = Instr::Store { t, s: d, mode };
+            }
+            // a store into a shortreal: the value rounded to single precision
+            if matches!(t, Target::Whole { .. } | Target::Elem { .. } | Target::ElemK { .. }) && self.sigs.short_reals.contains(&self.canon(sig)) {
+                let (b, d) = (self.tmp(64), self.tmp(64));
+                let code = &mut self.code.pb.last_mut().unwrap().code;
+                code.push(Instr::RBin { op: rt::RealOp::ToShortBits, d: b, a: s, b: s });
+                code.push(Instr::RBin { op: rt::RealOp::FromShortBits, d, a: b, b });
                 i = Instr::Store { t, s: d, mode };
             }
         }
@@ -864,7 +854,8 @@ impl<'a> Compiler<'a> {
     }
 
     /// A continuous assignment of a constant to a whole net (or net driver) sets its initial
-    /// value, so processes see it already at time 0, as with Icarus.
+    /// value, so processes see it already at time 0; its change event from z comes at time 0
+    /// after the processes have started (`init_events`).
     pub(crate) fn const_assign_init(&mut self, lhs: &Expr, rhs: &Expr, sid: usize) -> R<()> {
         if !matches!(&lhs.kind, ExprKind::Ident(_) | ExprKind::Hier(_)) || !self.is_const(rhs, sid) || self.type_of(rhs, sid)?.is_real() {
             return Ok(());
@@ -892,19 +883,19 @@ impl<'a> Compiler<'a> {
     /// The time-0 change events of initial values: a process that runs after all others have
     /// started.
     pub(crate) fn init_events(&mut self) {
-        let mut v = std::mem::take(&mut self.code.init_touch_net);
+        let mut v: Vec<(u32, u8)> = std::mem::take(&mut self.code.init_touch_net).into_iter().map(|s| (s, 2)).collect();
         if self.dialect.v2005 {
-            v.append(&mut self.code.init_touch);
+            v.extend(std::mem::take(&mut self.code.init_touch).into_iter().map(|s| (s, 3)));
         }
         let mut seen = HashSet::new();
-        v.retain(|s| seen.insert(*s));
+        v.retain(|s| seen.insert(s.0));
         if v.is_empty() {
             return;
         }
         self.code.job_scope = usize::MAX;
         self.begin_proc("$init".into(), ProcClass::Normal);
-        for sig in v {
-            self.emit(Instr::Touch { sig });
+        for (sig, old) in v {
+            self.emit(Instr::Touch { sig, old: Some(old) });
         }
         self.emit(Instr::Halt);
         self.end_proc();

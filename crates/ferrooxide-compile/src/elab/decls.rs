@@ -429,6 +429,9 @@ impl<'a> Compiler<'a> {
         }
         if is_real {
             self.mark_real(s);
+            if mg.ty.as_ref().is_some_and(|t| t.r.packed.short_real) {
+                self.sigs.short_reals.insert(s);
+            }
         }
         if mg.kind == NetKind::String {
             self.mark_string(s);
@@ -587,6 +590,9 @@ impl<'a> Compiler<'a> {
         }
         if is_real {
             self.mark_real(s);
+            if mg.ty.as_ref().is_some_and(|t| t.r.packed.short_real) {
+                self.sigs.short_reals.insert(s);
+            }
         }
         if mg.kind == NetKind::String {
             self.mark_string(s);

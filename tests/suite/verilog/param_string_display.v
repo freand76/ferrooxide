@@ -1,5 +1,6 @@
 // expected
-// A parameter with a string literal value prints as text in $display (ICARUS_NOTES 14).
+// A parameter with a string literal value is a vector (IEEE 1800-2017 5.9): $display prints
+// it as a decimal number, %s as text.
 module m #(parameter P = "abc") ();
   initial $display(P, "|", P + 0);
 endmodule

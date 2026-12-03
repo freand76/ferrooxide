@@ -167,8 +167,8 @@ impl<'a> Compiler<'a> {
                 }
             };
             if let Some((pl, pr)) = dims {
-                // an array port: the element k above the lowest index is element k above the
-                // lowest index of the connected array, as the reference does (ICARUS_NOTES 10)
+                // an array port: elements pair from the left, as in an unpacked array
+                // assignment (IEEE 1800-2017 23.3.3, 7.6)
                 let (pl, pr) = (self.const_int(pl, sid)?, self.const_int(pr, sid)?);
                 // (`arr[m:l]`: those elements of the connected array)
                 let mut part = None;
@@ -227,7 +227,7 @@ impl<'a> Compiler<'a> {
                     ));
                 }
                 for k in 0..n {
-                    let (pi, ai) = (pl.min(pr) + k, al.min(ar) + k);
+                    let (pi, ai) = (pl + k * (pr - pl).signum(), al + k * (ar - al).signum());
                     let Some(&t) = self.scopes[as_].children.get(&format!("{an}[{ai}]")) else {
                         return self.err(format!("'{an}[{ai}]' is not an interface instance"));
                     };

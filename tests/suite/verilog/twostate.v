@@ -37,7 +37,7 @@ module t;
     for (int j = 0; j < 4; j++) k += j;
     i = 5 + 1'bx;
     $display("sum %0d i %0d b1==0 %b isunknown %b", k, i, b1 == 1'b0, $isunknown(i));
-    // the reference keeps x when an infinite real is converted to int (ICARUS_NOTES.md 7)
+    // an infinite real converted to int: undefined (IEEE 1800-2017 6.12.2), but 2-state
     r = 1.0 / 0.0;
     ri = r;
     r = 2.5;

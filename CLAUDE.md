@@ -74,10 +74,9 @@ memory limit, default 2048), `FX_MEM_LIMIT_MB` (address-space cap of the process
   wrapped at 70 columns. The body says clearly what was done and mostly why, not how; no
   reasoning or narrative. Don't name other simulators or private designs.
 
-## Standard deviations
-`DEVIATIONS.md` lists places where ferrooxide copied Icarus's departures from the standard
-(from when Icarus was the reference); change them to the standard when a test needs it.
-ferrooxide defaults to SystemVerilog rules; `-g2005` selects Verilog-2005 where they differ.
+## Standard
+The standard is the reference for behaviour everywhere; where it leaves an order open,
+ferrooxide keeps the scheduling described below. ferrooxide defaults to SystemVerilog rules; `-g2005` selects Verilog-2005 where they differ.
 
 ## Invariants worth knowing
 - Value = `nw` value words + `nw` unknown words (00=0, 10=1, 01=z, 11=x); bits above the width

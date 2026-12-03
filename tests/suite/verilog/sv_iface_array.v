@@ -1,5 +1,6 @@
 // expected
-// interface port arrays connected to arrays of other ranges (ICARUS_NOTES 10)
+// interface port arrays connected to arrays of other ranges: elements pair from the left
+// (IEEE 1800-2017 23.3.3, 7.6)
 interface I; logic [7:0] v; endinterface
 module m(I p[1:0], output [7:0] a, output [7:0] b);
   assign a = p[1].v; assign b = p[0].v;

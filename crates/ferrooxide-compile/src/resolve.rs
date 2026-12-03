@@ -253,7 +253,7 @@ impl<'a> Compiler<'a> {
                 dims.extend(packed);
                 vec_of(Packed { two_state, ..Packed::vector(dims, t.signed.unwrap_or(signed), iw.is_some()) })
             }
-            TypeKind::Real(_) => plain(Type::Real, leaf64(Leaf::Real, true, None)),
+            TypeKind::Real(k) => plain(Type::Real, Packed { short_real: *k == RealKw::Shortreal, ..leaf64(Leaf::Real, true, None) }),
             TypeKind::String => plain(Type::Str, leaf64(Leaf::Str, false, None)),
             TypeKind::Chandle => vec_of(Packed { two_state: true, ..Packed::vector(vec![(63, 0)], false, true) }),
             TypeKind::Event => plain(Type::Event, Packed::vector(vec![], false, false)),

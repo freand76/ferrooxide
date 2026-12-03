@@ -1,6 +1,7 @@
 // expected
 // flags: -g2005
-// Verilog-2005: variable initializers are time-0 assignments with change events (not edges)
+// Verilog-2005: a variable initializer is an assignment at time 0 (1364-2005 6.2.1): the
+// change from x is an event, also an edge
 module top;
   reg c1 = 1'b1;
   reg [3:0] a = 4'd3;

@@ -474,6 +474,8 @@ pub(crate) struct Packed {
     /// a 2-state type (`bit`, `int`, ..., a struct whose members all are; real, string and
     /// class handle leaves): no x or z bits
     pub(crate) two_state: bool,
+    /// a `shortreal` (a `Leaf::Real` leaf whose stores round to single precision)
+    pub(crate) short_real: bool,
 }
 
 /// What the bits of a leaf hold.
@@ -523,7 +525,7 @@ impl Packed {
     /// A 4-state bit vector with these dimensions (`int_kind`: an integer type without a
     /// range of its own).
     pub(crate) fn vector(dims: Vec<(i64, i64)>, signed: bool, int_kind: bool) -> Packed {
-        Packed { dims, signed, int_kind, fields: None, leaf: Leaf::Bits, enum_names: None, class: None, dyn_arr: None, two_state: false }
+        Packed { dims, signed, int_kind, fields: None, leaf: Leaf::Bits, enum_names: None, class: None, dyn_arr: None, two_state: false, short_real: false }
     }
 
     /// Width of one element after the packed dimensions.
@@ -1027,7 +1029,7 @@ impl<'a> Compiler<'a> {
                 // (a select of a struct member that is a packed struct: its bits `[w-1:0]`)
                 Some(&op @ (Sel::Index(_) | Sel::Range(..) | Sel::Part(..))) if di < cur.dims.len() || (touched && di == cur.dims.len() && cur.fields.as_ref().is_some_and(|f| !f.fields.is_empty())) => {
                     if di == cur.dims.len() {
-                        cur = Packed { dims: vec![(cur.width() - 1, 0)], signed: false, int_kind: false, fields: None, leaf: Leaf::Bits, enum_names: None, class: None, dyn_arr: None, two_state: false };
+                        cur = Packed { dims: vec![(cur.width() - 1, 0)], signed: false, int_kind: false, fields: None, leaf: Leaf::Bits, enum_names: None, class: None, dyn_arr: None, two_state: false, short_real: false };
                         di = 0;
                     }
                     let r = cur.dims[di];
@@ -1079,7 +1081,7 @@ impl<'a> Compiler<'a> {
                         k += 1;
                         off = arith(B::Add, off, num(st.widest()));
                         let w = st.tag_bits();
-                        cur = Packed { dims: vec![(w - 1, 0)], signed: false, int_kind: false, fields: None, leaf: Leaf::Bits, enum_names: None, class: None, dyn_arr: None, two_state: false };
+                        cur = Packed { dims: vec![(w - 1, 0)], signed: false, int_kind: false, fields: None, leaf: Leaf::Bits, enum_names: None, class: None, dyn_arr: None, two_state: false, short_real: false };
                         di = 0;
                         width = num(w);
                         touched = true;
@@ -1227,7 +1229,7 @@ impl<'a> Compiler<'a> {
             Sel::Part(_, w, _) => self.const_value(w, sid)?,
             _ => return None,
         };
-        Some(Packed { dims: vec![(w - 1, 0)], signed: false, int_kind: false, fields: None, leaf: Leaf::Bits, enum_names: None, class: None, dyn_arr: None, two_state: false })
+        Some(Packed { dims: vec![(w - 1, 0)], signed: false, int_kind: false, fields: None, leaf: Leaf::Bits, enum_names: None, class: None, dyn_arr: None, two_state: false, short_real: false })
     }
 
     /// `e` with the assignment patterns at its top (or in a conditional's branches) resolved

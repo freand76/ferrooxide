@@ -1,6 +1,7 @@
 // expected
 // Initial values (declaration initializers, constant continuous assignments) are visible at
-// time 0 and give "any change" events (but no edges) after the processes have started, as in Icarus
+// time 0. A net with a constant driver changes from z after the processes have started (also
+// an edge); a variable initializer sets the value without an event (IEEE 1800-2017 6.8).
 module top;
   reg c1 = 1'b1;
   wire c2 = 1'b1;
