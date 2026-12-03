@@ -278,6 +278,14 @@ one-shot code generation:
 | `ferrooxide-rt` | 4-state ops, scheduler, interpreter, JIT (code generation with [Cranelift](https://cranelift.dev)), process fusion, VCD, value history |
 | `ferrooxide` | command-line tool, interactive mode, MCP and CXXRTL debug servers |
 
+## Contributing
+
+Contributions are welcome. Please open an
+[issue](https://github.com/freand76/ferrooxide/issues) to report a bug or to request a
+feature; for a bug, a small Verilog/SystemVerilog example that shows it helps a lot.
+Pull requests should include a test in `tests/suite/` (see [Testing](#testing)) and keep
+`cargo test --release` and `cargo clippy --release --all-targets` clean.
+
 ## License
 
 BSD 2-Clause, see [LICENSE](LICENSE).
