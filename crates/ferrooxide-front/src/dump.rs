@@ -277,7 +277,8 @@ pub fn data_type(t: &DataType) -> String {
             }
             s.push_str(" {");
             for m in &st.members {
-                let _ = write!(s, " {} {}{}", data_type(&m.ty), m.name, ranges(&m.dims));
+                let heap: String = m.heap.iter().map(heap_dim).collect();
+                let _ = write!(s, " {} {}{}{heap}", data_type(&m.ty), m.name, ranges(&m.dims));
                 if let Some(d) = &m.default {
                     let _ = write!(s, " = {}", expr(d));
                 }

@@ -623,6 +623,9 @@ pub(crate) struct Sigs {
     pub(crate) assoc_keys: HashMap<u32, (Rc<DataType>, usize)>,
     /// the arrays that are elements of arrays (`Elem::nested`): their kind and element type
     pub(crate) nested: Vec<(types::DynKind, types::Elem)>,
+    /// the struct members holding arrays being changed (`DynHome::Member`): the member
+    /// select and its scope
+    pub(crate) member_homes: Vec<(Expr, usize)>,
     /// the arrays holding arrays elements of which are being changed (`DynHome::Elem`)
     pub(crate) outers: Vec<(heap::DynArr, u32)>,
 }

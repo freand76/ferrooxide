@@ -467,7 +467,7 @@ impl<'a> Compiler<'a> {
         self.emit(Instr::Heap { op: HeapOp::Free, d: NONE, a: keys, b: NONE, c: NONE, w: key.w, t: kt_q, at: 0 });
         match fixed {
             Some(f) => self.queue_to_fixed(a.slot, &f, StoreMode::Blocking, true),
-            None => self.dyn_done(&a),
+            None => self.dyn_done(&a)?,
         }
         Ok(true)
     }

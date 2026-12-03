@@ -285,6 +285,9 @@ pub struct StructMember {
     pub ty: DataType,
     /// unpacked dimensions (a member array of an unpacked struct)
     pub dims: Vec<Range>,
+    /// a queue, dynamic or associative array member of an unpacked struct (then `dims` is
+    /// empty): its kinds, outermost first (`int m[string][$]`)
+    pub heap: Vec<HeapKind>,
     /// the default value of a member of an unpacked struct (IEEE 1800-2017 7.2.2)
     pub default: Option<Expr>,
     /// where it is in the source

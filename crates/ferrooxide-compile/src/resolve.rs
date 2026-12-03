@@ -3,8 +3,8 @@
 //! compiler's scopes, type parameters, classes), virtual interfaces and `type(e)`; and from
 //! them the types of declarations (`decl_ty`: kind, sign, packed ranges, layout).
 
-use crate::types::{Fields, Leaf, Packed, Type};
-use crate::{Compiler, Sym, R};
+use crate::types::{DynKind, Elem, Fields, Leaf, Packed, Type};
+use crate::{rt, Compiler, Sym, NONE, R};
 use ferrooxide_front::ast::*;
 use std::rc::Rc;
 
@@ -58,6 +58,32 @@ fn leaf64(leaf: Leaf, signed: bool, class: Option<String>) -> Packed {
 }
 
 impl<'a> Compiler<'a> {
+    /// The layout of a struct member that is a queue, dynamic or associative array (kinds
+    /// `heap` of the declarator, then those of its type `r`): a 64-bit handle.
+    fn dyn_member(&mut self, st: &StructType, heap: &[HeapKind], r: &Resolved, sid: usize) -> R<Packed> {
+        if st.packed || st.union {
+            return self.err("a member of a packed struct or of a union cannot be a queue, dynamic or associative array");
+        }
+        let kinds: Vec<HeapKind> = heap.iter().chain(&r.heap).cloned().collect();
+        if !r.unpacked.is_empty() || r.packed.fields.is_some() {
+            return self.err("a queue, dynamic or associative array of structs or unpacked arrays as a struct member is not supported");
+        }
+        let elem = match r.ty {
+            Type::Vec { w, signed } => Elem { w, signed, leaf: Leaf::Bits, two_state: r.packed.two_state, class: NONE, nested: NONE },
+            Type::Real => Self::elem_of(NetKind::Real, 64, true),
+            Type::Str => Self::elem_of(NetKind::String, 64, false),
+            Type::Class(c) => Elem { w: 64, signed: false, leaf: Leaf::Bits, two_state: true, class: c, nested: NONE },
+            _ => return self.err("a queue, dynamic or associative array of this element type as a struct member is not supported"),
+        };
+        let elem = self.nest_elem(elem, &kinds[1..], sid)?;
+        let kind = self.dyn_kind(&kinds[0], sid)?;
+        if elem.leaf == Leaf::Str || matches!(kind, DynKind::Assoc(rt::KeyKind::Str)) {
+            self.intern(b"");
+        }
+        self.sigs.has_dyn = true;
+        Ok(Packed { dyn_arr: Some((kind, elem)), ..leaf64(Leaf::Bits, false, None) })
+    }
+
     /// Declares the typedefs of a scope (resolved where they are used).
     pub(crate) fn declare_typedefs(&mut self, tds: &[Rc<Typedef>], sid: usize) {
         for t in tds {
@@ -247,6 +273,11 @@ impl<'a> Compiler<'a> {
                     }
                     if st.packed && (unpacked_struct || !r.unpacked.is_empty() || !r.heap.is_empty()) {
                         return self.at(m.line, |c| c.err("a member of a packed struct or union cannot be an unpacked struct or array"));
+                    }
+                    if !m.heap.is_empty() || !r.heap.is_empty() {
+                        let p = self.at(m.line, |c| c.dyn_member(st, &m.heap, &r, sid))?;
+                        fields.push((m.name.clone(), p));
+                        continue;
                     }
                     if !m.dims.is_empty() && (matches!(r.ty, Type::Real | Type::Str | Type::Class(_) | Type::Event) || unpacked_struct || !r.unpacked.is_empty() || !r.heap.is_empty()) {
                         return self.at(m.line, |c| c.err("an unpacked struct member array of this element type is not supported"));

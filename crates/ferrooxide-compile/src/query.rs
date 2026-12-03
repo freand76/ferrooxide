@@ -33,6 +33,10 @@ impl<'a> Compiler<'a> {
         if let Some(x) = self.later_members(e, sid) {
             return self.query_dims(&x, sid);
         }
+        // (an array member of a struct: no bits of its handle)
+        if matches!(self.member_type(e, sid), Some(Type::Dyn { .. })) {
+            return Ok(None);
+        }
         let mut base = e;
         let mut nidx = 0;
         while let ExprKind::Index(a, _) = &base.kind {

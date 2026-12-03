@@ -418,7 +418,7 @@ impl<'a> Compiler<'a> {
                     v(32, true)
                 }
                 "$rtoi" => v(32, true),
-                "$realtobits" | "$__ticks" | "$__strbits" => v(64, false),
+                "$realtobits" | "$__ticks" | "$__strbits" | "$__dynbits" => v(64, false),
                 "$__tag_check" => self.type_of(&args[1], sid)?,
                 "$shortrealtobits" => v(32, false),
                 "$countones" | "$countbits" => v(32, false),
@@ -467,6 +467,10 @@ pub(crate) struct Packed {
     pub(crate) enum_names: Option<Rc<Vec<String>>>,
     /// a class handle member of an unpacked struct: the class's name (64 bits, null at first)
     pub(crate) class: Option<String>,
+    /// a queue, dynamic or associative array member of an unpacked struct: its kind and
+    /// element type (64 bits: the array's handle, 0: empty). A change through the member
+    /// changes a copy and stores its handle back, so copies of the struct never share one.
+    pub(crate) dyn_arr: Option<(DynKind, Elem)>,
     /// a 2-state type (`bit`, `int`, ..., a struct whose members all are; real, string and
     /// class handle leaves): no x or z bits
     pub(crate) two_state: bool,
@@ -519,7 +523,7 @@ impl Packed {
     /// A 4-state bit vector with these dimensions (`int_kind`: an integer type without a
     /// range of its own).
     pub(crate) fn vector(dims: Vec<(i64, i64)>, signed: bool, int_kind: bool) -> Packed {
-        Packed { dims, signed, int_kind, fields: None, leaf: Leaf::Bits, enum_names: None, class: None, two_state: false }
+        Packed { dims, signed, int_kind, fields: None, leaf: Leaf::Bits, enum_names: None, class: None, dyn_arr: None, two_state: false }
     }
 
     /// Width of one element after the packed dimensions.
@@ -571,6 +575,8 @@ impl Packed {
         let fill = |d: &str| -> Expr { ExprKind::Num(Number { size: None, signed: false, base: 2, based: true, digits: d.into(), fill: true }).into() };
         match self.leaf {
             _ if self.class.is_some() => ExprKind::Null.into(),
+            // (an array member: empty)
+            _ if self.dyn_arr.is_some() => ExprKind::Concat(vec![]).into(),
             Leaf::Real => ExprKind::Real(0.0).into(),
             Leaf::Str => ExprKind::Str(String::new()).into(),
             Leaf::Bits if self.two_state => fill("0"),
@@ -579,9 +585,10 @@ impl Packed {
     }
 }
 
-/// The bit offsets of the real and string members in a value of type `t` at `off`.
+/// The bit offsets of the 64-bit members (real, string, class handle, array) in a value of
+/// type `t` at `off`.
 pub(crate) fn value_members(t: &Packed, off: i64, out: &mut Vec<i64>) {
-    if t.leaf != Leaf::Bits || t.class.is_some() {
+    if t.leaf != Leaf::Bits || t.class.is_some() || t.dyn_arr.is_some() {
         out.push(off);
         return;
     }
@@ -1011,11 +1018,16 @@ impl<'a> Compiler<'a> {
         let mut tag_checks: Vec<(Expr, usize, String)> = Vec::new();
         let mut tag_write = false;
         loop {
+            // a select of an array member (`s.q[i]`) is an element of the array, no bits of
+            // its handle: no member chain
+            if cur.dyn_arr.is_some() && k < ops.len() {
+                return None;
+            }
             match ops.get(k) {
                 // (a select of a struct member that is a packed struct: its bits `[w-1:0]`)
                 Some(&op @ (Sel::Index(_) | Sel::Range(..) | Sel::Part(..))) if di < cur.dims.len() || (touched && di == cur.dims.len() && cur.fields.as_ref().is_some_and(|f| !f.fields.is_empty())) => {
                     if di == cur.dims.len() {
-                        cur = Packed { dims: vec![(cur.width() - 1, 0)], signed: false, int_kind: false, fields: None, leaf: Leaf::Bits, enum_names: None, class: None, two_state: false };
+                        cur = Packed { dims: vec![(cur.width() - 1, 0)], signed: false, int_kind: false, fields: None, leaf: Leaf::Bits, enum_names: None, class: None, dyn_arr: None, two_state: false };
                         di = 0;
                     }
                     let r = cur.dims[di];
@@ -1067,7 +1079,7 @@ impl<'a> Compiler<'a> {
                         k += 1;
                         off = arith(B::Add, off, num(st.widest()));
                         let w = st.tag_bits();
-                        cur = Packed { dims: vec![(w - 1, 0)], signed: false, int_kind: false, fields: None, leaf: Leaf::Bits, enum_names: None, class: None, two_state: false };
+                        cur = Packed { dims: vec![(w - 1, 0)], signed: false, int_kind: false, fields: None, leaf: Leaf::Bits, enum_names: None, class: None, dyn_arr: None, two_state: false };
                         di = 0;
                         width = num(w);
                         touched = true;
@@ -1140,8 +1152,8 @@ impl<'a> Compiler<'a> {
         Some(Ok(Walk { expr: out, ty: if whole_chain { ty } else { None }, leaf: if whole_chain { leaf } else { Leaf::Bits }, tag_write }))
     }
 
-    /// The type of a member chain that selects a whole real, string or class handle member
-    /// of an unpacked struct.
+    /// The type of a member chain that selects a whole real, string, class handle or array
+    /// member of an unpacked struct.
     pub(crate) fn member_type(&self, e: &Expr, sid: usize) -> Option<Type> {
         if !self.sigs.has_struct_values || !matches!(&e.kind, ExprKind::Member(..) | ExprKind::Index(..)) {
             return None;
@@ -1150,6 +1162,8 @@ impl<'a> Compiler<'a> {
         match w.leaf {
             Leaf::Real => Some(Type::Real),
             Leaf::Str => Some(Type::Str),
+            // a queue, dynamic or associative array member
+            Leaf::Bits if w.ty.as_ref()?.dyn_arr.is_some() => w.ty.as_ref()?.dyn_arr.map(|(kind, elem)| Type::Dyn { kind, elem }),
             // a class handle member
             Leaf::Bits => {
                 let cn = w.ty.as_ref()?.class.as_ref()?;
@@ -1213,7 +1227,7 @@ impl<'a> Compiler<'a> {
             Sel::Part(_, w, _) => self.const_value(w, sid)?,
             _ => return None,
         };
-        Some(Packed { dims: vec![(w - 1, 0)], signed: false, int_kind: false, fields: None, leaf: Leaf::Bits, enum_names: None, class: None, two_state: false })
+        Some(Packed { dims: vec![(w - 1, 0)], signed: false, int_kind: false, fields: None, leaf: Leaf::Bits, enum_names: None, class: None, dyn_arr: None, two_state: false })
     }
 
     /// `e` with the assignment patterns at its top (or in a conditional's branches) resolved
@@ -1314,6 +1328,13 @@ impl<'a> Compiler<'a> {
                     None => format!("assignment pattern has no value for element {k} (from the left)"),
                 });
             };
+            // an array member: a new array of the value (its type in `Sigs::nested`)
+            if let Some(d) = pt.dyn_arr {
+                self.sigs.nested.push(d);
+                let id = num(self.sigs.nested.len() as i64 - 1);
+                out.push(ExprKind::SysCall("$__dynbits".into(), vec![v.clone(), id]).into());
+                continue;
+            }
             let v = self.with_target(v, Some(pt), sid)?.unwrap_or_else(|| v.clone());
             out.push(match (pt.leaf, v) {
                 (Leaf::Real, v) => ExprKind::SysCall("$realtobits".into(), vec![v]).into(),

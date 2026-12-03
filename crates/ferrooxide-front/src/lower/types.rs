@@ -286,17 +286,15 @@ impl Lower {
                             Some(e) => Some(self.expr(e)?),
                         };
                         let name = self.name(&d.name, d.loc);
-                        let mut member = StructMember { name, ty: mdt.clone(), dims: vec![], default, line: d.loc };
+                        let mut member = StructMember { name, ty: mdt.clone(), dims: vec![], heap: vec![], default, line: d.loc };
                         if !d.dims.is_empty() {
                             // an array member of an unpacked struct
                             if st.packed {
                                 return self.err(d.loc, "a member of a packed struct or union cannot be an unpacked array");
                             }
-                            let (dims, heap) = self.unpacked_dims(&d.dims, d.loc)?;
-                            if heap.is_some() {
-                                return self.unsupported(d.loc, "a queue or dynamic array as a struct member");
-                            }
+                            let (dims, heap) = self.unpacked_dims_all(&d.dims, d.loc)?;
                             member.dims = dims;
+                            member.heap = heap;
                         }
                         members.push(member);
                     }

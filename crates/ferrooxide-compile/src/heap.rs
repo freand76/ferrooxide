@@ -59,6 +59,9 @@ enum DynHome {
     /// an element of another array: `Sigs::outers[i]` (that array and the slot of the
     /// element's index or key)
     Elem(u32),
+    /// a member of an unpacked struct value: `Sigs::member_homes[i]` (the member select and
+    /// its scope); the slot holds a copy, stored back into the member
+    Member(u32),
 }
 
 impl DynArr {
@@ -293,6 +296,16 @@ impl<'a> Compiler<'a> {
             };
             return Ok(Some(DynArr { slot: self.sig(s).slot, kind, elem, home: DynHome::Sig(s) }));
         }
+        // a member of a struct: a copy of its array (other copies of the struct may hold the
+        // same handle), stored back by `dyn_done`
+        if let Some(Type::Dyn { kind, elem }) = self.member_type(e, sid) {
+            let n = self.lv_norm(e, sid).unwrap();
+            let h = self.expr(&n, sid, 64, false)?;
+            let slot = self.dyn_copy(h, kind, elem);
+            self.sigs.member_homes.push((e.clone(), sid));
+            let home = DynHome::Member(self.sigs.member_homes.len() as u32 - 1);
+            return Ok(Some(DynArr { slot, kind, elem, home }));
+        }
         let Some((b, off, kind, elem)) = self.dyn_prop(e, sid)? else { return Ok(None) };
         let h = self.handle_value(b, sid)?;
         let slot = self.tmp(64);
@@ -302,7 +315,7 @@ impl<'a> Compiler<'a> {
 
     /// After array `a` changed: wake the variable's waiters, or write the property's handle
     /// back (an empty array gets an object when it changes).
-    pub(crate) fn dyn_done(&mut self, a: &DynArr) {
+    pub(crate) fn dyn_done(&mut self, a: &DynArr) -> R<()> {
         match a.home {
             DynHome::Sig(s) => {
                 self.emit(Instr::Touch { sig: s });
@@ -318,9 +331,14 @@ impl<'a> Compiler<'a> {
                     Some(key) => self.assoc_op(AssocOp::Set, NONE, outer.slot, ix, a.slot, outer.elem, key),
                     None => self.arr_op(&outer, HeapOp::Set, NONE, ix, a.slot),
                 }
-                self.dyn_done(&outer);
+                self.dyn_done(&outer)?;
+            }
+            DynHome::Member(i) => {
+                let (e, sid) = self.sigs.member_homes[i as usize].clone();
+                self.store_value(&crate::stmt::Lhs::Expr(&e, sid), a.slot, 64, StoreMode::Blocking)?;
             }
         }
+        Ok(())
     }
 
     /// `base.m` / `base.m(args)` where `base` is an array and `m` one of its methods:
@@ -432,6 +450,9 @@ impl<'a> Compiler<'a> {
                 return Ok(Some((kind, elem)));
             }
         }
+        if let Some(Type::Dyn { kind, elem }) = self.member_type(e, sid) {
+            return Ok(Some((kind, elem)));
+        }
         Ok(self.dyn_prop(e, sid)?.map(|(_, _, k, el)| (k, el)))
     }
 
@@ -537,7 +558,7 @@ impl<'a> Compiler<'a> {
                 let d = self.tmp(elem.w);
                 let op = if m == "pop_back" { HeapOp::PopBack } else { HeapOp::PopFront };
                 self.arr_op(&arr, op, d, NONE, NONE);
-                self.dyn_done(&arr);
+                self.dyn_done(&arr)?;
                 Ok(Some((d, elem.ty())))
             }
             _ => self.err(format!("'{m}' gives no value")),
@@ -884,7 +905,7 @@ impl<'a> Compiler<'a> {
             Some(key) => self.assoc_op(AssocOp::Set, NONE, arr.slot, ix, ts, elem, key),
             None => self.arr_op(&arr, HeapOp::Set, NONE, ix, ts),
         }
-        self.dyn_done(&arr);
+        self.dyn_done(&arr)?;
         Ok(true)
     }
 
@@ -923,7 +944,7 @@ impl<'a> Compiler<'a> {
             Some(key) => self.assoc_op(AssocOp::Set, NONE, arr.slot, ix, v, elem, key),
             None => self.arr_op(&arr, HeapOp::Set, NONE, ix, v),
         }
-        self.dyn_done(&arr);
+        self.dyn_done(&arr)?;
         Ok(true)
     }
 
@@ -966,7 +987,7 @@ impl<'a> Compiler<'a> {
                 };
                 let arr = self.dyn_arr(base, sid)?.unwrap();
                 self.assoc_op(AssocOp::Delete, NONE, arr.slot, k, NONE, elem, key);
-                self.dyn_done(&arr);
+                self.dyn_done(&arr)?;
             } else {
                 // a value method called as a statement (`aa.first(k);`)
                 let arr = self.dyn_arr(base, sid)?.unwrap();
@@ -977,7 +998,7 @@ impl<'a> Compiler<'a> {
         if crate::arrmeth::ORDER.contains(&m) {
             let arr = self.dyn_arr(base, sid)?.unwrap();
             self.arr_order(&arr, m, args)?;
-            self.dyn_done(&arr);
+            self.dyn_done(&arr)?;
             return Ok(true);
         }
         let nargs = |c: &Self, n: usize| -> R<()> {
@@ -1014,7 +1035,7 @@ impl<'a> Compiler<'a> {
         };
         let arr = self.dyn_arr(base, sid)?.unwrap();
         self.arr_op(&arr, op, NONE, b, c);
-        self.dyn_done(&arr);
+        self.dyn_done(&arr)?;
         Ok(true)
     }
 
@@ -1221,7 +1242,7 @@ impl<'a> Compiler<'a> {
                 let lo = self.expr(lo, sid, 32, true)?;
                 let target = self.dyn_arr(a, sid)?.unwrap();
                 self.arr_op(&target, HeapOp::Place, NONE, lo, arr);
-                self.dyn_done(&target);
+                self.dyn_done(&target)?;
                 continue;
             }
             let n = if greedy {

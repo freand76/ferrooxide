@@ -108,6 +108,11 @@ first, time-0 processes by scope, `always_comb` after all others at time 0 (9.2.
   compiled once for their errors and dropped (block variables of an automatic one are
   automatic there too); attribute instances before module items are parsed
   (`Item::Attributes`) and their values checked to be constant.
+- Queue, dynamic and associative array members of unpacked structs (2026-12-03): a
+  member holds the array's handle; a change through the member changes a copy and stores
+  it back, so struct copies (assignments, arguments, queue elements) never share an
+  array. The UVM 1.2 examples get past `uvm_component` (now: covergroups, a base class
+  declared after its subclass).
 - Process: own test suite in three modes (no other simulator needed), parser snapshots,
   sv-tests runner with baseline, regenerated sv-tests (`make generate-tests`, Python
   requirements in a scratch venv).
@@ -119,9 +124,9 @@ machinery must not assume static targets only (A3).
 
 1. **sv-tests features, by tests won**, in this order (81 left; about 11 are not to be
    won: they need what the standard forbids or their files are missing):
-   - data types: queues, dynamic and associative arrays as members of unpacked structs
-     (4; they need a deep copy on every struct copy), a name of a block variable used
-     before its process (`sub.i`).
+   - data types: unpacked structs as associative array keys (wider than 64 bits; the
+     sv-tests one holds an associative array member), a name of a block variable used
+     before its process (`sub.i`: block scopes exist only once their process compiles).
    - interfaces: a virtual interface with parameter values, clocking signals with input
      and output skews (tnoc: elaborates, then runs out of memory in codegen).
    - randomization (~15): `rand_mode`, `constraint_mode`, `randomize(null)`, `disable
@@ -297,8 +302,10 @@ SystemVerilog data and testbench:
   (a run-time error).
 - unpacked array members of unpacked structs are laid out as packed arrays of their
   elements (`$size` & co. and `%p` see a packed array); real, string and unpacked-struct
-  elements; type keys in patterns of unpacked arrays; queues, dynamic and associative
-  arrays as members.
+  elements; type keys in patterns of unpacked arrays. Queue, dynamic and associative
+  array members: of structs and unpacked arrays (as elements); `==` of structs holding
+  them compares the arrays' handles, not their elements; a change through the member
+  copies the whole array (slow for long arrays changed often).
 - fixed-size arrays of structs as class properties; writes to a member of a
   struct property at a run-time index (`obj.s.a[i] = v`) or to a tagged union property's
   member; fixed-size arrays of queues, arrays of queues as

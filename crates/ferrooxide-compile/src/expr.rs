@@ -1892,6 +1892,14 @@ impl<'a> Compiler<'a> {
                 self.patch(ok, h);
                 self.expr(v, sid, w, s)
             }
+            // (internal: the handle of a new array of the value, for an array member in an
+            // assignment pattern; the second argument indexes its type in `Sigs::nested`)
+            "$__dynbits" => {
+                let ExprKind::Num(n) = &args[1].kind else { unreachable!() };
+                let (kind, elem) = self.sigs.nested[n.digits.parse::<usize>().unwrap()];
+                let h = self.dyn_owned(&args[0], kind, elem, sid)?;
+                Ok(self.resize(h, 64, w, false))
+            }
             // (internal: a string's handle, for a string member in an assignment pattern)
             "$__strbits" => {
                 let h = self.str_expr(&args[0], sid)?;
@@ -3272,6 +3280,8 @@ impl<'a> Compiler<'a> {
     /// The value for an assignment to a target of type `ty`, `lw` bits wide, with layout
     /// `layout` (for an assignment pattern).
     pub(crate) fn value_for(&mut self, rhs: &Expr, sid: usize, lw: u32, ty: Type, layout: Option<&Packed>) -> R<u32> {
+        // (an array member's layout is its handle's: a pattern is the array's)
+        let layout = layout.filter(|p| p.dyn_arr.is_none());
         let r = self.with_target(rhs, layout, sid)?;
         let rhs = r.as_ref().unwrap_or(rhs);
         match ty {

@@ -965,6 +965,10 @@ impl<'a> Compiler<'a> {
             }
             // `C::T`: the class typedef T of class C names (in C's scope)
             let cs = self.classes.list[self.find_class(a, sid)? as usize].scope;
+            // (a class being declared has no scope yet)
+            if cs == usize::MAX {
+                return None;
+            }
             let named = self.type_name_in(n, cs)?;
             return self.named_type_class(named, 0);
         }
