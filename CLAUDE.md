@@ -55,8 +55,10 @@ Debug: `--dump-ast`, `--dump-code`, `--stats`, `--parse-only`, `--elab-only`,
   are 0. Slots below `Program::scratch_words` are temporaries dead at every suspension
   (`ptmp` lives across waits).
 - Where IEEE leaves order open: FIFO between active wakes and the combinational settle,
-  newest waiter first (`wseq`), fork branches last to first, combinational processes first
-  at time 0.
+  newest waiter first (`wseq`), fork branches last to first. Time 0: ranked combinational
+  processes start first (an `assign` evaluates, `always @*`/`always_comb` only arm their
+  wait), then the rest in `start_order`; `always_comb`/`always_latch` bodies get their
+  9.2.2.2.2 run from `Sim::kicks`, queued to Inactive when the first active pass drains.
 - Fusion only for pure combinational processes with blocking writes to outputs nothing
   else writes.
 - Stores to forced signals take the generic path (`SignalInfo::forced` in `fast::lower`).

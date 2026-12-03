@@ -21,7 +21,9 @@
   units (`unit.rs`, `Program::units`, frames per activation, interpreted).
 - Processes with named blocks declaring variables compile first (so `blk.v` resolves);
   `proc_seq` keeps time-0 start order = source order within a scope.
-- Time-0 order: by scope (generate scopes, instances, own processes), `always_comb` last.
+- Time-0 order: ranked combinational processes first, then by scope (generate scopes,
+  instances, own processes); `always_comb` bodies run from the Inactive region (see
+  CLAUDE.md), and also on any change before that, so one can run twice at time 0.
 
 ## Next (in priority order)
 Keep UVM possible: class features per specialization and for classes declared later;
