@@ -470,7 +470,25 @@ pub(crate) struct DeclTy {
 impl<'a> Compiler<'a> {
     /// The type of declaration `d` in scope `sid`, from the type as written.
     pub(crate) fn decl_ty(&mut self, d: &Decl, sid: usize) -> R<DeclTy> {
-        self.dt_decl_ty(&d.ty, d.is_net, sid)
+        let net = d.is_net || self.nettype_of(&d.ty, sid)?;
+        self.dt_decl_ty(&d.ty, net, sid)
+    }
+
+    /// Data type `dt` names a user-defined nettype (IEEE 1800-2017 6.6.7): a declaration of
+    /// it is a net of the nettype's data type, with one driver only.
+    pub(crate) fn nettype_of(&self, dt: &DataType, sid: usize) -> R<bool> {
+        let TypeKind::Named { scope, name } = &dt.kind else { return Ok(false) };
+        if !dt.packed.is_empty() || dt.signed.is_some() {
+            return Ok(false);
+        }
+        match self.find_type_name(scope.as_deref(), name, sid) {
+            Some(Named::Typedef(td, _)) => match td.nettype {
+                Some(true) => self.err("a net of a nettype with a resolution function is not supported"),
+                Some(false) => Ok(true),
+                None => Ok(false),
+            },
+            _ => Ok(false),
+        }
     }
 
     /// The declaration type of data type `dt` (of a net: `net`) in scope `sid`.

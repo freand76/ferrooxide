@@ -31,8 +31,6 @@ pub(crate) struct Lower {
     file: String,
     timescale: Option<(i32, i32)>,
     default_nettype: Option<String>,
-    /// user-defined nettypes: name -> (data type, has a resolution function)
-    nettypes: HashMap<String, (t::DataType, bool)>,
     /// the lowering's own type of each associative array key type (by the key's address;
     /// the key is kept alive here): for the members and methods of a `foreach` loop
     /// variable of a struct, class or enum key (until the lowering's variable table goes)
@@ -195,7 +193,6 @@ impl Lower {
             file: String::new(),
             timescale: None,
             default_nettype: None,
-            nettypes: HashMap::new(),
             unconnected_drive: None,
             unnamed: 0,
             types: HashMap::new(),

@@ -325,6 +325,9 @@ pub struct Typedef {
     /// a queue, dynamic or associative array type (then `dims` is empty), and the kinds of
     /// its elements' own (`typedef int q_t[$][$]`)
     pub heap: Vec<HeapKind>,
+    /// a nettype (`nettype T name;`, IEEE 1800-2017 6.6.7): a declaration of its name is a
+    /// net of type T; Some(whether it has a resolution function)
+    pub nettype: Option<bool>,
     pub line: Loc,
 }
 

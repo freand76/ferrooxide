@@ -9,20 +9,6 @@ use crate::syntax::tree as t;
 use crate::Result;
 
 impl Lower {
-    /// A net of user-defined nettype `u` (IEEE 1800-2017 6.6.7): a net of its data type; one
-    /// without a resolution function takes one driver only.
-    fn nettype_net(&mut self, u: &t::Name, strength: Option<&t::Strength>, delay: Option<&t::Delay>, loc: t::Loc) -> Result<Decl> {
-        let Some((ty, resolve)) = self.nettypes.get(&u.name).cloned().filter(|_| u.scopes.is_empty()) else {
-            return self.unsupported(loc, "a net of a nettype from another scope");
-        };
-        if resolve {
-            return self.unsupported(loc, "a net of a nettype with a resolution function");
-        }
-        let mut d = self.decl_head(None, Some(t::NetTypeKw::Wire), false, &ty, strength, delay, loc)?;
-        d.single = true;
-        Ok(d)
-    }
-
     /// A list of items in source order (`rest` of each is what follows it in the scope).
     pub(crate) fn item_list(&mut self, v: &[&t::Item], out: &mut Vec<Item>) -> Result<()> {
         for (k, it) in v.iter().enumerate() {
@@ -259,7 +245,11 @@ impl Lower {
                 if resolve.is_none() {
                     self.decl_head(None, Some(t::NetTypeKw::Wire), false, ty, None, None, *loc)?;
                 }
-                self.nettypes.insert(name.clone(), (ty.clone(), resolve.is_some()));
+                // (a type name: its declarations are the compiler's nets)
+                let name = self.name(name, *loc);
+                let dt = self.data_type_req(ty)?;
+                items.push(Item::Typedef(std::rc::Rc::new(Typedef { name: name.clone(), ty: dt, dims: vec![], heap: vec![], nettype: Some(resolve.is_some()), line: *loc })));
+                self.types.insert(name, std::rc::Rc::new(super::types::TypeName::default()));
             }
             t::Item::Net(n) => {
                 let mut d = match (&n.user, n.net) {
@@ -267,7 +257,8 @@ impl Lower {
                         if !matches!(n.ty.kind, t::TypeKind::Implicit) || !n.ty.packed.is_empty() {
                             return self.err(n.loc, "a net of a user-defined nettype takes no data type of its own");
                         }
-                        self.nettype_net(u, n.strength.as_ref(), n.delay.as_ref(), n.loc)?
+                        let ty = t::DataType { kind: t::TypeKind::Named(Box::new(u.clone())), signed: None, packed: vec![], loc: n.loc };
+                        self.decl_head(None, Some(t::NetTypeKw::Wire), false, &ty, n.strength.as_ref(), n.delay.as_ref(), n.loc)?
                     }
                     (None, Some(k)) => {
                         let mut d = self.decl_head(None, n.net, false, &n.ty, n.strength.as_ref(), n.delay.as_ref(), n.loc)?;
@@ -282,13 +273,6 @@ impl Lower {
                 if d.names.iter().any(|x| x.heap.is_some()) {
                     return self.err(n.loc, "a net cannot be of a class, dynamic array, queue or associative array type");
                 }
-                items.push(Item::Decl(d));
-            }
-            // a net of a user-defined nettype (`my_net x;` reads as a variable of a type name)
-            t::Item::Var(v) if !v.var && !v.const_ && v.lifetime.is_none() && matches!(&v.ty.kind, t::TypeKind::Named(n) if n.scopes.is_empty() && v.ty.packed.is_empty() && self.nettypes.contains_key(&n.name)) => {
-                let t::TypeKind::Named(u) = &v.ty.kind else { unreachable!() };
-                let mut d = self.nettype_net(u, None, None, v.loc)?;
-                d.names = self.declarators(&v.decls)?;
                 items.push(Item::Decl(d));
             }
             t::Item::Var(v) => {

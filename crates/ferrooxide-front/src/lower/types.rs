@@ -477,7 +477,7 @@ impl Lower {
             t::Typedef::IfaceType { iface, ty, name, loc } => {
                 let name = self.name(name, *loc);
                 let dt = DataType::of(TypeKind::IfaceMember { port: iface.clone(), name: ty.clone() }, *loc);
-                self.new_typedefs.push(Rc::new(Typedef { name: name.clone(), ty: dt, dims: vec![], heap: vec![], line: *loc }));
+                self.new_typedefs.push(Rc::new(Typedef { name: name.clone(), ty: dt, dims: vec![], heap: vec![], nettype: None, line: *loc }));
                 self.types.insert(name, Rc::new(TypeName::default()));
                 Ok(())
             }
@@ -497,7 +497,7 @@ impl Lower {
                     super::set_enum_type_name(&e.names, name);
                 }
                 let name = self.name(name, *loc);
-                let mut item = Typedef { name: name.clone(), ty: dt, dims: vec![], heap: vec![], line: *loc };
+                let mut item = Typedef { name: name.clone(), ty: dt, dims: vec![], heap: vec![], nettype: None, line: *loc };
                 let (_, heaps) = self.unpacked_dims_all(dims, *loc)?;
                 if !heaps.is_empty() {
                     item.heap = heaps;

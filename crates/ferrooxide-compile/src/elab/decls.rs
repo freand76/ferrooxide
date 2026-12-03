@@ -120,6 +120,12 @@ impl<'a> Compiler<'a> {
                 if d.genvar {
                     continue;
                 }
+                // (a net of a user-defined nettype: one driver only; a real-valued net of a
+                // real nettype)
+                self.line = d.line;
+                let nettype = self.nettype_of(&d.ty, sid)?;
+                let real_net = d.real_net || (nettype && matches!(self.resolve_dt(&d.ty, sid)?.ty, crate::types::Type::Real));
+                let single = d.single || nettype;
                 // (`input a;`: a scalar port, without a type of its own)
                 let plain = d.ty.packed.is_empty() && matches!(d.ty.kind, TypeKind::Implicit | TypeKind::Int(IntKw::Logic | IntKw::Reg));
                 let scalar_port = d.dir.is_some() && plain;
@@ -136,8 +142,8 @@ impl<'a> Compiler<'a> {
                             if d.net != NetType::Wire {
                                 mg.net = d.net;
                             }
-                            mg.real_net |= d.real_net;
-                            mg.single |= d.single;
+                            mg.real_net |= real_net;
+                            mg.single |= single;
                             mg.interconnect |= d.interconnect;
                             if d.strength.is_some() {
                                 mg.strength = d.strength;
@@ -164,7 +170,7 @@ impl<'a> Compiler<'a> {
                                     dir: d.dir,
                                     kind: NetKind::Wire,
                                     net: d.net,
-                                    real_net: d.real_net,
+                                    real_net,
                                     strength: d.strength,
                                     delay: d.delay.as_ref(),
                                     decls: vec![d],
@@ -181,7 +187,7 @@ impl<'a> Compiler<'a> {
                                     scalar_port,
                                     vec_line,
                                     konst: d.konst,
-                                    single: d.single,
+                                    single,
                                     interconnect: d.interconnect,
                                 },
                             );

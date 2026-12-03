@@ -359,6 +359,11 @@ machinery must not assume static targets only (A3).
       interface instance array as large element by element, and an interface array port
       a part of an interface array (`arr[m:l]`). tnoc now elaborates, then runs out of
       memory inlining its nested function calls in codegen (not looked into yet).
+      Nettypes DONE 2026-12-03: a nettype is a typedef with `Typedef::nettype`; the
+      compiler makes a declaration of it a net with one driver (`nettype_of`), so nettypes
+      of packages and imports work. Kept in the lowering, as source-order facts and not
+      lookups: the genvar checks (a loop variable declared as a genvar before, not reused
+      by a nested loop) and the modport names an interface declares. R4 is done.
 
 2. **sv-tests features, by tests won**, in this order (84 left; about 11 are not to be
    won: they need what the standard forbids or their files are missing):
