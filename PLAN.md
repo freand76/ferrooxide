@@ -279,8 +279,10 @@ machinery must not assume static targets only (A3).
       `ClassNames` DONE 2026-12-03: `C::T` and `C #(..)::x` as a type or a constant are the
       compiler's (`names.rs`: `spec_member_value`, `class_type_member`, from the types the
       class and its bases declare; `$bits(C #(4)::T)` read as an expression now works); the
-      lowering keeps only which names are classes. Left: `extern_bodies` (still matched in
-      the lowering, which lowers each body in its class).
+      lowering keeps only which names are classes. Kept in the lowering: `extern_bodies`,
+      the out-of-class bodies `C::f` matched to their prototypes by the class name as
+      written among the items of the same scope (a syntactic merge, not a lookup; moving it
+      would make the compiler rebuild the class declarations it borrows).
       Dotted names DONE 2026-12-02: the compiler gives `a.b.c`, `a.b.f(..)` and `C::x`
       their meaning (`names.rs`: members of a variable or struct parameter from the
       longest prefix that is one, methods of handles and enum values, static properties;
@@ -311,8 +313,8 @@ machinery must not assume static targets only (A3).
       of the blocks and subroutines around them (`Item::SpecUse`,
       `ClassDecl::spec_uses`): the compiler makes them before code is compiled, so that
       virtual calls see them; this goes when virtual calls dispatch through tables (A3
-      (2)). Left: `despec` keeps one name per class (`C#()`) for the lowering's own
-      tables; it goes with them.
+      (2)). `despec` DONE 2026-12-03: the lowering's `C#()` names are gone (a type
+      `C #(..)` is a class to its tables directly).
    9. **Packages and `$unit`.** Packages are compiler scopes read from `Item::Package`
       (no `pkg_modules`), `$unit` is one scope that modules import (no copies of
       `unit_items` into each module); imports, exports and the 26.3 wildcard rule

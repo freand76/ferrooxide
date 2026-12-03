@@ -36,11 +36,12 @@ pub(crate) struct Lower {
     unconnected_drive: Option<bool>,
     /// counter for names of unnamed instances (per file)
     unnamed: u32,
-    /// typedefs in scope (file scope and packages carry over to the next file)
+    /// the kinds of the type names in scope (forward typedefs; file scope and packages carry
+    /// over to the next file)
     types: HashMap<String, Rc<types::TypeName>>,
-    /// declared names of the current module with their type and unpacked dimensions
+    /// the variables declared in the current module (names that are keywords elsewhere:
+    /// `new`, `string`)
     vars: HashSet<String>,
-    /// the data type of the declaration being lowered
     /// the declaration being lowered declares variables (`declare_var`)
     decl_var: bool,
     /// the specializations named in the module, package or class being lowered
@@ -50,12 +51,11 @@ pub(crate) struct Lower {
     pub(crate) local_typedefs: Vec<Rc<Typedef>>,
     /// a counter for names the lowering makes
     pub(crate) spec_count: usize,
-    /// the lowering's names of specializations (`C#()`, `despec`): (name, class)
     /// typedefs lowered ahead of their place for a forward declaration (node addresses)
     early: HashSet<usize>,
     /// the typedefs `typedef` lowered, for its caller to put in the scope's items
     new_typedefs: Vec<Rc<Typedef>>,
-    /// items at file scope ($unit): added to every module that follows
+    /// parameters and typedefs at file scope (in the `$unit` module)
     unit_items: Vec<Item>,
     /// variables, functions and tasks at file scope (in the `$unit` module) and the types
     unit_vars: Vec<Item>,
@@ -89,10 +89,8 @@ pub(crate) struct Lower {
     in_program: bool,
     /// the module being lowered has a parameter port list: its own parameters are local
     body_params_local: bool,
-    /// classes declared so far: the names their methods reach through `this`
-    /// the classes the lowering knows (with a serial number, new for each declaration)
-    classes: HashMap<String, u32>,
-    class_serial: u32,
+    /// the classes declared so far in the scopes being lowered
+    classes: HashSet<String>,
     /// out-of-class bodies (`function C::f ... endfunction`) of the class being lowered, by
     /// method name, and the bodies merged into their prototypes (name, line)
     extern_bodies: HashMap<String, t::Subroutine>,
@@ -224,8 +222,7 @@ impl Lower {
             default_automatic: false,
             in_program: false,
             body_params_local: false,
-            classes: HashMap::new(),
-            class_serial: 0,
+            classes: HashSet::new(),
             extern_bodies: HashMap::new(),
             extern_cbodies: HashMap::new(),
             extern_done: HashSet::new(),

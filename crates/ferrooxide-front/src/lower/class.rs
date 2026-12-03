@@ -16,8 +16,7 @@ use std::rc::Rc;
 impl Lower {
     /// Notes `name` as a class (`Lower::classes`, a new serial number each time).
     fn note_class(&mut self, name: &str) {
-        self.class_serial += 1;
-        self.classes.insert(name.to_string(), self.class_serial);
+        self.classes.insert(name.to_string());
     }
 
     /// A name class `class` declares: an error when it declares it already.
@@ -82,28 +81,6 @@ impl Lower {
         })
     }
 
-    /// `n` with the parameter values of a parameterized class (`C #(..)`, `C #(..)::T`,
-    /// `P::C #(..)`) replaced by the lowering's name for the class's specializations (`C#()`,
-    /// for its own tables: it never reaches the compiler, which makes the specializations
-    /// from the names as written); `n` itself where it has none.
-    pub(crate) fn despec(&mut self, n: &t::Name, loc: t::Loc) -> Result<t::Name> {
-        if n.params.is_some() {
-            if n.scopes.iter().any(|s| s.params.is_some()) || n.scopes.len() > 1 {
-                return self.unsupported(loc, "this parameterized class name");
-            }
-            let cref = self.spec_class(n.scopes.first().map(|s| s.name.as_str()), &n.name, n.params.as_deref().unwrap_or(&[]))?;
-            let spec = self.spec_marker(&cref.name);
-            return Ok(t::Name { scopes: vec![], name: spec, params: None, loc: n.loc });
-        }
-        if let Some((cref, more)) = self.spec_scope(n, loc)? {
-            let spec = self.spec_marker(&cref.name);
-            let mut scopes = vec![t::NamePart { name: spec, params: None }];
-            scopes.extend(more.iter().cloned());
-            return Ok(t::Name { scopes, name: n.name.clone(), params: None, loc: n.loc });
-        }
-        Ok(n.clone())
-    }
-
     /// The specialization `n`'s scopes start with (`C #(..)::x`, `P::C #(..)::x`,
     /// `C #(..)::T::x`): the class as written and the scopes after it.
     pub(crate) fn spec_scope<'n>(&mut self, n: &'n t::Name, loc: t::Loc) -> Result<Option<(ClassRef, &'n [t::NamePart])>> {
@@ -138,20 +115,6 @@ impl Lower {
         let cref = ClassRef { name: full, args: Some(Rc::new(conns)), path: vec![] };
         self.specs.push(SpecUse { class: cref.clone(), typedefs: self.local_typedefs.clone() });
         Ok(cref)
-    }
-
-    /// The lowering's name for the specializations of class `full` (`C#()`), a class name
-    /// of its own tables only.
-    fn spec_marker(&mut self, full: &str) -> String {
-        let spec = format!("{full}#()");
-        // (the tables are restored after a module, package or class)
-        if !self.classes.contains_key(&spec) {
-            self.note_class(&spec);
-        }
-        if !self.types.contains_key(&spec) {
-            self.types.insert(spec.clone(), Self::class_type());
-        }
-        spec
     }
 
     /// Parameter value `e` of a specialization, as written (a type is resolved where it is
@@ -541,10 +504,12 @@ impl Lower {
     /// The class `n` names (`B`, `B #(..)`, `P::B`) as a base or interface class: its name
     /// for the compiler.
     fn class_ref(&mut self, n: &t::Name, loc: t::Loc, what: &str) -> Result<String> {
-        // `B #(..)`: a specialization (in the class's scope)
-        let n = &self.despec(n, loc)?;
-        if n.scopes.len() > 1 {
+        if n.scopes.len() > 1 || n.scopes.iter().any(|s| s.params.is_some()) {
             return self.unsupported(loc, &format!("this {what}"));
+        }
+        // `B #(..)`: a specialization (made in the class's scope)
+        if let Some(args) = &n.params {
+            self.spec_class(n.scopes.first().map(|s| s.name.as_str()), &n.name, args)?;
         }
         // `P::B`: a class of package P (named `P::B` for the compiler, which reports a name
         // that is no class)

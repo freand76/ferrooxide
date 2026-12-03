@@ -166,7 +166,7 @@ impl Lower {
                     return Ok(());
                 }
                 // a base class declared later in this scope (`typedef class B;`): lowered first
-                if let Some((b, _)) = c.extends.as_ref().filter(|(b, _)| b.scopes.is_empty() && !self.classes.contains_key(&b.name)) {
+                if let Some((b, _)) = c.extends.as_ref().filter(|(b, _)| b.scopes.is_empty() && !self.classes.contains(&b.name)) {
                     if let Some(pos) = rest.iter().position(|it| matches!(it, t::Item::Class(x) if x.name == b.name)) {
                         if let t::Item::Class(bc) = rest[pos] {
                             self.module_item(rest[pos], &rest[pos + 1..], items)?;

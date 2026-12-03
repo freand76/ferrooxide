@@ -366,29 +366,27 @@ impl Lower {
                 // specialization)
                 let spec = match (&n.params, n.scopes.as_slice()) {
                     (Some(args), [] | [t::NamePart { params: None, .. }]) => {
-                        let mut v = Vec::new();
-                        for a in args {
-                            v.push(self.spec_conn(a)?);
-                        }
-                        Some(TypeKind::Spec { scope: n.scopes.first().map(|s| s.name.clone()), name: n.name.clone(), args: Rc::new(v) })
+                        let pkg = n.scopes.first().map(|s| s.name.as_str());
+                        let cref = self.spec_class(pkg, &n.name, args)?;
+                        let args = cref.args.expect("a specialization");
+                        Some((TypeKind::Spec { scope: pkg.map(String::from), name: n.name.clone(), args }, TypeName::class()))
                     }
                     (None, _) => match self.spec_scope(n, ty.loc)? {
-                        Some((class, [])) => Some(TypeKind::SpecMember { class, name: n.name.clone() }),
+                        Some((class, [])) => Some((TypeKind::SpecMember { class, name: n.name.clone() }, TypeName::default())),
                         Some(_) => return self.unsupported(ty.loc, "a type name with more than one scope"),
                         None => None,
                     },
-                    _ => None,
-                };
-                let n = &self.despec(n, ty.loc)?;
-                if n.scopes.len() > 1 {
-                    return self.unsupported(ty.loc, "a type name with more than one scope");
-                }
-                let named = |packed: Vec<Range>| {
-                    let kind = spec.clone().unwrap_or_else(|| TypeKind::Named { scope: n.scopes.first().map(|s| s.name.clone()), name: n.name.clone() });
-                    DataType { kind, signed: ty.signed, packed, line: ty.loc }
+                    _ => return self.unsupported(ty.loc, "this parameterized class name"),
                 };
                 // dimensions after a type name are outer to the type's own
                 let outer = self.packed_dims(&ty.packed, ty.loc)?;
+                if let Some((kind, t)) = spec {
+                    return Ok(Some((DataType { kind, signed: ty.signed, packed: outer, line: ty.loc }, t)));
+                }
+                if n.scopes.len() > 1 {
+                    return self.unsupported(ty.loc, "a type name with more than one scope");
+                }
+                let named = |packed: Vec<Range>| DataType { kind: TypeKind::Named { scope: n.scopes.first().map(|s| s.name.clone()), name: n.name.clone() }, signed: ty.signed, packed, line: ty.loc };
                 // (`C::T` of a class: the compiler's)
                 if let Some(s) = n.scopes.first() {
                     // `pkg::T`: the package's type becomes visible here (inside `pkg` itself, its
