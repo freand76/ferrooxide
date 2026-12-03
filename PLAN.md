@@ -268,8 +268,14 @@ machinery must not assume static targets only (A3).
       (`class_member_ro`), checks 8.25.1 (a parameterized class's name needs parameter
       values outside it; inside, it is the own specialization: `own_class`), and names
       static properties used as variables (`C::q.size()`, `foreach (C::a[i])`) by their
-      variables (`statics_stmt`). Left: the lowering's `ClassNames` (type names, constants,
-      interface class conflicts, pure constraints), `in_class`, `extern_bodies`.
+      variables (`statics_stmt`).
+      Class checks DONE 2026-12-03: name conflicts of interface classes (8.26.6), pure
+      constraints left (18.5.2, `ClassDecl::pure_constraints`) and the kind of base and
+      interface classes are the compiler's; a bare `randomize()` outside a class is
+      `std::randomize()` there; `C::T` of a type parameter is the compiler's, with the
+      8.25.1 check for type names (`check_class_prefix`). `in_class` is gone. Left: the
+      lowering's `ClassNames` keeps type names only (with its `types` table, slices 9/10);
+      `extern_bodies` (the bodies are lowered in their class for its type names).
       Dotted names DONE 2026-12-02: the compiler gives `a.b.c`, `a.b.f(..)` and `C::x`
       their meaning (`names.rs`: members of a variable or struct parameter from the
       longest prefix that is one, methods of handles and enum values, static properties;

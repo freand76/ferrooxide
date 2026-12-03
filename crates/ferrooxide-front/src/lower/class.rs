@@ -14,30 +14,16 @@ use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 
 /// The names of a class (with those of its base classes) the lowering needs for its own
-/// tables: types, constants, name conflicts of interface classes and pure constraints
-/// (`C::x` of a member is the compiler's, `ExprKind::ClassMember`).
+/// tables: its types (`C::x` of a member is the compiler's, `ExprKind::ClassMember`).
 #[derive(Debug, Default, Clone)]
 pub(crate) struct ClassNames {
     /// typedefs declared in the class (`C::T`)
     pub types: HashMap<String, Rc<TypeName>>,
-    /// parameters and enum constants declared in the class (`C::P`, `obj.P`)
-    pub consts: HashSet<String>,
     /// type parameters of the class and its base classes (types in a derived class too)
     pub type_params: HashMap<String, Rc<TypeName>>,
     /// a class declared later (`typedef class C;`) or a specialization of one: its names
     /// are not known yet
     pub later: bool,
-    /// a parameterized class (not a specialization of one): outside the class, `C::x`
-    /// needs parameter values (`C #(..)::x`)
-    pub parameterized: bool,
-    /// an interface class
-    pub interface: bool,
-    /// the pure constraints (IEEE 1800-2017 18.5.2) of the class and its base classes that
-    /// no class overrides yet
-    pub pure_constraints: HashSet<String>,
-    /// the types, parameters and constants of the class (also inherited ones) -> the class
-    /// declaring them (name conflicts of interface classes, IEEE 1800-2017 8.26.6)
-    pub origins: HashMap<String, String>,
 }
 
 impl Lower {
@@ -50,10 +36,9 @@ impl Lower {
     }
 
     /// The constants of enum type `e` declared in class `class`: names of its own.
-    fn own_enum(&self, own: &mut HashSet<String>, e: &EnumType, names: &mut ClassNames, class: &str) -> Result<()> {
+    fn own_enum(&self, own: &mut HashSet<String>, e: &EnumType, class: &str) -> Result<()> {
         for it in &e.items {
             self.own_name(own, &it.name, it.line, class)?;
-            names.origins.insert(it.name.clone(), class.to_string());
         }
         Ok(())
     }
@@ -102,7 +87,7 @@ impl Lower {
         }
         let saved_later = std::mem::replace(&mut self.later_typedefs, later);
         let saved_bodies = std::mem::replace(&mut self.extern_bodies, bodies);
-        let r = self.class_decl_inner(c);
+        let r = self.class_decl_body(c);
         self.extern_bodies = saved_bodies;
         self.later_typedefs = saved_later;
         self.extern_cbodies = saved_cbodies;
@@ -187,9 +172,7 @@ impl Lower {
         let spec = format!("{full}#()");
         // (the tables are restored after a module, package or class)
         if !self.classes.contains_key(&spec) {
-            let mut names = (*names).clone();
-            names.parameterized = false;
-            self.classes.insert(spec.clone(), Rc::new(names));
+            self.classes.insert(spec.clone(), names);
         }
         if !self.spec_of.iter().any(|(s, _)| *s == spec) {
             self.spec_of.push((spec.clone(), full.to_string()));
@@ -227,17 +210,10 @@ impl Lower {
         })
     }
 
-    fn class_decl_inner(&mut self, c: &t::ClassDecl) -> Result<ClassDecl> {
-        let saved = self.in_class.replace(c.name.clone());
-        let r = self.class_decl_body(c);
-        self.in_class = saved;
-        r
-    }
-
     fn class_decl_body(&mut self, c: &t::ClassDecl) -> Result<ClassDecl> {
         let line = c.loc;
         let name = self.name(&c.name, c.loc);
-        let mut names = ClassNames { interface: c.interface, ..Default::default() };
+        let mut names = ClassNames::default();
         // the class is a type from here on (also inside itself)
         self.types.insert(name.clone(), Self::class_type(&name));
         // (the class's parameters and typedefs, and those of its base class, stay inside)
@@ -245,20 +221,16 @@ impl Lower {
         // the parameter ports: constants of the class (`C::P`), type parameters
         let mut params = Vec::new();
         let mut own: HashSet<String> = HashSet::new();
-        names.parameterized = c.params.is_some();
         if let Some(ps) = &c.params {
             self.param_ports(ps, &mut params)?;
             for p in &params {
                 // (the constants of an enum type written in a parameter's type)
                 for (n, l) in p.enum_names() {
                     self.own_name(&mut own, &n, l, &name)?;
-                    names.consts.insert(n.clone());
-                    names.origins.insert(n, name.clone());
                 }
                 match p {
                     Item::Param(p) => {
                         self.own_name(&mut own, &p.name, p.line, &name)?;
-                        names.consts.insert(p.name.clone());
                     }
                     Item::TypeParam { name: n, line, .. } => {
                         self.own_name(&mut own, n, *line, &name)?;
@@ -267,9 +239,6 @@ impl Lower {
                         }
                     }
                     _ => {}
-                }
-                if let Item::Param(ParamDecl { name: n, .. }) | Item::TypeParam { name: n, .. } = p {
-                    names.origins.insert(n.clone(), name.clone());
                 }
             }
         }
@@ -284,9 +253,6 @@ impl Lower {
         }
         iface_refs.extend(c.implements.iter());
         let mut interfaces = Vec::new();
-        // (a type, parameter or constant name -> the class declaring it, from one interface)
-        let mut inherited: HashMap<String, (String, String)> = HashMap::new();
-        let mut conflicts: Vec<(String, String, String)> = Vec::new();
         for n in iface_refs {
             let (b, mut bname) = self.class_ref(n, c.loc, "interface class")?;
             let mut params = None;
@@ -298,26 +264,10 @@ impl Lower {
                 params = Some(Rc::new(v));
                 bname = n.scopes.iter().map(|s| s.name.as_str()).chain([n.name.as_str()]).collect::<Vec<_>>().join("::");
             }
-            if !b.interface {
-                let what = if c.interface { "extends" } else { "implements" };
-                return self.err(c.loc, format!("class '{name}' {what} '{}', which is not an interface class", n.name));
-            }
             if c.interface {
-                for (k, o) in &b.origins {
-                    match inherited.get(k) {
-                        Some((o2, from)) if o2 != o => conflicts.push((k.clone(), from.clone(), bname.clone())),
-                        _ => {
-                            inherited.insert(k.clone(), (o.clone(), bname.clone()));
-                        }
-                    }
-                }
                 names.types.extend(b.types.iter().map(|(k, v)| (k.clone(), v.clone())));
-                names.consts.extend(b.consts.iter().cloned());
             }
             interfaces.push((bname, params));
-        }
-        for (k, (o, _)) in inherited {
-            names.origins.entry(k).or_insert(o);
         }
         // (after the parameter ports: `extends B #(T)` may use them)
         let mut base_params = None;
@@ -334,13 +284,7 @@ impl Lower {
                     base_params = Some(Rc::new(v));
                     bname = n.scopes.iter().map(|s| s.name.as_str()).chain([n.name.as_str()]).collect::<Vec<_>>().join("::");
                 }
-                if b.interface {
-                    return self.err(c.loc, format!("class '{name}' extends interface class '{}' (a class implements it)", n.name));
-                }
-                names.origins.extend(b.origins.iter().map(|(k, v)| (k.clone(), v.clone())));
-                names.pure_constraints.extend(b.pure_constraints.iter().cloned());
                 names.types.extend(b.types.iter().map(|(k, v)| (k.clone(), v.clone())));
-                names.consts.extend(b.consts.iter().cloned());
                 // (the base's type parameters, unless the class has its own of that name)
                 for (k, v) in &b.type_params {
                     if !names.type_params.contains_key(k) {
@@ -420,28 +364,25 @@ impl Lower {
                         Item::Typedef(td) => typedefs.push(td),
                         Item::Param(p) => {
                             for e in enums.drain(..) {
-                                self.own_enum(&mut own, &e, &mut names, &name)?;
+                                self.own_enum(&mut own, &e, &name)?;
                                 consts.push(LocalConst::Enum(e));
                             }
                             self.own_name(&mut own, &p.name, p.line, &name)?;
-                            names.origins.insert(p.name.clone(), name.clone());
                             consts.push(LocalConst::Param(p))
                         }
                         _ => return self.unsupported(super::item_loc(i), &format!("{} in a class", super::item_what(i))),
                     }
                 }
                 for e in enums {
-                    self.own_enum(&mut own, &e, &mut names, &name)?;
+                    self.own_enum(&mut own, &e, &name)?;
                     consts.push(LocalConst::Enum(e));
                 }
                 if let t::Item::Typedef(t::Typedef::Type { name: n, loc, .. }) = i {
                     self.own_name(&mut own, n, *loc, &name)?;
-                    names.origins.insert(n.clone(), name.clone());
                 }
                 if let t::Item::Param(t::ParamDecl { kind: t::ParamKind::Type { assigns }, .. }) = i {
                     for (n, _, loc) in assigns {
                         self.own_name(&mut own, n, *loc, &name)?;
-                        names.origins.insert(n.clone(), name.clone());
                     }
                 }
                 for (k, t) in &self.types {
@@ -466,7 +407,7 @@ impl Lower {
             let mut d = self.decl_head(None, None, v.var, &v.ty, None, None, v.loc)?;
             // an enum type declared here: its constants belong to the class
             for e in d.ty.enums_vec() {
-                self.own_enum(&mut own, &e, &mut names, &name)?;
+                self.own_enum(&mut own, &e, &name)?;
                 consts.push(LocalConst::Enum(e));
             }
             d.names = self.declarators(&v.decls)?;
@@ -489,10 +430,6 @@ impl Lower {
                 }
             }
             props.push(d);
-        }
-        // a name two interfaces give differently needs a declaration of the class's own
-        if let Some((k, a, b)) = conflicts.iter().find(|x| !own.contains(&x.0)) {
-            return self.err(c.loc, format!("'{k}' of interface classes '{a}' and '{b}' conflict; interface class '{name}' must declare its own '{k}'"));
         }
         let mut virtuals = Vec::new();
         let mut static_methods = Vec::new();
@@ -521,37 +458,25 @@ impl Lower {
                 }
             }
         }
-        names.consts.extend(consts.iter().flat_map(LocalConst::names));
-        // pure constraints: declared in a virtual class, overridden by a constraint of that
-        // name in a derived class; a class that is not virtual has none left
+        // pure constraints: declared in a virtual class (the compiler checks that a class
+        // that is not virtual overrides those of its base classes)
+        let mut pure_constraints = Vec::new();
         for it in &c.items {
             if let t::ClassItem::Constraint(k) = it {
                 if k.quals.contains(&Kw::Pure) {
                     if !c.virtual_ {
                         return self.err(k.loc, format!("pure constraint '{}' must be in a virtual class", k.name.name));
                     }
-                    names.pure_constraints.insert(k.name.name.clone());
-                } else {
-                    names.pure_constraints.remove(&k.name.name);
+                    pure_constraints.push(k.name.name.clone());
                 }
-            }
-        }
-        if !c.virtual_ {
-            let mut left: Vec<&String> = names.pure_constraints.iter().collect();
-            left.sort();
-            if let Some(k) = left.first() {
-                return self.err(c.loc, format!("class '{name}' does not override pure constraint '{k}'"));
             }
         }
         // (the class's names are known before its methods, which may call each other)
         let names = Rc::new(names);
         self.classes.insert(name.clone(), names.clone());
         // specializations made before (of a forward declaration) know its names now
-        let mut sn = (*names).clone();
-        sn.parameterized = false;
-        let sn = Rc::new(sn);
         for (s, _) in self.spec_of.iter().filter(|(_, g)| *g == name) {
-            self.classes.insert(s.clone(), sn.clone());
+            self.classes.insert(s.clone(), names.clone());
         }
         let mut methods = Vec::new();
         let mut constraints = Vec::new();
@@ -668,6 +593,7 @@ impl Lower {
             hidden,
             rand: rands,
             constraints,
+            pure_constraints,
             line,
         })
     }

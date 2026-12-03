@@ -181,7 +181,8 @@ impl<'a> Compiler<'a> {
     pub(crate) fn randomize(&mut self, e: &Expr, sid: usize) -> R<u32> {
         let ExprKind::Randomize { obj, vars, with, std, only } = &e.kind else { unreachable!() };
         let res = self.tmp(32);
-        if *std {
+        // (a bare `randomize()` outside a class randomizes variables)
+        if *std || (obj.is_none() && self.class_of_scope(sid).is_none()) {
             let items: Vec<Item> = with.iter().flatten().map(|it| Item { it: it.clone(), sid }).collect();
             let mut rv = Vec::new();
             for v in vars {

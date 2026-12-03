@@ -44,6 +44,7 @@ impl<'a> Compiler<'a> {
                 methods: vec![],
                 virtuals: vec![],
                 pures: vec![],
+                pure_constraints: vec![],
                 statics: vec![],
                 abstract_: true,
                 hidden: vec![],

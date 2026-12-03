@@ -32,8 +32,8 @@ impl Lower {
     /// `std::randomize(...)`.
     pub(crate) fn randomize(&mut self, func: &t::Expr, args: &[t::Arg], with_: Option<&t::With>, loc: t::Loc) -> Result<Expr> {
         let form = Self::randomize_form(func).unwrap();
-        // (a bare call in a class is of `this`; elsewhere it randomizes variables)
-        let std = form == RandForm::Std || (form == RandForm::Bare && self.in_class.is_none());
+        // (a bare call is of `this` in a class, elsewhere of variables: the compiler's)
+        let std = form == RandForm::Std;
         let obj = match &func.kind {
             t::ExprKind::Member(o, _) => Some(Box::new(self.expr(o)?)),
             _ => None,

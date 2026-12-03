@@ -401,14 +401,13 @@ impl Lower {
                         }
                         return Ok(Some((named(vec![]), (*t).clone())));
                     }
-                    // `C::T` in class C (an out-of-body method): a type parameter of C
-                    if self.in_class.as_deref() == Some(s.name.as_str()) {
-                        if let Some(t) = self.classes.get(&s.name).and_then(|c| c.type_params.get(&n.name)).cloned() {
-                            if !ty.packed.is_empty() {
-                                return self.unsupported(ty.loc, "packed dimensions after a type parameter of a class");
-                            }
-                            return Ok(Some((named(vec![]), (*t).clone())));
+                    // `C::T`: a type parameter of C (the compiler checks where it may be named,
+                    // IEEE 1800-2017 8.25.1)
+                    if let Some(t) = self.classes.get(&s.name).and_then(|c| c.type_params.get(&n.name)).cloned() {
+                        if !ty.packed.is_empty() {
+                            return self.unsupported(ty.loc, "packed dimensions after a type parameter of a class");
                         }
+                        return Ok(Some((named(vec![]), (*t).clone())));
                     }
                     // `pkg::T`: the package's type becomes visible here (inside `pkg` itself, its
                     // own type, found below)

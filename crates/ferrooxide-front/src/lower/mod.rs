@@ -50,8 +50,6 @@ pub(crate) struct Lower {
     pub(crate) local_typedefs: Vec<Rc<Typedef>>,
     /// a counter for names the lowering makes
     pub(crate) spec_count: usize,
-    /// the class being lowered
-    pub(crate) in_class: Option<String>,
     /// the lowering's names of specializations (`C#()`, `despec`): (name, class)
     pub(crate) spec_of: Vec<(String, String)>,
     /// typedefs lowered ahead of their place for a forward declaration (node addresses)
@@ -211,7 +209,6 @@ impl Lower {
             specs: Vec::new(),
             local_typedefs: Vec::new(),
             spec_count: 0,
-            in_class: None,
             spec_of: Vec::new(),
             early: HashSet::new(),
             later_typedefs: HashMap::new(),

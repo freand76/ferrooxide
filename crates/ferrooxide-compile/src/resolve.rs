@@ -126,6 +126,19 @@ impl<'a> Compiler<'a> {
         }
     }
 
+    /// Outside a parameterized class, `C::T` needs parameter values (IEEE 1800-2017 8.25.1).
+    fn check_class_prefix(&self, p: &str, sid: usize) -> R<()> {
+        if self.enclosing_class_scope(sid).is_some_and(|(_, n)| n == p) {
+            return Ok(());
+        }
+        let Some(&c) = self.visible_class_scope(p, sid).and_then(|cs| self.classes.of_scope.get(&cs)) else { return Ok(()) };
+        let ci = &self.classes.list[c as usize];
+        if !ci.decl.params.is_empty() && ci.name == ci.decl.name && p == ci.name {
+            return self.err(format!("'{p}' is a parameterized class: '{p}::' needs parameter values here ('{p} #(...)::')"));
+        }
+        Ok(())
+    }
+
     /// The scope that qualifier `p` of `p::T` names: a package or class, also the package
     /// whose items are being declared (before it is known by its name).
     fn qualifier_scope(&self, p: &str, sid: usize) -> Option<usize> {
@@ -282,6 +295,9 @@ impl<'a> Compiler<'a> {
                 vec_of(p)
             }
             TypeKind::Named { scope, name } => {
+                if let Some(p) = scope {
+                    self.check_class_prefix(p, sid)?;
+                }
                 let mut r = match self.find_type_name(scope.as_deref(), name, sid) {
                     Some(Named::Typedef(td, ts)) => {
                         let mut r = self.resolve_dt(&td.ty, ts)?;

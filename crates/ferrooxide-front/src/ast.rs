@@ -649,6 +649,8 @@ pub struct ClassDecl {
     /// constraint blocks (IEEE 1800-2017 18.5); in their expressions the class's properties
     /// are reached through `this`
     pub constraints: Vec<Constraint>,
+    /// the pure constraints the class declares (IEEE 1800-2017 18.5.2)
+    pub pure_constraints: Vec<String>,
     pub line: Loc,
 }
 
@@ -1165,7 +1167,8 @@ pub enum ExprKind {
     /// of `with` expressions nested in one another, from 0)
     ArrayWith { arr: Box<Expr>, method: String, depth: usize, with: Box<Expr> },
     /// `obj.randomize(vars) with {constraints}` (IEEE 1800-2017 18.6, 18.7): obj None: of
-    /// `this` (in a method), or `std::randomize(vars)` of variables (`std`); `vars`: the
+    /// `this` (in a class), or `std::randomize(vars)` of variables (`std`, or no class
+    /// around the call); `vars`: the
     /// properties (variables) to randomize, all `rand` ones if empty; a 32-bit value, 1 on
     /// success
     /// Names in `vars` and `with` are as written (the compiler binds those the object has to

@@ -296,6 +296,11 @@ impl<'a> Compiler<'a> {
             },
             None => None,
         };
+        if let (Some(x), Some(b)) = (base, &c.base) {
+            if self.classes.list[x as usize].decl.interface {
+                return self.err(format!("class '{}' extends interface class '{b}' (a class implements it)", c.name));
+            }
+        }
         // (known while the class is declared: `type_name_in`)
         self.classes.list[id as usize].base = base;
         let mut ifaces = Vec::new();
@@ -316,6 +321,11 @@ impl<'a> Compiler<'a> {
                     return self.err(format!("interface class '{i}' is used before its declaration"))
                 }
                 Some(x) => ifaces.push(x),
+            }
+            let x = *ifaces.last().unwrap();
+            if !self.classes.list[x as usize].decl.interface {
+                let what = if c.interface { "extends" } else { "implements" };
+                return self.err(format!("class '{}' {what} '{i}', which is not an interface class", c.name));
             }
         }
         // the names of the properties and methods: in its methods, through `this`
@@ -477,7 +487,9 @@ impl<'a> Compiler<'a> {
         self.sigs.types[init_this as usize] = Type::Class(id);
         self.scopes[init_scope].syms.insert("this".into(), Sym::Sig(init_this));
         self.classes.list[id as usize] = ClassInfo { name: name.to_string(), decl: c, base, ifaces: ifaces.clone(), scope, props, init_scope, init_this };
+        self.line = c.line;
         self.check_interfaces(id)?;
+        self.check_pure_constraints(id)?;
         self.classes.by_name.insert((sid, name.to_string()), id);
         self.classes.of_scope.insert(scope, id);
         for (n, _) in self.classes.pending_names.iter().filter(|(_, c)| *c == id) {
@@ -1609,6 +1621,57 @@ impl<'a> Compiler<'a> {
         }
     }
 
+    /// The names of the types, parameters and constants class declaration `d` declares.
+    fn own_consts(d: &ClassDecl) -> Vec<String> {
+        let mut v = Vec::new();
+        for p in &d.params {
+            v.extend(p.enum_names().into_iter().map(|x| x.0));
+            if let Item::Param(ParamDecl { name, .. }) | Item::TypeParam { name, .. } = p {
+                v.push(name.clone());
+            }
+        }
+        v.extend(d.consts.iter().flat_map(LocalConst::names));
+        v.extend(d.typedefs.iter().map(|t| t.name.clone()));
+        v
+    }
+
+    /// The types, parameters and constants of interface class `i` and of those it extends:
+    /// (name, the declaration of the interface class declaring it), the first of each name.
+    fn iface_consts(&self, i: u32, out: &mut Vec<(String, String)>) {
+        let ci = &self.classes.list[i as usize];
+        for n in Self::own_consts(ci.decl) {
+            if !out.iter().any(|(m, _)| *m == n) {
+                out.push((n, ci.decl.name.clone()));
+            }
+        }
+        for &j in &ci.ifaces {
+            self.iface_consts(j, out);
+        }
+    }
+
+    /// A class that is not virtual overrides the pure constraints of its base classes with
+    /// constraints of their names (IEEE 1800-2017 18.5.2).
+    fn check_pure_constraints(&mut self, c: u32) -> R<()> {
+        let decl = self.classes.list[c as usize].decl;
+        if decl.abstract_ {
+            return Ok(());
+        }
+        let mut done: HashSet<&str> = HashSet::new();
+        let mut left: Vec<&str> = Vec::new();
+        let mut x = Some(c);
+        while let Some(k) = x {
+            let d = self.classes.list[k as usize].decl;
+            left.extend(d.pure_constraints.iter().map(|p| p.as_str()).filter(|p| !done.contains(p)));
+            done.extend(d.constraints.iter().map(|k| k.name.as_str()));
+            x = self.classes.list[k as usize].base;
+        }
+        left.sort();
+        match left.first() {
+            Some(k) => self.err(format!("class '{}' does not override pure constraint '{k}'", decl.name)),
+            None => Ok(()),
+        }
+    }
+
     /// The rules of interface classes (IEEE 1800-2017 8.26) for class `c`, just declared:
     /// an interface class inherits a method name from one interface class only, unless it
     /// declares its own; a class implements each method of its interface classes (an
@@ -1619,6 +1682,27 @@ impl<'a> Compiler<'a> {
             return Ok(());
         }
         let (decl, ifaces, cname) = (ci.decl, ci.ifaces.clone(), ci.name.clone());
+        // a type, parameter or constant name two interface classes give differently needs a
+        // declaration of the class's own (IEEE 1800-2017 8.26.6)
+        if decl.interface {
+            let own = Self::own_consts(decl);
+            let mut seen: HashMap<String, (String, &str)> = HashMap::new();
+            for (&i, (iname, _)) in ifaces.iter().zip(&decl.interfaces) {
+                let mut v = Vec::new();
+                self.iface_consts(i, &mut v);
+                for (n, o) in v {
+                    match seen.get(&n) {
+                        Some((o2, from)) if *o2 != o && !own.contains(&n) => {
+                            return self.err(format!("'{n}' of interface classes '{from}' and '{iname}' conflict; interface class '{}' must declare its own '{n}'", decl.name));
+                        }
+                        Some(_) => {}
+                        None => {
+                            seen.insert(n, (o, iname));
+                        }
+                    }
+                }
+            }
+        }
         let mut all: Vec<(&'a SubroutineDecl, u32)> = Vec::new();
         for &i in &ifaces {
             let mut v = Vec::new();
