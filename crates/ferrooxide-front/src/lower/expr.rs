@@ -14,7 +14,9 @@ use std::rc::Rc;
 /// The start of a postfix chain.
 #[derive(Clone, Copy)]
 enum Base<'a> {
+    /// a name (possibly the first part of a hierarchical name)
     Name(&'a str, t::Loc),
+    /// any other expression
     Other(&'a t::Expr),
 }
 
@@ -62,6 +64,7 @@ fn flatten(e: &t::Expr) -> (Base<'_>, Vec<Op<'_>>) {
     }
 }
 
+/// The AST operator of a binary operator (None: `->`, `<->`, which lower to their own forms).
 fn binop(op: t::BinOp) -> Option<BinOp> {
     use t::BinOp as B;
     Some(match op {
@@ -95,21 +98,6 @@ fn binop(op: t::BinOp) -> Option<BinOp> {
     })
 }
 
-fn unop(op: t::UnOp) -> UnOp {
-    use t::UnOp as U;
-    match op {
-        U::Plus => UnOp::Plus,
-        U::Neg => UnOp::Neg,
-        U::Not => UnOp::Not,
-        U::LNot => UnOp::LNot,
-        U::RedAnd => UnOp::RedAnd,
-        U::RedOr => UnOp::RedOr,
-        U::RedXor => UnOp::RedXor,
-        U::RedNand => UnOp::RedNand,
-        U::RedNor => UnOp::RedNor,
-        U::RedXnor => UnOp::RedXnor,
-    }
-}
 
 
 /// The value of a literal index (no x/z), possibly negated.
@@ -135,6 +123,7 @@ impl Lower {
         Ok(x)
     }
 
+    /// Lower an expression (`expr` sets the locations it leaves out).
     fn expr_at(&mut self, e: &t::Expr) -> Result<Expr> {
         let loc = e.loc;
         if !self.sva.lets.is_empty() {
@@ -181,7 +170,7 @@ impl Lower {
                 ExprKind::ArrayWith { arr: Box::new(arr), method: m.clone(), depth, with: Box::new(with?) }.into()
             }
             t::ExprKind::SysCall { name, args, .. } => self.sys_call(name, args, loc)?,
-            t::ExprKind::Unary(op, a) => ExprKind::Unary(unop(*op), Box::new(self.expr(a)?)).into(),
+            t::ExprKind::Unary(op, a) => ExprKind::Unary(*op, Box::new(self.expr(a)?)).into(),
             t::ExprKind::Binary(op, a, b) => {
                 let Some(bop) = binop(*op) else {
                     // `a -> b` is `!a || b`, `a <-> b` is `(a -> b) && (b -> a)` (IEEE 1800-2017
@@ -372,6 +361,7 @@ impl Lower {
         Ok(x)
     }
 
+    /// Lower an assignment target (`lvalue` sets the locations it leaves out).
     fn lvalue_at(&mut self, e: &t::Expr) -> Result<Expr> {
         // `{>> {a, b}} = x`: the items are targets
         if let t::ExprKind::Stream { left, slice, items } = &e.kind {
@@ -499,6 +489,7 @@ impl Lower {
         Ok(Rc::new(self.data_type_req(dt)?))
     }
 
+    /// Lower a call argument or parameter value: a type that names a variable is that variable.
     fn arg_at(&mut self, e: &t::Expr) -> Result<Expr> {
         // (`C #(..)::P` parsed as a type: the compiler's, a constant unless the class declares
         // a type of that name)
@@ -520,6 +511,7 @@ impl Lower {
         self.expr(e)
     }
 
+    /// Lower a system function call.
     fn sys_call(&mut self, name: &str, args: &[t::Arg], loc: t::Loc) -> Result<Expr> {
         // the coverage functions (IEEE 1800-2017 20.14.2): ferrooxide keeps no coverage, so
         // each reports none of the type (`SV_COV_NOCOV`); $get_coverage (19.9), the overall
@@ -640,6 +632,7 @@ impl Lower {
         }
     }
 
+    /// The selects and calls after a call's result (`f().x`, `a.m()[i]`).
     fn call_rest(&mut self, call: Expr, rest: &[Op], lvalue: bool, loc: t::Loc) -> Result<Expr> {
         match rest.first() {
             None => Ok(call),
@@ -703,6 +696,7 @@ impl Lower {
         Ok((k == ops.len()).then_some(parts))
     }
 
+    /// Lower a name or expression followed by a chain of members, selects and calls.
     fn chain(&mut self, b: Base, ops: &[Op], lvalue: bool) -> Result<Expr> {
         // the iterator of an array method's `with` expression: `item`, `item.index`
         // a formal argument of a named sequence or property: the actual one, lowered where

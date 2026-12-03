@@ -144,6 +144,7 @@ impl Lower {
         })
     }
 
+    /// Lower a class declaration (with its out-of-class bodies merged).
     fn class_decl_body(&mut self, c: &t::ClassDecl) -> Result<ClassDecl> {
         let line = c.loc;
         let name = self.name(&c.name, c.loc);

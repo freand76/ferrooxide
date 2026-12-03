@@ -7,6 +7,7 @@ use crate::syntax::token::T;
 use crate::syntax::tree::*;
 use crate::Result;
 
+/// The net type of a net keyword.
 pub(crate) fn net_kw(k: Kw) -> Option<NetTypeKw> {
     Some(match k {
         Kw::Wire => NetTypeKw::Wire,
@@ -26,6 +27,7 @@ pub(crate) fn net_kw(k: Kw) -> Option<NetTypeKw> {
     })
 }
 
+/// A gate primitive keyword (`and`, `bufif0`, `tran`, ...).
 pub(crate) fn is_gate_kw(k: Kw) -> bool {
     matches!(
         k,
@@ -58,6 +60,7 @@ pub(crate) fn is_gate_kw(k: Kw) -> bool {
     )
 }
 
+/// A drive or charge strength keyword.
 fn is_strength_kw(k: Kw) -> bool {
     matches!(
         k,
@@ -77,6 +80,7 @@ fn is_strength_kw(k: Kw) -> bool {
     )
 }
 
+/// The direction of a direction keyword.
 pub(crate) fn dir_kw(k: Kw) -> Option<Dir> {
     Some(match k {
         Kw::Input => Dir::Input,
@@ -144,6 +148,7 @@ impl Parser {
         Ok(())
     }
 
+    /// Parse an item that starts with keyword `k` into `out`.
     fn kw_item(&mut self, k: Kw, out: &mut Vec<Item>) -> Result<()> {
         let loc = self.loc();
         match k {
@@ -850,6 +855,7 @@ impl Parser {
         self.subroutine_rest(is_task, quals, lifetime, ret, name, loc)
     }
 
+    /// The rest of a function or task after its name: ports, body and end.
     fn subroutine_rest(
         &mut self,
         is_task: bool,
@@ -1166,6 +1172,7 @@ impl Parser {
         b
     }
 
+    /// A generate block: `begin [: name] ... end` or a single item.
     fn gen_block_inner(&mut self) -> Result<GenBlock> {
         let loc = self.loc();
         let label = self.block_label.take();
@@ -1197,6 +1204,7 @@ impl Parser {
         Ok(GenBlock { name: None, begin: false, items, loc })
     }
 
+    /// A generate `for` loop.
     fn gen_for(&mut self) -> Result<Item> {
         let loc = self.loc();
         self.expect_kw(Kw::For)?;
@@ -1214,6 +1222,7 @@ impl Parser {
         Ok(Item::GenFor(Box::new(GenFor { genvar, var, init, cond, step, body, loc })))
     }
 
+    /// A generate `if` / `else`.
     fn gen_if(&mut self) -> Result<Item> {
         let loc = self.loc();
         self.expect_kw(Kw::If)?;
@@ -1235,6 +1244,7 @@ impl Parser {
         Ok(Item::GenIf(Box::new(GenIf { cond, then_, else_, loc })))
     }
 
+    /// A generate `case`.
     fn gen_case(&mut self) -> Result<Item> {
         let loc = self.loc();
         self.expect_kw(Kw::Case)?;
@@ -1264,6 +1274,7 @@ impl Parser {
 
     // ---------------------------------------------------------------- specify
 
+    /// A `specify` block.
     fn specify(&mut self) -> Result<Item> {
         let loc = self.loc();
         self.expect_kw(Kw::Specify)?;
@@ -1333,6 +1344,7 @@ impl Parser {
         Ok(Item::Specify(v, loc))
     }
 
+    /// A module path of a specify block.
     fn spec_path(&mut self) -> Result<SpecPath> {
         let loc = self.loc();
         let cond = if self.eat_kw(Kw::If) {

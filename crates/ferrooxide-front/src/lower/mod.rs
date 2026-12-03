@@ -27,13 +27,15 @@ use crate::{Error, Options, Result};
 use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 
+/// The state of the lowering of one compilation unit.
 pub(crate) struct Lower {
+    /// the preprocessed file being lowered
     file: String,
+    /// the `timescale in effect
     timescale: Option<(i32, i32)>,
+    /// the `default_nettype in effect (None: wire)
     default_nettype: Option<String>,
-    /// the lowering's own type of each associative array key type (by the key's address;
-    /// the key is kept alive here): for the members and methods of a `foreach` loop
-    /// variable of a struct, class or enum key (until the lowering's variable table goes)
+    /// the `unconnected_drive in effect: pull1 (true) / pull0 (false)
     unconnected_drive: Option<bool>,
     /// counter for names of unnamed instances (per file)
     unnamed: u32,
@@ -60,12 +62,15 @@ pub(crate) struct Lower {
     unit_items: Vec<Item>,
     /// variables, functions and tasks at file scope (in the `$unit` module) and the types
     unit_vars: Vec<Item>,
+    /// the names the file-scope variable declarations declared (variables of every module)
     unit_var_types: HashSet<String>,
     /// the imports at file scope
     unit_pkgs: Vec<Import>,
+    /// the name of the `$unit` module
     unit_name: String,
     /// `timeunit` / `timeprecision` at file scope and in the current module
     file_tu: (Option<i32>, Option<i32>),
+    /// (see `file_tu`)
     local_tu: (Option<i32>, Option<i32>),
     /// modules made for packages (added after the file's modules)
     pkg_modules: Vec<Module>,
@@ -73,12 +78,13 @@ pub(crate) struct Lower {
     kw_names: Vec<(String, Loc)>,
     /// the `begin_keywords versions in effect (innermost last; none: IEEE 1800-2017)
     keywords: Vec<String>,
+    /// the packages lowered so far
     packages: HashMap<String, Rc<Package>>,
     /// the imports of the current module (or package)
     mod_pkgs: Vec<Import>,
     /// lowering a package: its imports, exports and the names it refers to
     pkg_ctx: Option<PkgCtx>,
-    /// the return type of the function being lowered (for `return '{...}`)
+    /// the modport names the interface being lowered declares
     modports: Vec<String>,
     /// lowering a function or task body
     in_subroutine: bool,
@@ -97,6 +103,7 @@ pub(crate) struct Lower {
     extern_bodies: HashMap<String, t::Subroutine>,
     /// the bodies of the constraint prototypes of the class being lowered
     extern_cbodies: HashMap<String, t::ConstraintDecl>,
+    /// the out-of-class bodies merged so far: (`C::name`, location)
     extern_done: HashSet<(String, t::Loc)>,
     /// the wildcard imports of the module being lowered and the names used through them
     wild: WildCheck,
@@ -123,6 +130,7 @@ pub(crate) struct WildCheck {
     declared: HashSet<String>,
     /// names used before the module declared them, and their first uses
     used: HashSet<String>,
+    /// (see `used`)
     uses: Vec<(String, Loc)>,
     /// names declared by the blocks and subroutines being lowered
     pub(crate) locals: Vec<String>,
@@ -188,6 +196,7 @@ pub fn lower_files(files: &[t::SourceFile], opts: &Options) -> Result<Vec<Module
 }
 
 impl Lower {
+    /// A lowering with nothing declared.
     fn new() -> Lower {
         Lower {
             file: String::new(),
@@ -234,10 +243,12 @@ impl Lower {
         }
     }
 
+    /// An error at `loc`.
     pub(crate) fn err<X>(&self, loc: t::Loc, msg: impl Into<String>) -> Result<X> {
         Err(Error::at(msg, loc, &self.file))
     }
 
+    /// "`what` is not supported" at `loc`.
     pub(crate) fn unsupported<X>(&self, loc: t::Loc, what: &str) -> Result<X> {
         self.err(loc, format!("{what} is not supported"))
     }
@@ -265,6 +276,7 @@ impl Lower {
             || (V2001.contains(&s) && v == "1364-1995"))
     }
 
+    /// Apply a compiler directive.
     fn directive(&mut self, d: &t::Directive) {
         match d {
             t::Directive::Timescale(u, p) => self.timescale = Some((*u, *p)),
@@ -282,6 +294,8 @@ impl Lower {
 
     // ---------------------------------------------------------------- source
 
+    /// Lower the descriptions of a source file: its modules (packages and the file scope come
+    /// later).
     fn source(&mut self, descs: &[t::Description]) -> Result<Vec<Module>> {
         let mut mods = Vec::new();
         // file-scope items, for forward typedefs (the rest of the file scope)
@@ -423,6 +437,7 @@ impl Lower {
         ExprKind::Real(scale(steps, prec - unit)).into()
     }
 
+    /// The module that holds a package's items.
     fn package_module(&self, name: String, items: Vec<Item>, imports: Vec<Import>) -> Module {
         Module {
             name,
@@ -466,6 +481,7 @@ impl Lower {
         })
     }
 
+    /// Lower a module, interface, program or checker (`nested`: declared in another).
     fn module_inner(&mut self, m: &t::ModuleDecl, nested: bool) -> Result<Module> {
         let line = m.loc;
         let interface = m.kind == t::ModuleKind::Interface;
@@ -909,6 +925,7 @@ impl Lower {
         r
     }
 
+    /// Lower a package (its module is added after the file's modules).
     fn package_inner(&mut self, p: &t::PackageDecl) -> Result<()> {
         let name = self.name(&p.name, p.loc);
         let saved_types = self.types.clone();
@@ -1040,6 +1057,7 @@ impl Lower {
     }
 }
 
+/// Where an item starts.
 pub(crate) fn item_loc(it: &t::Item) -> t::Loc {
     use t::Item as I;
     match it {

@@ -9,6 +9,7 @@ use std::collections::HashMap;
 
 /// The state of one expansion.
 struct Rs<'p> {
+    /// the productions by name
     prods: HashMap<&'p str, &'p t::Production>,
     /// the block of the whole randsequence (`break`)
     top: String,
@@ -16,38 +17,46 @@ struct Rs<'p> {
     stack: Vec<&'p str>,
 }
 
+/// A statement of `kind` without a label.
 fn st(kind: t::StmtKind, loc: t::Loc) -> t::Stmt {
     t::Stmt { kind, label: None, loc }
 }
 
+/// A name expression.
 fn ident(n: &str, loc: t::Loc) -> t::Expr {
     t::Expr::new(t::ExprKind::Ident(n.to_string()), loc)
 }
 
+/// An unsized decimal constant.
 fn num(v: u64, loc: t::Loc) -> t::Expr {
     t::Expr::new(t::ExprKind::Num(crate::lexer::Number { size: None, signed: true, base: 10, based: false, digits: v.to_string(), fill: false }), loc)
 }
 
+/// A block.
 fn block(name: Option<String>, decls: Vec<t::Item>, stmts: Vec<t::Stmt>, loc: t::Loc) -> t::Stmt {
     st(t::StmtKind::Block { fork: None, name, decls, stmts }, loc)
 }
 
+/// An `int` variable declaration.
 fn int_var(name: &str, init: Option<t::Expr>, loc: t::Loc) -> t::Item {
     let ty = t::DataType { kind: t::TypeKind::Int(t::IntKw::Int), signed: None, packed: vec![], loc };
     t::Item::Var(t::VarDecl { const_: false, var: false, lifetime: None, ty, decls: vec![t::Declarator { name: name.to_string(), dims: vec![], init, loc }], loc })
 }
 
+/// `a op b`.
 fn bin(op: t::BinOp, a: t::Expr, b: t::Expr) -> t::Expr {
     let loc = a.loc;
     t::Expr::new(t::ExprKind::Binary(op, Box::new(a), Box::new(b)), loc)
 }
 
+/// `lhs op rhs;`
 fn assign(lhs: t::Expr, op: t::AssignOp, rhs: t::Expr) -> t::Stmt {
     let loc = lhs.loc;
     st(t::StmtKind::Assign { lhs, op, timing: None, rhs }, loc)
 }
 
 impl Lower {
+    /// Lower a `randsequence` into statements: a block per production, `randcase` for its rules.
     pub(crate) fn randsequence(&mut self, start: Option<&String>, prods: &[t::Production], loc: t::Loc) -> Result<Stmt> {
         let mut map = HashMap::new();
         for p in prods {
@@ -126,6 +135,7 @@ impl Lower {
         Ok(st(t::StmtKind::RandCase(arms), p.loc))
     }
 
+    /// The statements of a rule's items, in a block.
     fn rs_items<'p>(&mut self, rs: &mut Rs<'p>, items: &'p [t::ProdItem], pname: &str, loc: t::Loc) -> Result<t::Stmt> {
         let mut v = Vec::new();
         for it in items {
@@ -134,6 +144,7 @@ impl Lower {
         Ok(block(None, vec![], v, loc))
     }
 
+    /// The statement of one rule item.
     fn rs_item<'p>(&mut self, rs: &mut Rs<'p>, it: &'p t::ProdItem, pname: &str, loc: t::Loc) -> Result<t::Stmt> {
         Ok(match it {
             t::ProdItem::Call(n, args) => self.rs_call(rs, n, args, loc)?,

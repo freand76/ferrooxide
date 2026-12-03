@@ -6,6 +6,7 @@ use crate::syntax::token::T;
 use crate::syntax::tree::*;
 use crate::Result;
 
+/// The integer type of a keyword.
 pub(crate) fn int_kw(k: Kw) -> Option<IntKw> {
     Some(match k {
         Kw::Bit => IntKw::Bit,
@@ -21,6 +22,7 @@ pub(crate) fn int_kw(k: Kw) -> Option<IntKw> {
     })
 }
 
+/// The real type of a keyword.
 pub(crate) fn real_kw(k: Kw) -> Option<RealKw> {
     Some(match k {
         Kw::Real => RealKw::Real,
@@ -49,6 +51,7 @@ impl Parser {
         }
     }
 
+    /// Packed dimensions (`[a:b]` ...).
     pub(crate) fn packed_dims(&mut self) -> Result<Vec<Dim>> {
         let mut v = Vec::new();
         while self.is_p("[") {
@@ -122,6 +125,7 @@ impl Parser {
         !self.is_p_at(k, "::") || (self.is_ident_at(k + 1) && self.is_plain_ident_at(k + 2))
     }
 
+    /// The token `k` ahead starts a data type.
     pub(crate) fn is_type_start_at(&self, k: usize) -> bool {
         match self.peek_at(k) {
             T::Kw(Kw::Virtual) => true,
@@ -273,6 +277,7 @@ impl Parser {
         }
     }
 
+    /// A struct or union type.
     fn struct_type(&mut self) -> Result<DataType> {
         let loc = self.loc();
         let union = self.is_kw(Kw::Union);
@@ -301,6 +306,7 @@ impl Parser {
         })
     }
 
+    /// An enum type.
     fn enum_type(&mut self) -> Result<DataType> {
         let loc = self.loc();
         self.bump();

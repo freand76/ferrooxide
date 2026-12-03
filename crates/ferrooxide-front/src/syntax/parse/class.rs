@@ -67,6 +67,7 @@ impl Parser {
         }
     }
 
+    /// Parse one class item into `out` (a declaration may give several).
     fn class_item(&mut self, out: &mut Vec<ClassItem>) -> Result<()> {
         // qualifiers
         let mut quals = Vec::new();
@@ -158,6 +159,7 @@ impl Parser {
         Ok(vec![self.constraint_item()?])
     }
 
+    /// Parse one constraint item.
     fn constraint_item(&mut self) -> Result<ConstraintItem> {
         match self.kw() {
             Some(Kw::If) => {
@@ -291,6 +293,7 @@ impl Parser {
         Ok(Expr::new(ExprKind::Concat(parts), loc))
     }
 
+    /// Parse one covergroup item.
     fn cover_item(&mut self) -> Result<CoverItem> {
         let loc = self.loc();
         // option.x = v; / type_option.x = v;
@@ -329,6 +332,7 @@ impl Parser {
         Ok(CoverItem::Cross(Box::new(Cross { label, items, iff, bins, loc })))
     }
 
+    /// An optional `iff (e)`.
     fn opt_iff(&mut self) -> Result<Option<Expr>> {
         if self.eat_kw(Kw::Iff) {
             self.expect_p("(")?;
@@ -358,6 +362,7 @@ impl Parser {
         Ok(v)
     }
 
+    /// Parse one bins declaration (or option) of a coverpoint or cross.
     fn bins_item(&mut self) -> Result<BinsItem> {
         let loc = self.loc();
         let empty = |loc| BinsItem {

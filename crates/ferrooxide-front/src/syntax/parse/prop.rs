@@ -11,6 +11,7 @@ use crate::syntax::token::T;
 use crate::syntax::tree::*;
 use crate::Result;
 
+/// `Box::new`, for the property constructors.
 fn bp(p: Prop) -> Box<Prop> {
     Box::new(p)
 }
@@ -108,6 +109,7 @@ impl Parser {
         Ok(Prop::Binary(op, bp(lhs), bp(rhs)))
     }
 
+    /// `until` / `s_until` / `until_with` / `s_until_with` (right associative).
     fn prop_until(&mut self) -> Result<Prop> {
         let lhs = self.prop_iff()?;
         let op = match self.kw() {
@@ -123,6 +125,7 @@ impl Parser {
         Ok(Prop::Binary(op, bp(lhs), bp(rhs)))
     }
 
+    /// `iff`.
     fn prop_iff(&mut self) -> Result<Prop> {
         let lhs = self.prop_or()?;
         if self.eat_kw(Kw::Iff) {
@@ -132,6 +135,7 @@ impl Parser {
         Ok(lhs)
     }
 
+    /// `or`.
     fn prop_or(&mut self) -> Result<Prop> {
         let mut lhs = self.prop_and()?;
         while self.eat_kw(Kw::Or) {
@@ -141,6 +145,7 @@ impl Parser {
         Ok(lhs)
     }
 
+    /// `and`.
     fn prop_and(&mut self) -> Result<Prop> {
         let mut lhs = self.prop_not()?;
         while self.eat_kw(Kw::And) {
@@ -150,6 +155,7 @@ impl Parser {
         Ok(lhs)
     }
 
+    /// `not` and the other prefix operators of properties.
     fn prop_not(&mut self) -> Result<Prop> {
         match self.kw() {
             Some(Kw::Not) => {
@@ -178,6 +184,7 @@ impl Parser {
         Ok(p)
     }
 
+    /// `intersect`.
     fn prop_intersect(&mut self) -> Result<Prop> {
         let mut lhs = self.prop_within()?;
         while self.eat_kw(Kw::Intersect) {
@@ -187,6 +194,7 @@ impl Parser {
         Ok(lhs)
     }
 
+    /// `within`.
     fn prop_within(&mut self) -> Result<Prop> {
         let mut lhs = self.prop_throughout()?;
         while self.eat_kw(Kw::Within) {
@@ -196,6 +204,7 @@ impl Parser {
         Ok(lhs)
     }
 
+    /// `throughout`.
     fn prop_throughout(&mut self) -> Result<Prop> {
         let lhs = self.prop_delay()?;
         if self.eat_kw(Kw::Throughout) {
@@ -259,6 +268,7 @@ impl Parser {
         Ok(r)
     }
 
+    /// A primary with its repetitions (`[*n]`, `[=n]`, `[->n]`).
     fn prop_rep(&mut self) -> Result<Prop> {
         let mut p = self.prop_primary()?;
         while self.is_repetition_bracket() {
@@ -282,6 +292,7 @@ impl Parser {
         Ok(p)
     }
 
+    /// A primary sequence or property: an expression, `( ... )`, `first_match`, ...
     fn prop_primary(&mut self) -> Result<Prop> {
         if self.is_kw(Kw::FirstMatch) && self.is_p_at(1, "(") {
             self.bump();

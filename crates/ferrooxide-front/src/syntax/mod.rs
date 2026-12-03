@@ -11,6 +11,7 @@ use std::path::PathBuf;
 
 /// The name of the built-in `std` package's source (`STD_SOURCE`).
 pub const STD_FILE: &str = "<std>";
+/// The source of the `std` package (`process`, `semaphore`, `mailbox`, ...).
 const STD_SOURCE: &str = include_str!("../std.sv");
 
 /// Preprocess and parse source files (one compilation unit unless `separate_units`). The

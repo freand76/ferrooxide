@@ -17,6 +17,7 @@ impl Lower {
         Ok(())
     }
 
+    /// The name and items of a generate block.
     fn gen_items(&mut self, b: &t::GenBlock) -> Result<(Option<String>, Vec<Item>)> {
         let name = b.name.as_ref().map(|n| self.name(n, b.loc));
         let mut items = Vec::new();
@@ -34,6 +35,7 @@ impl Lower {
         Ok((name, items))
     }
 
+    /// The AST direction of a port direction (`ref` is not supported here).
     pub(crate) fn dir(&self, d: t::Dir, loc: t::Loc) -> Result<Dir> {
         match d {
             t::Dir::Input => Ok(Dir::Input),
@@ -57,6 +59,7 @@ impl Lower {
         }
     }
 
+    /// Lower a module item into `items` (`rest`: the items after it, for forward typedefs).
     pub(crate) fn module_item(&mut self, it: &t::Item, rest: &[&t::Item], items: &mut Vec<Item>) -> Result<()> {
         if self.in_program {
             // (IEEE 1800-2017 24.3)
@@ -135,14 +138,7 @@ impl Lower {
                 }
             }
             t::Item::Process(p) => {
-                let kind = match p.kind {
-                    t::ProcKind::Initial => ProcKind::Initial,
-                    t::ProcKind::Always => ProcKind::Always,
-                    t::ProcKind::AlwaysComb => ProcKind::AlwaysComb,
-                    t::ProcKind::AlwaysFf => ProcKind::AlwaysFf,
-                    t::ProcKind::AlwaysLatch => ProcKind::AlwaysLatch,
-                    t::ProcKind::Final => ProcKind::Final,
-                };
+                let kind = p.kind;
                 let body = self.stmt(&p.body)?;
                 items.push(Item::Process { kind, body, line: p.loc });
             }
@@ -388,6 +384,7 @@ impl Lower {
         Ok((self.name(n, lhs.loc), rhs))
     }
 
+    /// Lower a generate loop.
     fn gen_for(&mut self, g: &t::GenFor, init_var: String) -> Result<Item> {
         let init = self.expr(&g.init)?;
         let cond = self.expr(&g.cond)?;
@@ -396,6 +393,7 @@ impl Lower {
         Ok(Item::GenFor { init_var, init, cond, step_var, step, name, items, line: g.loc })
     }
 
+    /// Lower module, interface or program instances.
     fn instances(&mut self, i: &t::Instances) -> Result<Item> {
         let module = i.module.clone();
         let mut params = Vec::new();
@@ -507,6 +505,7 @@ impl Lower {
         r
     }
 
+    /// Lower a function or task (`method`: of a class).
     fn subroutine_here(&mut self, s: &t::Subroutine, method: bool) -> Result<SubroutineDecl> {
         let line = s.loc;
         if !s.quals.is_empty() && !method {

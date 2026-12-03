@@ -6,8 +6,10 @@ pub use crate::syntax::tree::Loc;
 /// seconds): 1ns / 1ns (IEEE 1800-2017 3.14.2.3 leaves it to the tool)
 pub const DEFAULT_TIMESCALE: (i32, i32) = (-9, -9);
 
+/// A module, interface, program, package, UDP or the file scope (`$unit`), lowered.
 #[derive(Debug, Clone)]
 pub struct Module {
+    /// its name
     pub name: String,
     /// `timescale in effect for this module: (unit, precision) as powers of ten of seconds
     pub timescale: Option<(i32, i32)>,
@@ -15,10 +17,13 @@ pub struct Module {
     pub default_nettype: Option<String>,
     /// `unconnected_drive pull1 (true) / pull0 (false): unconnected input ports are pulled
     pub unconnected_drive: Option<bool>,
+    /// the preprocessed file it is in
     pub file: String,
+    /// where it is in the source
     pub line: Loc,
     /// Port names in header order.
     pub ports: Vec<String>,
+    /// its items
     pub items: Vec<Item>,
     /// a user-defined primitive (`primitive ... endprimitive`): its table
     pub udp: Option<UdpDef>,
@@ -62,8 +67,11 @@ pub struct Module {
 /// An import or export: `P::x`, or `P::*` (`name` None).
 #[derive(Debug, Clone, PartialEq)]
 pub struct Import {
+    /// the package
     pub package: String,
+    /// its name
     pub name: Option<String>,
+    /// where it is in the source
     pub line: Loc,
 }
 
@@ -78,38 +86,59 @@ impl std::fmt::Display for Import {
 /// "x", "-").
 #[derive(Debug, Clone)]
 pub struct UdpDef {
+    /// a sequential UDP (it has a state)
     pub sequential: bool,
+    /// the rows: (input symbols, current-state symbol, output symbol)
     pub rows: Vec<(Vec<String>, Option<String>, String)>,
     /// `initial q = <value>;`
     pub init: Option<Expr>,
 }
 
+/// A port direction.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Dir {
+    /// `input`
     Input,
+    /// `output`
     Output,
+    /// `inout`
     Inout,
 }
 
+/// The net type of a net declaration.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum NetType {
+    /// `wire` / `tri`
     #[default]
     Wire,
+    /// `tri0`
     Tri0,
+    /// `tri1`
     Tri1,
+    /// `supply0`
     Supply0,
+    /// `supply1`
     Supply1,
+    /// `wand` / `triand`
     Wand,
+    /// `wor` / `trior`
     Wor,
+    /// `trireg`
     Trireg,
 }
 
+/// The kind of a declared signal.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum NetKind {
+    /// a net
     Wire,
+    /// a `reg` / `logic` variable
     Reg,
+    /// an `integer`
     Integer,
+    /// a `time`
     Time,
+    /// a `genvar`
     Genvar,
     /// SV `int`, `byte`, `shortint`, `longint`, `bit` (treated as 4-state for now)
     Int(u32),
@@ -119,16 +148,21 @@ pub enum NetKind {
     Event,
     /// SystemVerilog `string` (a handle of an interned string)
     String,
+    /// a `bit` variable
     Bit,
     /// a class handle (64 bits; `Decl::ty` names the class)
     Class,
 }
 
+/// A range `[msb:lsb]` (or `[left:right]`) as written.
 pub type Range = (Expr, Expr);
 
+/// One declared name of a declaration.
 #[derive(Debug, Clone)]
 pub struct Declarator {
+    /// its name
     pub name: String,
+    /// its unpacked dimensions
     pub dims: Vec<Range>,
     /// a queue or dynamic array (then `dims` is empty)
     pub heap: Option<HeapKind>,
@@ -136,7 +170,9 @@ pub struct Declarator {
     /// first kind, whose elements are of the next, ... (`int a[string][$]`, `typedef int
     /// q_t[$]; q_t a[string];`)
     pub inner: Vec<HeapKind>,
+    /// its initial value
     pub init: Option<Expr>,
+    /// where it is in the source
     pub line: Loc,
 }
 
@@ -144,15 +180,17 @@ pub struct Declarator {
 /// not resolved: the compiler resolves it (`Compiler::resolve_dt`).
 #[derive(Debug, Clone)]
 pub struct DataType {
+    /// its kind
     pub kind: TypeKind,
     /// `signed` / `unsigned` (None: not given)
     pub signed: Option<bool>,
     /// packed dimensions after the type, outermost first
     pub packed: Vec<Range>,
+    /// where it is in the source
     pub line: Loc,
 }
 
-pub use crate::syntax::tree::{IntKw, RealKw};
+pub use crate::syntax::tree::{IntKw, Join, ProcKind, RealKw, UnOp};
 
 impl DataType {
     /// A built-in integer type (`logic`, `int`, ...) with these packed dimensions.
@@ -166,33 +204,49 @@ impl DataType {
     }
 }
 
+/// The kind of a data type.
 #[derive(Debug, Clone)]
 pub enum TypeKind {
     /// no type keyword (only signing and/or packed dimensions, or nothing)
     Implicit,
+    /// an integer type
     Int(IntKw),
+    /// a real type
     Real(RealKw),
+    /// `string`
     String,
+    /// `chandle`
     Chandle,
+    /// `event`
     Event,
+    /// `void`
     Void,
+    /// a struct or union
     Struct(std::rc::Rc<StructType>),
+    /// an enum
     Enum(std::rc::Rc<EnumType>),
     /// a type name: a typedef, type parameter or class (`scope`: `p::T`, `C::T`)
     Named {
+        /// the scope (`p` of `p::T`)
         scope: Option<String>,
+        /// its name
         name: String,
     },
     /// `C #(args)::T`: typedef T of a specialization
     SpecMember {
+        /// the class specialization
         class: ClassRef,
+        /// its name
         name: String,
     },
     /// `C #(args)`, `p::C #(args)`: the specialization of parameterized class C with these
     /// parameter values (a type in `args` as written), made where the type is resolved
     Spec {
+        /// the scope (`p` of `p::C`)
         scope: Option<String>,
+        /// its name
         name: String,
+        /// the arguments
         args: std::rc::Rc<Vec<Conn>>,
     },
     /// `virtual interface X` (a modport only restricts access)
@@ -200,33 +254,44 @@ pub enum TypeKind {
     /// `port.T` (`typedef port.T name;`, IEEE 1800-2017 6.18): type T of the interface
     /// instance that interface port `port` connects
     IfaceMember {
+        /// the interface port
         port: String,
+        /// its name
         name: String,
     },
     /// `type(e)` of an expression (`type(data_type)` is that type)
     TypeOf(Box<Expr>),
 }
 
+/// A struct or union type.
 #[derive(Debug, Clone)]
 pub struct StructType {
+    /// a union
     pub union: bool,
+    /// a `tagged` union
     pub tagged: bool,
+    /// `packed`
     pub packed: bool,
+    /// its members
     pub members: Vec<StructMember>,
 }
 
 /// One member of a struct or union (each declarator of a member declaration is one).
 #[derive(Debug, Clone)]
 pub struct StructMember {
+    /// its name
     pub name: String,
+    /// its type
     pub ty: DataType,
     /// unpacked dimensions (a member array of an unpacked struct)
     pub dims: Vec<Range>,
     /// the default value of a member of an unpacked struct (IEEE 1800-2017 7.2.2)
     pub default: Option<Expr>,
+    /// where it is in the source
     pub line: Loc,
 }
 
+/// An enum type.
 #[derive(Debug, Clone)]
 pub struct EnumType {
     /// None: `int`
@@ -242,8 +307,11 @@ pub struct EnumType {
 /// first 0; the names `name[N]` makes after the first have none).
 #[derive(Debug, Clone)]
 pub struct EnumItem {
+    /// its name
     pub name: String,
+    /// its value
     pub value: Option<Expr>,
+    /// where it is in the source
     pub line: Loc,
 }
 
@@ -251,7 +319,9 @@ pub struct EnumItem {
 /// or the constants of an enum type a declaration there writes.
 #[derive(Debug, Clone)]
 pub enum LocalConst {
+    /// a parameter
     Param(Box<ParamDecl>),
+    /// an enum type, whose constants it declares
     Enum(std::rc::Rc<EnumType>),
 }
 
@@ -331,7 +401,9 @@ impl Item {
 /// `typedef ty name dims;` (IEEE 1800-2017 6.18).
 #[derive(Debug, Clone)]
 pub struct Typedef {
+    /// its name
     pub name: String,
+    /// its type
     pub ty: DataType,
     /// unpacked dimensions, outermost first
     pub dims: Vec<Range>,
@@ -341,6 +413,7 @@ pub struct Typedef {
     /// a nettype (`nettype T name;`, IEEE 1800-2017 6.6.7): a declaration of its name is a
     /// net of type T; Some(whether it has a resolution function)
     pub nettype: Option<bool>,
+    /// where it is in the source
     pub line: Loc,
 }
 
@@ -355,11 +428,14 @@ pub enum HeapKind {
     Assoc(Option<std::rc::Rc<DataType>>),
 }
 
+/// A net or variable declaration (also of ports and properties).
 #[derive(Debug, Clone)]
 pub struct Decl {
+    /// the port direction (None: not a port)
     pub dir: Option<Dir>,
     /// a net (not a variable): its net type
     pub is_net: bool,
+    /// the net type
     pub net: NetType,
     /// true if the kind was given explicitly (e.g. `output reg`) vs. implied
     pub explicit_kind: bool,
@@ -375,6 +451,7 @@ pub struct Decl {
     pub ty: std::rc::Rc<DataType>,
     /// `genvar` names (no type)
     pub genvar: bool,
+    /// the names declared
     pub names: Vec<Declarator>,
     /// declared `automatic` in a block: each activation (each instance of a fork branch) has
     /// its own copy
@@ -389,6 +466,7 @@ pub struct Decl {
     pub single: bool,
     /// an `interconnect` net: only port connections use it
     pub interconnect: bool,
+    /// where it is in the source
     pub line: Loc,
 }
 
@@ -417,8 +495,10 @@ impl Decl {
     }
 }
 
+/// A value parameter.
 #[derive(Debug, Clone)]
 pub struct ParamDecl {
+    /// a `localparam` (or a parameter that cannot be overridden)
     pub local: bool,
     /// a `specparam` (not allowed in parameter values and generate conditions)
     pub spec: bool,
@@ -428,9 +508,11 @@ pub struct ParamDecl {
     pub ty: Option<DataType>,
     /// the unpacked dimensions of an array parameter's declarator (the type's own follow)
     pub unpacked: Vec<Range>,
+    /// its name
     pub name: String,
     /// None: a parameter port without a default, which every instance must override
     pub value: Option<Expr>,
+    /// where it is in the source
     pub line: Loc,
 }
 
@@ -440,8 +522,11 @@ pub struct ParamDecl {
 /// class naming classes (`path`: `C #(args)::T`).
 #[derive(Debug, Clone)]
 pub struct ClassRef {
+    /// its name
     pub name: String,
+    /// the arguments
     pub args: Option<std::rc::Rc<Vec<Conn>>>,
+    /// typedefs of the class taken in turn (`C #(..)::T::U`)
     pub path: Vec<String>,
 }
 
@@ -449,7 +534,9 @@ pub struct ClassRef {
 /// typedefs of the blocks and subroutines around it (its arguments may name them).
 #[derive(Debug, Clone)]
 pub struct SpecUse {
+    /// the class
     pub class: ClassRef,
+    /// the typedefs around it
     pub typedefs: Vec<std::rc::Rc<Typedef>>,
 }
 
@@ -470,26 +557,38 @@ impl std::fmt::Display for ClassRef {
     }
 }
 
+/// A parameter value or port connection of an instance.
 #[derive(Debug, Clone)]
 pub enum Conn {
+    /// by position (None: empty)
     Positional(Option<Expr>),
+    /// `.name(e)` / `.name()`
     Named(String, Option<Expr>),
     /// SV `.*`
     Wildcard,
 }
 
+/// One instance of an `Item::Instances`.
 #[derive(Debug, Clone)]
 pub struct Instance {
+    /// its name
     pub name: String,
+    /// its unpacked dimensions
     pub dims: Vec<Range>,
+    /// its port connections
     pub conns: Vec<Conn>,
+    /// where it is in the source
     pub line: Loc,
 }
 
+/// A function or task.
 #[derive(Debug, Clone)]
 pub struct SubroutineDecl {
+    /// its name
     pub name: String,
+    /// a task (else a function)
     pub is_task: bool,
+    /// automatic (else static)
     pub automatic: bool,
     /// the type of the result as written (None: a task or a void function)
     pub ret: Option<DataType>,
@@ -508,112 +607,168 @@ pub struct SubroutineDecl {
     pub params: Vec<LocalConst>,
     /// typedefs declared in the subroutine
     pub typedefs: Vec<std::rc::Rc<Typedef>>,
+    /// its body
     pub body: Stmt,
+    /// where it is in the source
     pub line: Loc,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum ProcKind {
-    Initial,
-    Always,
-    AlwaysComb,
-    AlwaysFf,
-    AlwaysLatch,
-    Final,
-}
 
+/// An item of a module (also of a generate block or package).
 #[derive(Debug, Clone)]
 pub enum Item {
+    /// a net or variable declaration
     Decl(Decl),
+    /// a value parameter
     Param(Box<ParamDecl>),
     /// `parameter type T = logic [7:0];` (`default` None: no default type)
     TypeParam {
+        /// a `localparam`
         local: bool,
+        /// its name
         name: String,
+        /// its default value
         default: Option<std::rc::Rc<DataType>>,
+        /// where it is in the source
         line: Loc,
     },
     /// a `specify` path delay: `(a, b *> q) = (rise, fall);` (conditions and edges ignored)
     /// `parallel`: a `=>` path between two whole terminals (the same width, 30.4.5)
     SpecPath {
+        /// the sources
         srcs: Vec<String>,
+        /// the destinations
         dsts: Vec<String>,
+        /// the delay
         delay: Expr,
+        /// a parallel path (see above)
         parallel: bool,
+        /// where it is in the source
         line: Loc,
     },
     /// `defparam a.b.P = value;` (the target path includes the parameter name)
     Defparam {
+        /// the parameter's path
         target: Vec<String>,
+        /// its value
         value: Expr,
+        /// where it is in the source
         line: Loc,
     },
     /// `strength`: drive strength (strength0, strength1), levels 0 (highz) .. 7 (supply)
     ContAssign {
+        /// the delay
         delay: Option<Expr>,
+        /// the target
         lhs: Expr,
+        /// the value
         rhs: Expr,
+        /// (see above)
         strength: Option<(u8, u8)>,
+        /// where it is in the source
         line: Loc,
     },
+    /// an initial / always / final block
     Process {
+        /// its kind
         kind: ProcKind,
+        /// its body
         body: Stmt,
+        /// where it is in the source
         line: Loc,
     },
+    /// module, interface or program instances
     Instances {
+        /// the module name
         module: String,
+        /// its parameters
         params: Vec<Conn>,
+        /// the instances
         insts: Vec<Instance>,
+        /// where it is in the source
         line: Loc,
     },
+    /// a function or task
     Subroutine(Box<SubroutineDecl>),
+    /// a class
     Class(std::rc::Rc<ClassDecl>),
     /// a specialization `C #(args)` the module or package names (made by the compiler
     /// before code is compiled: virtual calls see the classes that exist then; until they
     /// dispatch through tables, A3)
     SpecUse(SpecUse),
+    /// a generate loop: `for (init_var = init; cond; step_var = step)`
     GenFor {
+        /// the loop variable the initialization assigns
         init_var: String,
+        /// the start value
         init: Expr,
+        /// the condition
         cond: Expr,
+        /// the loop variable the step assigns
         step_var: String,
+        /// the step's value
         step: Expr,
+        /// its name
         name: Option<String>,
+        /// its items
         items: Vec<Item>,
+        /// where it is in the source
         line: Loc,
     },
     /// `direct`: the whole block of an enclosing conditional (written without begin-end):
     /// its blocks are in the enclosing conditional's scope (IEEE 1800 27.5)
     GenIf {
+        /// the condition
         cond: Expr,
+        /// the items when the condition holds
         then_items: Vec<Item>,
+        /// the name of that block
         then_name: Option<String>,
+        /// the items otherwise
         else_items: Vec<Item>,
+        /// the name of that block
         else_name: Option<String>,
+        /// (see above)
         direct: bool,
+        /// where it is in the source
         line: Loc,
     },
+    /// a generate `case`
     GenCase {
+        /// the expression
         expr: Expr,
+        /// the arms: (labels (empty: default), block name, items)
         arms: Vec<(Vec<Expr>, Option<String>, Vec<Item>)>,
+        /// (as for `GenIf`)
         direct: bool,
+        /// where it is in the source
         line: Loc,
     },
+    /// a named or unnamed generate block
     GenBlock {
+        /// its name
         name: Option<String>,
+        /// its items
         items: Vec<Item>,
+        /// where it is in the source
         line: Loc,
     },
     /// gate primitive: and/or/nand/nor/xor/xnor/not/buf
     /// `dims`: an array of gate instances, e.g. `buf b[7:0] (o, i);`
     Gate {
+        /// the gate keyword
         kind: String,
+        /// the instance name
         inst_name: Option<String>,
+        /// its unpacked dimensions
         dims: Option<Range>,
+        /// its terminals (the outputs first)
         terms: Vec<Expr>,
+        /// its drive strength (strength0, strength1)
         strength: Option<(u8, u8)>,
+        /// its delay
         delay: Option<Expr>,
+        /// where it is in the source
         line: Loc,
     },
     /// a concurrent assertion
@@ -621,10 +776,14 @@ pub enum Item {
     /// an elaboration system task (IEEE 1800-2017 20.11): `$fatal`, `$error`, `$warning`,
     /// `$info` as an item, reported when its scope is elaborated
     ElabTask {
+        /// its name
         name: String,
+        /// the arguments
         args: Vec<Option<Expr>>,
+        /// where it is in the source
         line: Loc,
     },
+    /// a typedef
     Typedef(std::rc::Rc<Typedef>),
 }
 
@@ -633,6 +792,7 @@ pub enum Item {
 /// (16.5.1) at the ticks of `clock`.
 #[derive(Debug, Clone)]
 pub struct ConcAssert {
+    /// its kind
     pub kind: AssertKind,
     /// the assertion's label: a scope for its action blocks
     pub label: Option<String>,
@@ -640,16 +800,22 @@ pub struct ConcAssert {
     pub clock: EventCtl,
     /// `disable iff (e)` (or `default disable iff`): evaluated on current values
     pub disable: Option<Expr>,
+    /// the property
     pub prop: Property,
+    /// the pass action
     pub pass: Stmt,
     /// the fail action; the default reports an error
     pub fail: Stmt,
+    /// where it is in the source
     pub line: Loc,
 }
 
+/// The kind of a concurrent assertion.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum AssertKind {
+    /// `assert property`
     Assert,
+    /// `assume property`
     Assume,
     /// `cover property`: non-vacuous successes run the pass action
     Cover,
@@ -662,13 +828,19 @@ pub enum AssertKind {
 pub enum Property {
     /// holds when the sequence matches (weak: an attempt still running at the end passes)
     Seq(Sequence),
+    /// `not p`
     Not(Box<Property>),
+    /// `p and q`
     And(Box<Property>, Box<Property>),
+    /// `p or q`
     Or(Box<Property>, Box<Property>),
     /// `ante |-> cons`, `ante |=> cons` (`next`)
     Implies {
+        /// the antecedent
         ante: Sequence,
+        /// `|=>` (else `|->`)
         next: bool,
+        /// the consequent
         cons: Box<Property>,
     },
     /// `if (e) p [else q]`
@@ -679,8 +851,11 @@ pub enum Property {
 /// `unbounded`. The bounds are constant expressions.
 #[derive(Debug, Clone)]
 pub struct Cycles {
+    /// the lower bound
     pub lo: Expr,
+    /// the upper bound (None: \`lo\` alone)
     pub hi: Option<Expr>,
+    /// the upper bound is `$`
     pub unbounded: bool,
 }
 
@@ -697,8 +872,11 @@ pub enum Sequence {
     Goto(Expr, Cycles),
     /// `b[=n]`
     NonCons(Expr, Cycles),
+    /// `s or t`
     Or(Box<Sequence>, Box<Sequence>),
+    /// `s and t`
     And(Box<Sequence>, Box<Sequence>),
+    /// `s intersect t`
     Intersect(Box<Sequence>, Box<Sequence>),
     /// `b throughout s`
     Throughout(Expr, Box<Sequence>),
@@ -711,6 +889,7 @@ pub enum Sequence {
 /// `ExprKind::MethodCall(this, m, ..)`); `super` names `this` as the base class.
 #[derive(Debug, Clone)]
 pub struct ClassDecl {
+    /// its name
     pub name: String,
     /// the parameter ports `#(...)` of a parameterized class (`Item::Param` and
     /// `Item::TypeParam`): each specialization has its own values
@@ -722,6 +901,7 @@ pub struct ClassDecl {
     /// `extends B #(params)`: B's parameter values as written (the compiler specializes B
     /// in the class's scope)
     pub base_params: Option<std::rc::Rc<Vec<Conn>>>,
+    /// the arguments of `extends B(args)`
     pub base_args: Option<Vec<Expr>>,
     /// an interface class (IEEE 1800-2017 8.26): pure virtual methods, types and parameters
     pub interface: bool,
@@ -760,15 +940,20 @@ pub struct ClassDecl {
     pub constraints: Vec<Constraint>,
     /// the pure constraints the class declares (IEEE 1800-2017 18.5.2)
     pub pure_constraints: Vec<String>,
+    /// where it is in the source
     pub line: Loc,
 }
 
 /// `constraint name { items }`.
 #[derive(Debug, Clone)]
 pub struct Constraint {
+    /// its name
     pub name: String,
+    /// `static constraint`
     pub static_: bool,
+    /// its items
     pub items: Vec<CItem>,
+    /// where it is in the source
     pub line: Loc,
 }
 
@@ -777,19 +962,27 @@ pub struct Constraint {
 pub enum CItem {
     /// an expression that must be true (`soft`: unless it conflicts with others)
     Expr {
+        /// `soft`
         soft: bool,
+        /// the expression
         e: Expr,
     },
     /// `e inside {set}`: values and ranges `[lo:hi]`
     Inside {
+        /// `soft`
         soft: bool,
+        /// the expression
         e: Expr,
+        /// the values and ranges `[lo:hi]`
         set: Vec<(Expr, Option<Expr>)>,
     },
     /// `e dist {items}`
     Dist {
+        /// `soft`
         soft: bool,
+        /// the expression
         e: Expr,
+        /// its items
         items: Vec<DistItem>,
     },
     /// `guard -> items`
@@ -798,8 +991,11 @@ pub enum CItem {
     If(Expr, Vec<CItem>, Vec<CItem>),
     /// `foreach (arr[i, j]) items`
     Foreach {
+        /// the array
         arr: Expr,
+        /// the loop variables per dimension (None: a skipped dimension)
         vars: Vec<Option<String>>,
+        /// its items
         items: Vec<CItem>,
     },
     /// `unique {values}`
@@ -814,270 +1010,408 @@ pub enum CItem {
 /// of the range has it; else `:/`, the range shares it).
 #[derive(Debug, Clone)]
 pub struct DistItem {
+    /// the value, or the lower bound of the range
     pub lo: Expr,
+    /// the upper bound of the range
     pub hi: Option<Expr>,
+    /// `:=` (else `:/`)
     pub per_value: bool,
+    /// the weight
     pub weight: Expr,
 }
 
+/// An edge of an event control.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Edge {
+    /// any change
     Any,
+    /// `posedge`
     Pos,
+    /// `negedge`
     Neg,
 }
 
+/// An event control.
 #[derive(Debug, Clone)]
 pub enum EventCtl {
+    /// `@*`: the expressions the statement reads
     Star,
+    /// `@(edge e or ...)`
     List(Vec<(Edge, Expr)>),
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Join {
-    All,
-    Any,
-    None,
-}
 
+/// A case keyword.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum CaseKind {
+    /// `case`
     Case,
+    /// `casez`
     CaseZ,
+    /// `casex`
     CaseX,
 }
 
+/// A delay or event control of a statement or assignment.
 #[derive(Debug, Clone)]
 pub enum Timing {
+    /// `#d`
     Delay(Expr),
+    /// `@(...)`
     Event(EventCtl),
     /// intra-assignment `repeat (n) @(ev)`
     Repeat(Expr, EventCtl),
 }
 
+/// A statement.
 #[derive(Debug, Clone)]
 pub enum Stmt {
+    /// `;`
     Null,
     /// `fork`: Some(join kind) for fork ... join / join_any / join_none
     /// `imports`: the block's imports
     /// `params`: parameters declared in the block (local to it)
     Block {
+        /// its name
         name: Option<String>,
+        /// its declarations
         decls: Vec<Decl>,
+        /// (see above)
         imports: Vec<Import>,
+        /// parameters and enum types declared in the block
         params: Vec<LocalConst>,
+        /// typedefs declared in the block
         typedefs: Vec<std::rc::Rc<Typedef>>,
+        /// the statements
         stmts: Vec<Stmt>,
+        /// (see above)
         fork: Option<Join>,
     },
+    /// a blocking or nonblocking assignment
     Assign {
+        /// the target
         lhs: Expr,
+        /// the value
         rhs: Expr,
+        /// `<=` (else `=`)
         nonblocking: bool,
+        /// an intra-assignment delay or event control
         timing: Option<Timing>,
+        /// where it is in the source
         line: Loc,
     },
+    /// `if` / `else`
     If {
+        /// the condition
         cond: Expr,
+        /// the statement when the condition holds
         then_s: Box<Stmt>,
+        /// the statement otherwise
         else_s: Option<Box<Stmt>>,
+        /// where it is in the source
         line: Loc,
     },
     /// `if (a &&& e matches p ...) then else` (IEEE 1800-2017 12.6.2): the parts of the
     /// condition, left to right; the pattern variables are visible in `then_s`
     IfMatches {
+        /// the condition
         cond: Vec<CondPart>,
+        /// the statement when the condition holds
         then_s: Box<Stmt>,
+        /// the statement otherwise
         else_s: Option<Box<Stmt>>,
+        /// where it is in the source
         line: Loc,
     },
     /// `case (e) matches` (12.6.1): the first item whose pattern matches and whose guard
     /// holds runs, else `default`; `unique`: `priority` (no item matching is reported;
     /// `unique case ... matches` is not supported)
     CaseMatches {
+        /// its kind
         kind: CaseKind,
+        /// `unique` / `priority`
         unique: bool,
+        /// the expression
         expr: Expr,
+        /// its items
         items: Vec<MatchItem>,
+        /// the `default` statement
         default: Option<Box<Stmt>>,
+        /// where it is in the source
         line: Loc,
     },
+    /// a case statement: arms of labels and a statement
     Case {
+        /// its kind
         kind: CaseKind,
+        /// the expression
         expr: Expr,
+        /// the arms: (labels, statement)
         arms: Vec<(Vec<Expr>, Stmt)>,
+        /// the `default` statement
         default: Option<Box<Stmt>>,
+        /// where it is in the source
         line: Loc,
     },
+    /// a `for` loop
     For {
+        /// the initialization statement
         init: Box<Stmt>,
+        /// the condition
         cond: Expr,
+        /// the step statement
         step: Box<Stmt>,
+        /// its body
         body: Box<Stmt>,
+        /// where it is in the source
         line: Loc,
     },
+    /// a `while` loop
     While {
+        /// the condition
         cond: Expr,
+        /// its body
         body: Box<Stmt>,
+        /// where it is in the source
         line: Loc,
     },
+    /// a `do ... while` loop
     DoWhile {
+        /// the condition
         cond: Expr,
+        /// its body
         body: Box<Stmt>,
+        /// where it is in the source
         line: Loc,
     },
+    /// a `repeat` loop
     Repeat {
+        /// the number of iterations
         count: Expr,
+        /// its body
         body: Box<Stmt>,
+        /// where it is in the source
         line: Loc,
     },
+    /// a `forever` loop
     Forever {
+        /// its body
         body: Box<Stmt>,
+        /// where it is in the source
         line: Loc,
     },
+    /// a statement after a delay or event control
     Timed {
+        /// the delay or event control
         timing: Timing,
+        /// its body
         body: Box<Stmt>,
+        /// where it is in the source
         line: Loc,
     },
+    /// `wait (cond) stmt`
     Wait {
+        /// the condition
         cond: Expr,
+        /// its body
         body: Box<Stmt>,
+        /// where it is in the source
         line: Loc,
     },
+    /// a system task call
     SysTask {
+        /// its name
         name: String,
+        /// the arguments
         args: Vec<Option<Expr>>,
+        /// where it is in the source
         line: Loc,
     },
+    /// a call of a module task (or a void function)
     TaskCall {
+        /// its name
         name: String,
+        /// the arguments
         args: Vec<Expr>,
+        /// where it is in the source
         line: Loc,
     },
     /// a method call as a statement (a task, or a function whose result is not used)
     MethodCall {
+        /// the object
         obj: Expr,
+        /// its name
         name: String,
+        /// the arguments
         args: Vec<Expr>,
+        /// where it is in the source
         line: Loc,
     },
     /// `C::m(args);`: a static method call as a statement
     StaticCall {
+        /// the class
         class: ClassRef,
+        /// its name
         name: String,
+        /// the arguments
         args: Vec<Expr>,
+        /// where it is in the source
         line: Loc,
     },
+    /// `disable name`
     Disable {
+        /// its name
         name: String,
+        /// where it is in the source
         line: Loc,
     },
     /// `force lhs = rhs` (`rhs` None: `release lhs`)
     Force {
+        /// the target
         lhs: Expr,
+        /// the value
         rhs: Option<Expr>,
+        /// where it is in the source
         line: Loc,
     },
-    /// `-> e`, `->> e` (nonblocking: in the NBA region)
-    /// `-> e` / `->> e`: a module's event (a name) or an event property
+    /// `-> e` / `->> e` (nonblocking: in the NBA region): a module's event (a name) or an
+    /// event property
     Trigger {
+        /// the event
         target: Expr,
+        /// `->>` (else `->`)
         nonblocking: bool,
+        /// where it is in the source
         line: Loc,
     },
+    /// `return [value]`
     Return {
+        /// the value returned
         value: Option<Expr>,
+        /// where it is in the source
         line: Loc,
     },
+    /// `break`
     Break {
+        /// where it is in the source
         line: Loc,
     },
+    /// `continue`
     Continue {
+        /// where it is in the source
         line: Loc,
     },
     /// `void'(f(...))`: a function call whose value is not used; also an array method with
     /// `with` called as a statement (`q.sort with (e);`)
     Discard {
+        /// the expression
         e: Expr,
+        /// where it is in the source
         line: Loc,
     },
     /// `wait fork`: until the fork branches the process started have ended
     WaitFork {
+        /// where it is in the source
         line: Loc,
     },
     /// `foreach (array[i, j])` over an array the compiler resolves (a member, an element, a
     /// name declared elsewhere): one loop per named variable (None: a skipped dimension)
     Foreach {
+        /// the array
         array: Expr,
+        /// the loop variables per dimension (None: a skipped dimension)
         vars: Vec<Option<String>>,
+        /// its body
         body: Box<Stmt>,
+        /// where it is in the source
         line: Loc,
     },
     /// a deferred immediate assertion (IEEE 1800-2017 16.4): the condition is evaluated
     /// here, the action runs in the Reactive region (`#0`) or the Postponed region (`final`)
     /// of the time step, once for the last evaluation in it
     Deferred {
+        /// `final` (else `#0`)
         final_: bool,
+        /// a `cover` (else `assert` / `assume`)
         cover: bool,
+        /// the condition
         cond: Expr,
+        /// the pass action
         pass: Box<Stmt>,
+        /// the fail action
         fail: Box<Stmt>,
+        /// where it is in the source
         line: Loc,
     },
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum UnOp {
-    Plus,
-    Neg,
-    Not,
-    LNot,
-    RedAnd,
-    RedOr,
-    RedXor,
-    RedNand,
-    RedNor,
-    RedXnor,
-}
 
+/// A binary operator.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum BinOp {
+    /// `+`
     Add,
+    /// `-`
     Sub,
+    /// `*`
     Mul,
+    /// `/`
     Div,
+    /// `%`
     Mod,
+    /// `**`
     Pow,
+    /// `&`
     And,
+    /// `|`
     Or,
+    /// `^`
     Xor,
+    /// `~^`
     Xnor,
+    /// `&&`
     LAnd,
+    /// `||`
     LOr,
+    /// `==`
     Eq,
+    /// `!=`
     Ne,
+    /// `===`
     CaseEq,
+    /// `!==`
     CaseNe,
+    /// `==?`
     WildEq,
+    /// `!=?`
     WildNe,
     /// an `inside` set's value test (IEEE 1800-2017 11.4.13): `==?` of integral operands,
     /// `==` of others (strings, reals)
     InsideEq,
+    /// `<`
     Lt,
+    /// `<=`
     Le,
+    /// `>`
     Gt,
+    /// `>=`
     Ge,
+    /// `<<`
     Shl,
+    /// `>>`
     Shr,
+    /// `<<<`
     AShl,
+    /// `>>>`
     AShr,
 }
 
 /// An expression with where it starts (`Loc::NONE`: synthesized, no location of its own).
 #[derive(Clone)]
 pub struct Expr {
+    /// its kind
     pub kind: ExprKind,
+    /// where it is in the source
     pub line: Loc,
 }
 
@@ -1090,6 +1424,7 @@ impl std::fmt::Debug for Expr {
 }
 
 impl Expr {
+    /// An expression of `kind` at `line`.
     pub fn new(kind: ExprKind, line: Loc) -> Expr {
         Expr { kind, line }
     }
@@ -1358,25 +1693,38 @@ impl From<ExprKind> for Expr {
     }
 }
 
+/// The kind of an expression.
 #[derive(Debug, Clone)]
 pub enum ExprKind {
+    /// a number literal
     Num(Number),
+    /// a real literal
     Real(f64),
+    /// a string literal
     Str(String),
+    /// a simple name (resolved by the compiler)
     Ident(String),
     /// hierarchical a.b.c
     Hier(Vec<String>),
+    /// `a[i]`
     Index(Box<Expr>, Box<Expr>),
     /// [msb:lsb]
     Range(Box<Expr>, Box<Expr>, Box<Expr>),
     /// [base +: width] (up=true) or [base -: width]
     IndexedRange(Box<Expr>, Box<Expr>, Box<Expr>, bool),
+    /// a unary operation
     Unary(UnOp, Box<Expr>),
+    /// a binary operation
     Binary(BinOp, Box<Expr>, Box<Expr>),
+    /// `c ? a : b`
     Cond(Box<Expr>, Box<Expr>, Box<Expr>),
+    /// `{a, b}`
     Concat(Vec<Expr>),
+    /// `{n{a, b}}`
     Repl(Box<Expr>, Vec<Expr>),
+    /// a call of a function: `f(args)`
     Call(String, Vec<Expr>),
+    /// a system function call
     SysCall(String, Vec<Expr>),
     /// a data type where a value can be a type (a type parameter's value)
     Type(std::rc::Rc<DataType>),
@@ -1409,9 +1757,13 @@ pub enum ExprKind {
     /// element; in `e` the element is `$it<depth>` and its index `$ix<depth>` (`depth`:
     /// of `with` expressions nested in one another, from 0)
     ArrayWith {
+        /// the array
         arr: Box<Expr>,
+        /// the method
         method: String,
+        /// the nesting depth (see above)
         depth: usize,
+        /// the `with` expression
         with: Box<Expr>,
     },
     /// `obj.randomize(vars) with {constraints}` (IEEE 1800-2017 18.6, 18.7): obj None: of
@@ -1423,39 +1775,54 @@ pub enum ExprKind {
     /// it, IEEE 1800-2017 18.7; `local::x` is the caller's `x`); `only`: `with (a, b)`, only
     /// these names are the object's (18.7.1)
     Randomize {
+        /// the object
         obj: Option<Box<Expr>>,
+        /// the variables to randomize (empty: all `rand` ones)
         vars: Vec<Expr>,
+        /// the inline constraints
         with: Option<Vec<CItem>>,
+        /// `std::randomize`
         std: bool,
+        /// (see above)
         only: Option<Vec<String>>,
     },
     /// `$` in an index of a queue: its last index
     Last,
     /// `++x` / `x--` in an expression: assigns `x` and gives the new (prefix) or old value
     IncDec {
+        /// written before the operand
         prefix: bool,
+        /// `++` (else `--`)
         inc: bool,
+        /// the expression
         e: Box<Expr>,
     },
     /// `(lhs = rhs)` in an expression (IEEE 1800-2017 11.3.6; `(a += b)` has `a + b` as
     /// `rhs`): assigns lhs (blocking) and gives its new value
     AssignExpr {
+        /// the target
         lhs: Box<Expr>,
+        /// the value
         rhs: Box<Expr>,
     },
     /// `T::x` through a type parameter `T` (a class, known per specialization), `C #(..)::x`
     /// of a specialization: a static property or a constant of the class (`T::f()` is a
     /// `StaticCall` of `T`)
     ClassMember {
+        /// the class
         class: ClassRef,
+        /// its name
         name: String,
     },
     /// a streaming concatenation (IEEE 1800-2017 11.4.14): `{>> {items}}` (the items as a
     /// stream), `{<< slice {items}}` (blocks of `slice` bits, a constant or a type, from the
     /// right end in reverse order; default 1)
     Stream {
+        /// `<<` (else `>>`)
         left: bool,
+        /// the slice size (see above)
         slice: Option<Box<Expr>>,
+        /// its items
         items: Vec<Expr>,
     },
     /// `tagged M e` / `tagged M` (IEEE 1800-2017 11.9): a value of the tagged union type of
@@ -1566,7 +1933,9 @@ impl Stmt {
 /// A part of a condition with patterns (`a &&& e matches p`).
 #[derive(Debug, Clone)]
 pub enum CondPart {
+    /// a boolean condition
     Expr(Expr),
+    /// `e matches pattern`
     Matches(Expr, MatchPattern),
 }
 
@@ -1586,15 +1955,20 @@ impl CondPart {
 /// An item of `case ... matches`: its pattern, guard (`&&& g`) and statement.
 #[derive(Debug, Clone)]
 pub struct MatchItem {
+    /// the pattern
     pub pattern: MatchPattern,
+    /// the `&&& guard`
     pub guard: Option<Expr>,
+    /// its body
     pub body: Stmt,
+    /// where it is in the source
     pub line: Loc,
 }
 
 /// An item of an assignment pattern.
 #[derive(Debug, Clone)]
 pub enum PatItem {
+    /// a value by position
     Pos(Expr),
     /// `member: value` (or, for an array, an index named by a parameter)
     Key(String, Expr),

@@ -9,6 +9,7 @@ use crate::syntax::tree::*;
 use crate::Result;
 
 impl Parser {
+    /// Parse a whole file: its descriptions.
     pub(crate) fn source_text(&mut self) -> Result<Vec<Description>> {
         let mut v = Vec::new();
         while !self.at_eof() {
@@ -74,6 +75,7 @@ impl Parser {
         Ok(ModuleDecl { kind, name, lifetime, extern_, imports, params, ports, items, loc })
     }
 
+    /// An optional `static` / `automatic`.
     pub(crate) fn lifetime(&mut self) -> Option<Lifetime> {
         if self.eat_kw(Kw::Static) {
             Some(Lifetime::Static)
@@ -130,6 +132,7 @@ impl Parser {
         Ok(Ports::NonAnsi(v))
     }
 
+    /// The port list starts with an ANSI port declaration (a direction, type or interface).
     fn is_ansi_port_start(&self) -> bool {
         match self.peek() {
             T::Kw(k) if dir_kw(*k).is_some() || net_kw(*k).is_some() => true,

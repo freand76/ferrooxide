@@ -26,29 +26,41 @@ const COVERAGE_MACROS: [(&str, &str); 15] = [
     ("SV_COV_PARTIAL", "2"),
 ];
 
+/// A text macro (`define).
 #[derive(Clone, Debug)]
 struct Macro {
+    /// the formal parameters (None: a macro without parentheses)
     params: Option<Vec<String>>,
     /// default values of the parameters (`define M(a, b = 1)`)
     defaults: Vec<Option<String>>,
+    /// the replacement text
     body: String,
 }
 
+/// The preprocessor: macros, includes and conditional compilation.
 pub struct Preprocessor {
+    /// the defined macros
     macros: HashMap<String, Macro>,
+    /// the include directories
     incdirs: Vec<PathBuf>,
+    /// the include / macro nesting depth
     depth: usize,
     /// while a macro body is expanded: the line of the (outermost) invocation, for `__LINE__
     macro_line: Option<u32>,
 }
 
+/// An open `ifdef / `ifndef.
 struct Cond {
+    /// its text is being kept
     active: bool,
+    /// a branch was taken already (the rest are skipped)
     taken: bool,
+    /// the enclosing text is being kept
     parent_active: bool,
 }
 
 impl Preprocessor {
+    /// A preprocessor with the predefined macros and those of `opts`.
     pub fn new(opts: &Options) -> Self {
         let mut macros = HashMap::new();
         // Icarus-compatible output is the goal, so code written for Icarus takes its paths
@@ -63,6 +75,7 @@ impl Preprocessor {
         Preprocessor { macros, incdirs: opts.incdirs.clone(), depth: 0, macro_line: None }
     }
 
+    /// The preprocessed text of a file.
     pub fn process_file(&mut self, path: &Path) -> Result<String> {
         Ok(self.process_file_mapped(path)?.0)
     }
@@ -83,10 +96,13 @@ impl Preprocessor {
         self.process_text_mapped(&text, &path.display().to_string(), &dir)
     }
 
+    /// The preprocessed text of `text` (`fname`: its name, `dir`: where its includes are looked for
+    /// first).
     pub fn process_text(&mut self, text: &str, fname: &str, dir: &Path) -> Result<String> {
         Ok(self.process_text_mapped(text, fname, dir)?.0)
     }
 
+    /// (as `process_text`, with the line map; counts the nesting depth)
     fn process_text_mapped(&mut self, text: &str, fname: &str, dir: &Path) -> Result<(String, Vec<LineSeg>)> {
         self.depth += 1;
         if self.depth > 64 {
@@ -97,6 +113,7 @@ impl Preprocessor {
         r
     }
 
+    /// Preprocess `text`: the output and its line map.
     fn run(&mut self, text: &str, fname: &str, dir: &Path) -> Result<(String, Vec<LineSeg>)> {
         let s: Vec<char> = text.chars().collect();
         let mut out = String::with_capacity(text.len());
@@ -644,6 +661,7 @@ fn escaped_ident(s: &[char], i: &mut usize) -> String {
     s[st..*i].iter().collect()
 }
 
+/// Read a name at `*i` (after spaces and tabs), moving `*i` past it.
 fn read_ident(s: &[char], i: &mut usize) -> String {
     while *i < s.len() && (s[*i] == ' ' || s[*i] == '\t') {
         *i += 1;
@@ -655,6 +673,7 @@ fn read_ident(s: &[char], i: &mut usize) -> String {
     s[st..*i].iter().collect()
 }
 
+/// A macro body with its formal parameters replaced by the actual arguments.
 fn substitute_params(body: &str, params: &[String], args: &[String]) -> String {
     let b: Vec<char> = body.chars().collect();
     let mut out = String::new();

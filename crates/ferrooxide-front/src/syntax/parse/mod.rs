@@ -18,9 +18,14 @@ use super::tree::*;
 use crate::{Error, Result};
 use std::collections::{HashMap, HashSet};
 
+/// The parser: tokens to a syntax tree. It tracks the type names in scope, the only names it
+/// resolves.
 pub struct Parser {
+    /// the tokens (ending with `T::Eof`)
     toks: Vec<Token>,
+    /// the current token
     pos: usize,
+    /// the preprocessed file (for messages)
     file: String,
     /// `crate::file_index` of `file`
     file_idx: u32,
@@ -43,12 +48,16 @@ pub struct Parser {
 /// What a parser carries from one file to the next of the same compilation unit.
 #[derive(Default, Clone)]
 pub struct UnitState {
+    /// the type names of the file scope
     pub unit_types: HashSet<String>,
+    /// (see `Parser::packages`)
     pub packages: HashMap<String, HashSet<String>>,
+    /// (see `Parser::classes`)
     pub classes: HashMap<String, HashSet<String>>,
 }
 
 impl Parser {
+    /// A parser of `toks` with the type names of the files before.
     pub fn new(toks: Vec<Token>, file: String, state: UnitState) -> Parser {
         let mut packages = state.packages;
         // the built-in package `std` (process, semaphore, mailbox, randomize)
@@ -63,26 +72,32 @@ impl Parser {
         Parser { toks, pos: 0, file, file_idx, scopes: vec![unit], packages, classes, in_constraint: false, in_generate: 0, block_label: None, in_package: None }
     }
 
+    /// What the next file of the compilation unit carries on.
     pub fn into_state(mut self) -> UnitState {
         UnitState { unit_types: std::mem::take(&mut self.scopes[0]), packages: self.packages, classes: self.classes }
     }
 
     // ---------------------------------------------------------------- tokens
 
+    /// The current token.
     pub(crate) fn peek(&self) -> &T {
         &self.toks[self.pos].t
     }
+    /// The token `k` ahead.
     pub(crate) fn peek_at(&self, k: usize) -> &T {
         let i = (self.pos + k).min(self.toks.len() - 1);
         &self.toks[i].t
     }
+    /// The line of the current token.
     pub(crate) fn line(&self) -> u32 {
         self.toks[self.pos].line
     }
+    /// The location of the current token.
     pub(crate) fn loc(&self) -> Loc {
         let t = &self.toks[self.pos];
         Loc { file: self.file_idx, line: t.line, col: t.col }
     }
+    /// Move to the next token, returning the current one.
     pub(crate) fn bump(&mut self) -> T {
         let t = self.toks[self.pos].t.clone();
         if self.pos < self.toks.len() - 1 {
@@ -90,27 +105,34 @@ impl Parser {
         }
         t
     }
+    /// An error at the current token.
     pub(crate) fn err<X>(&self, msg: impl Into<String>) -> Result<X> {
         Err(Error { msg: msg.into(), file: self.file.clone(), line: self.line() })
     }
+    /// The current token is punctuation `p`.
     pub(crate) fn is_p(&self, p: &str) -> bool {
         matches!(self.peek(), T::Punct(q) if *q == p)
     }
+    /// The token `k` ahead is punctuation `p`.
     pub(crate) fn is_p_at(&self, k: usize, p: &str) -> bool {
         matches!(self.peek_at(k), T::Punct(q) if *q == p)
     }
+    /// The current token is keyword `k`.
     pub(crate) fn is_kw(&self, k: Kw) -> bool {
         matches!(self.peek(), T::Kw(q) if *q == k)
     }
+    /// The token `n` ahead is keyword `k`.
     pub(crate) fn is_kw_at(&self, n: usize, k: Kw) -> bool {
         matches!(self.peek_at(n), T::Kw(q) if *q == k)
     }
+    /// The keyword of the current token, if it is one.
     pub(crate) fn kw(&self) -> Option<Kw> {
         match self.peek() {
             T::Kw(k) => Some(*k),
             _ => None,
         }
     }
+    /// Skip punctuation `p` if it is the current token.
     pub(crate) fn eat_p(&mut self, p: &str) -> bool {
         if self.is_p(p) {
             self.bump();
@@ -119,6 +141,7 @@ impl Parser {
             false
         }
     }
+    /// Skip keyword `k` if it is the current token.
     pub(crate) fn eat_kw(&mut self, k: Kw) -> bool {
         if self.is_kw(k) {
             self.bump();
@@ -127,6 +150,7 @@ impl Parser {
             false
         }
     }
+    /// Skip punctuation `p`, or fail.
     pub(crate) fn expect_p(&mut self, p: &str) -> Result<()> {
         if self.eat_p(p) {
             Ok(())
@@ -134,6 +158,7 @@ impl Parser {
             self.err(format!("expected '{p}', found {}", self.describe()))
         }
     }
+    /// Skip keyword `k`, or fail.
     pub(crate) fn expect_kw(&mut self, k: Kw) -> Result<()> {
         if self.eat_kw(k) {
             Ok(())
@@ -141,9 +166,11 @@ impl Parser {
             self.err(format!("expected '{}', found {}", k.as_str(), self.describe()))
         }
     }
+    /// The current token, for messages.
     pub(crate) fn describe(&self) -> String {
         describe(self.peek())
     }
+    /// At the end of the tokens.
     pub(crate) fn at_eof(&self) -> bool {
         matches!(self.peek(), T::Eof)
     }
@@ -167,6 +194,7 @@ impl Parser {
     pub(crate) fn is_ident(&self) -> bool {
         self.is_ident_at(0)
     }
+    /// The token `k` ahead is a name (an identifier or a soft keyword).
     pub(crate) fn is_ident_at(&self, k: usize) -> bool {
         match self.peek_at(k) {
             T::Ident(_) => true,
@@ -174,6 +202,7 @@ impl Parser {
             _ => false,
         }
     }
+    /// The token `k` ahead is an identifier (not a keyword).
     pub(crate) fn is_plain_ident_at(&self, k: usize) -> bool {
         matches!(self.peek_at(k), T::Ident(_))
     }
@@ -218,15 +247,19 @@ impl Parser {
 
     // ---------------------------------------------------------------- type names
 
+    /// Open a scope of type names.
     pub(crate) fn push_scope(&mut self) {
         self.scopes.push(HashSet::new());
     }
+    /// Close the innermost scope, returning its type names.
     pub(crate) fn pop_scope(&mut self) -> HashSet<String> {
         self.scopes.pop().unwrap_or_default()
     }
+    /// Declare a type name in the innermost scope.
     pub(crate) fn add_type(&mut self, name: &str) {
         self.scopes.last_mut().unwrap().insert(name.to_string());
     }
+    /// `name` is a type name in scope.
     pub(crate) fn is_type_name(&self, name: &str) -> bool {
         self.scopes.iter().any(|s| s.contains(name))
     }
@@ -290,6 +323,7 @@ impl Parser {
     }
 }
 
+/// A token, for messages.
 pub(crate) fn describe(t: &T) -> String {
     match t {
         T::Kw(k) => format!("'{}'", k.as_str()),

@@ -7,6 +7,7 @@ use crate::syntax::token::T;
 use crate::syntax::tree::*;
 use crate::Result;
 
+/// `Box::new`, for the expression constructors.
 fn bx(e: Expr) -> Box<Expr> {
     Box::new(e)
 }
@@ -181,6 +182,7 @@ impl Parser {
         })
     }
 
+    /// The binary operator at the current token and its precedence (higher binds tighter).
     fn binop(&self) -> Option<(BinOp, u8)> {
         let T::Punct(p) = self.peek() else { return None };
         Some(match *p {
@@ -214,6 +216,8 @@ impl Parser {
         })
     }
 
+    /// A binary expression whose operators bind at least as tightly as `min_prec` (precedence
+    /// climbing).
     fn binary(&mut self, min_prec: u8) -> Result<Expr> {
         let mut lhs = self.unary()?;
         loop {
@@ -251,6 +255,7 @@ impl Parser {
         Ok(lhs)
     }
 
+    /// A unary expression: prefix operators, then a primary with its postfix parts.
     fn unary(&mut self) -> Result<Expr> {
         let loc = self.loc();
         let op = match self.peek() {
@@ -291,6 +296,7 @@ impl Parser {
         self.primary()
     }
 
+    /// A primary expression with its selects, members and calls.
     pub(crate) fn primary(&mut self) -> Result<Expr> {
         let loc = self.loc();
         let t = self.peek().clone();
@@ -940,6 +946,7 @@ impl Parser {
         Ok(v)
     }
 
+    /// The items of `dist { ... }`.
     fn dist_items(&mut self) -> Result<Vec<DistItem>> {
         self.expect_p("{")?;
         let mut v = Vec::new();

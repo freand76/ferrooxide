@@ -1,8 +1,10 @@
 //! Verilog / SystemVerilog front end: preprocessor, lexer, parser (`syntax`), the lowering
 //! of its syntax tree (`lower`) and the AST the compiler reads.
 
+/// The AST the lowering makes and the compiler reads.
 pub mod ast;
 pub mod dump;
+/// The lexer.
 pub mod lexer;
 pub mod lower;
 pub mod preproc;
@@ -12,10 +14,14 @@ use std::collections::HashMap;
 use std::fmt;
 use std::path::PathBuf;
 
+/// An error with where it happened (a line of a preprocessed file).
 #[derive(Debug, Clone)]
 pub struct Error {
+    /// the message
     pub msg: String,
+    /// the preprocessed file
     pub file: String,
+    /// the line in it (0: none)
     pub line: u32,
 }
 
@@ -36,8 +42,11 @@ impl fmt::Display for Error {
 /// line `l + delta` of `file` (an included file, or the file itself between includes).
 #[derive(Clone, Debug, PartialEq)]
 pub struct LineSeg {
+    /// the first line of the preprocessed text the segment covers
     pub start: u32,
+    /// the source file its lines come from
     pub file: String,
+    /// added to a line of the preprocessed text to give the source line
     pub delta: i64,
 }
 
@@ -45,6 +54,7 @@ pub struct LineSeg {
 /// the preprocessed text; messages print them through `src_loc`.
 static LINE_MAPS: std::sync::OnceLock<std::sync::Mutex<HashMap<String, Vec<LineSeg>>>> = std::sync::OnceLock::new();
 
+/// Record the line map of preprocessed file `file`.
 pub(crate) fn set_line_map(file: &str, segs: Vec<LineSeg>) {
     let m = LINE_MAPS.get_or_init(Default::default);
     m.lock().unwrap().insert(file.to_string(), segs);
@@ -93,11 +103,15 @@ pub fn loc_str(file: &str, line: u32) -> String {
 
 impl std::error::Error for Error {}
 
+/// The result of the front end's steps.
 pub type Result<T> = std::result::Result<T, Error>;
 
+/// Options of the front end.
 #[derive(Default, Clone)]
 pub struct Options {
+    /// `+define+` / `-D` macros: name -> value
     pub defines: HashMap<String, String>,
+    /// `+incdir+` / `-I` include directories
     pub incdirs: Vec<PathBuf>,
     /// every file is a compilation unit of its own (`-u`): macros, `timescale,
     /// `default_nettype and file-scope items do not carry over to the next file

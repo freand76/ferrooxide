@@ -6,33 +6,46 @@ use super::kw::Kw;
 use crate::lexer::{self, Number, Tok};
 use crate::Result;
 
+/// A token of the parser.
 #[derive(Clone, Debug, PartialEq)]
 pub enum T {
+    /// a keyword
     Kw(Kw),
     /// a name (escaped names without the backslash)
     Ident(String),
+    /// a system name (`$display`)
     SysIdent(String),
+    /// an integer literal
     Num(Number),
+    /// a real literal
     Real(f64),
     /// a time literal: value and unit (power of ten of seconds)
     Time(f64, i32),
     /// `1step`
     Step,
+    /// a string literal
     Str(String),
+    /// an operator or punctuation
     Punct(&'static str),
     /// a directive from the preprocessor (`__fx_timescale`, `__fx_nettype`, `__fx_uncdrive`,
     /// `__fx_keywords`, `__fx_resetall`)
     Directive(String),
+    /// the end of the text
     Eof,
 }
 
+/// A token with where it is.
 #[derive(Clone, Debug)]
 pub struct Token {
+    /// what it is
     pub t: T,
+    /// its line in the preprocessed text
     pub line: u32,
     /// the column (from 1) in the preprocessed text
     pub col: u32,
+    /// its start in the preprocessed text (byte offset)
     pub pos: u32,
+    /// its end in the preprocessed text (byte offset)
     pub end: u32,
 }
 
@@ -61,6 +74,7 @@ pub fn lex(text: &str, fname: &str) -> Result<Vec<Token>> {
     Ok(convert(lexer::lex(text, fname)?))
 }
 
+/// The parser's tokens of the lexer's: keywords classified, split operators joined.
 pub fn convert(toks: Vec<lexer::Token>) -> Vec<Token> {
     let mut out: Vec<Token> = Vec::with_capacity(toks.len());
     let mut i = 0;

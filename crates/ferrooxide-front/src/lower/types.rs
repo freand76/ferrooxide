@@ -12,6 +12,7 @@ use std::rc::Rc;
 /// typedefs (the compiler resolves the type).
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct TypeName {
+    /// what kind of type it is
     pub shape: Shape,
 }
 
@@ -25,10 +26,15 @@ impl TypeName {
 /// The kind of a named type the forward typedefs check (IEEE 1800-2017 6.18).
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub enum Shape {
+    /// an enum
     Enum,
+    /// a struct
     Struct,
+    /// a union
     Union,
+    /// a class
     Class,
+    /// any other type
     #[default]
     Other,
 }
@@ -49,6 +55,7 @@ fn range_written(ty: &t::DataType) -> bool {
 /// A package as the lowering knows it: the kinds of its typedefs (forward typedefs).
 #[derive(Debug, Default)]
 pub struct Package {
+    /// its type names
     pub types: std::collections::HashMap<String, Rc<TypeName>>,
 }
 
@@ -69,6 +76,7 @@ pub(crate) fn lit(e: &Expr) -> Option<i64> {
     }
 }
 
+/// A signed decimal constant.
 pub(crate) fn num(v: i64) -> Expr {
     if v < 0 {
         ExprKind::Unary(UnOp::Neg, Box::new(ExprKind::Num(dec(-v as u64)).into())).into()
@@ -77,6 +85,7 @@ pub(crate) fn num(v: i64) -> Expr {
     }
 }
 
+/// `a op b`, folded for literals.
 fn bin(op: BinOp, a: Expr, b: Expr) -> Expr {
     if let (Some(x), Some(y)) = (lit(&a), lit(&b)) {
         match op {
@@ -96,6 +105,7 @@ fn bin(op: BinOp, a: Expr, b: Expr) -> Expr {
     ExprKind::Binary(op, Box::new(a), Box::new(b)).into()
 }
 
+/// `a - b`, folded for literals.
 pub(crate) fn sub(a: Expr, b: Expr) -> Expr {
     bin(BinOp::Sub, a, b)
 }
@@ -117,6 +127,7 @@ pub fn cast(width: Expr, e: Expr, sign: u64) -> Expr {
 /// The type of a value parameter.
 #[derive(Clone)]
 pub(crate) struct PType {
+    /// a signed value without a type of its own
     pub signed: bool,
     /// the declared type (None: the value's)
     pub ty: Option<DataType>,
@@ -127,12 +138,17 @@ pub(crate) struct PType {
 /// One step after a name: `.m`, `[i]`, `[a:b]`, `(args)`.
 #[derive(Clone)]
 pub(crate) enum Op<'a> {
+    /// `.m`
     Member(&'a str, t::Loc),
+    /// `[i]`
     Index(&'a t::Expr),
+    /// `[a:b]`, `[a+:w]`, `[a-:w]`
     Range(t::RangeKind, &'a t::Expr, &'a t::Expr),
+    /// `(args)`
     Call(&'a [t::Arg], t::Loc),
 }
 
+/// How an integer type keyword is spelled.
 pub(crate) fn int_name(k: t::IntKw) -> &'static str {
     match k {
         t::IntKw::Bit => "bit",
@@ -187,6 +203,8 @@ impl Lower {
         Ok((dims, heap.into_iter().collect()))
     }
 
+    /// An unpacked dimension list of fixed dimensions, or one queue, dynamic or associative
+    /// dimension.
     fn unpacked_dims_one(&mut self, v: &[t::Dim], loc: t::Loc) -> Result<(Vec<Range>, Option<HeapKind>)> {
         let heap = |d: &t::Dim| matches!(d, t::Dim::Unsized | t::Dim::Queue(_) | t::Dim::Assoc(_));
         match v {
@@ -211,6 +229,7 @@ impl Lower {
         }
     }
 
+    /// Lower fixed unpacked or packed dimensions (`[n]` is `[0:n-1]`).
     pub(crate) fn dims(&mut self, v: &[t::Dim], loc: t::Loc) -> Result<Vec<Range>> {
         let mut out = Vec::new();
         for d in v {
@@ -781,6 +800,7 @@ fn find_class(rest: &[&t::Item], name: &str) -> bool {
     })
 }
 
+/// The typedef of `name` among the items `rest` (also in generate regions).
 fn find_typedef<'a>(rest: &[&'a t::Item], name: &str) -> Option<&'a t::Typedef> {
     for it in rest {
         match it {
@@ -797,6 +817,7 @@ fn find_typedef<'a>(rest: &[&'a t::Item], name: &str) -> Option<&'a t::Typedef> 
     None
 }
 
+/// The AST net type of a net type keyword.
 pub(crate) fn net_type(n: t::NetTypeKw) -> NetType {
     use t::NetTypeKw as N;
     match n {

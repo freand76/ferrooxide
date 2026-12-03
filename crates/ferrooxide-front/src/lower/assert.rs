@@ -13,23 +13,30 @@ use std::rc::Rc;
 
 /// A named sequence or property.
 pub(crate) struct SvaDecl {
+    /// its formal arguments
     ports: Vec<t::TfPort>,
+    /// its body
     body: t::Prop,
+    /// a property (else a sequence)
     property: bool,
+    /// where it is declared
     loc: t::Loc,
 }
 
 /// The assertion context of a module.
 #[derive(Default)]
 pub(crate) struct Sva {
+    /// the named sequences and properties of the module
     decls: HashMap<String, Rc<SvaDecl>>,
     /// clocking blocks by name, for `default clocking name;`
     clockings: HashMap<String, t::EventCtl>,
+    /// the clock of `default clocking`
     default_clock: Option<t::EventCtl>,
     /// the event of the module's global clocking block (IEEE 1800-2017 14.14)
     pub(crate) global_clock: Option<t::EventCtl>,
     /// a global clocking sampled value function was lowered (`$past_gclk`, ...)
     pub(crate) gclk_used: bool,
+    /// the condition of `default disable iff`
     default_disable: Option<t::Expr>,
     /// the named sequences and properties being expanded, innermost last: their formal
     /// arguments and the actual ones
@@ -41,10 +48,13 @@ pub(crate) struct Sva {
 /// A concurrent assertion's clock and `disable iff`, as found while lowering its property.
 #[derive(Default)]
 struct Head {
+    /// the clocking event
     clock: Option<EventCtl>,
+    /// the `disable iff` condition
     disable: Option<Expr>,
 }
 
+/// `Box::new`, for the property constructors.
 fn boxed<X>(x: X) -> Box<X> {
     Box::new(x)
 }
@@ -101,6 +111,7 @@ impl Lower {
         Ok(true)
     }
 
+    /// Record a named sequence or property (local variables are not supported).
     fn sva_decl(&mut self, name: &str, decls: &[t::Item], decl: SvaDecl) -> Result<()> {
         if !decls.is_empty() {
             return self.unsupported(decl.loc, "a local variable of a sequence or property");
@@ -492,6 +503,7 @@ impl Lower {
         })
     }
 
+    /// A cycle count or range (`##[a:b]`, `[*a:$]`).
     fn cycles(&mut self, r: &t::CycleRange) -> Result<Cycles> {
         Ok(match r {
             t::CycleRange::One(e) => Cycles { lo: self.expr(e)?, hi: None, unbounded: false },
@@ -501,6 +513,7 @@ impl Lower {
     }
 }
 
+/// An unsized decimal constant.
 fn num(v: u64) -> Expr {
     ExprKind::Num(dec(v)).into()
 }

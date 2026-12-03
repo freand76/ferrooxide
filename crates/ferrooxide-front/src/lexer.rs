@@ -1,11 +1,15 @@
 use crate::{Error, Result};
 
+/// An integer literal as written.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Number {
+    /// the size (`8'hff`: 8; None: unsized)
     pub size: Option<u32>,
+    /// `'s`: signed (an unbased decimal is signed too)
     pub signed: bool,
     /// 2, 8, 10, 16. Unbased decimal literals have base 10 and `based == false`.
     pub base: u32,
+    /// written with a base (`'b`, `'h`, ...)
     pub based: bool,
     /// lowercase digits, underscores removed ('?' mapped to 'z').
     pub digits: String,
@@ -13,29 +17,42 @@ pub struct Number {
     pub fill: bool,
 }
 
+/// The kind of a token.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Tok {
+    /// a name (an escaped name without its backslash)
     Ident(String),
+    /// a system name (`$display`)
     SysIdent(String),
+    /// an integer literal
     Num(Number),
+    /// a real literal
     Real(f64),
     /// a time literal (`10ns`, `2.5us`): the value and the unit as a power of ten of seconds
     Time(f64, i32),
+    /// a string literal (escapes resolved)
     Str(String),
+    /// an operator or punctuation (`PUNCTS`)
     Punct(&'static str),
+    /// the end of the text
     Eof,
 }
 
+/// A token with where it is.
 #[derive(Clone, Debug)]
 pub struct Token {
+    /// what it is
     pub tok: Tok,
+    /// its line in the preprocessed text
     pub line: u32,
     /// byte offsets of the token's start and end in the preprocessed text (adjacency of
     /// punctuation for the SystemVerilog operators, columns)
     pub pos: u32,
+    /// (see `pos`)
     pub end: u32,
 }
 
+/// The operators and punctuation, longest first (the lexer takes the first that matches).
 const PUNCTS: &[&str] = &[
     "<<<=", ">>>=", "===", "!==", "<<<", ">>>", "<<=", ">>=", "==?", "!=?", "**", "==", "!=", "<=", ">=", "&&",
     "||", "<<", ">>", "~&", "~|", "~^", "^~", "+:", "-:", "->", "+=", "-=", "*=", "/=", "%=", "&=", "|=", "^=",
@@ -43,6 +60,7 @@ const PUNCTS: &[&str] = &[
     "(", ")", "[", "]", "{", "}", "#", "@", "'", "$",
 ];
 
+/// The tokens of preprocessed text (`fname`: for messages); ends with `Tok::Eof`.
 pub fn lex(text: &str, fname: &str) -> Result<Vec<Token>> {
     let s = text.as_bytes();
     let mut i = 0;
@@ -244,6 +262,7 @@ pub fn lex(text: &str, fname: &str) -> Result<Vec<Token>> {
     Ok(toks)
 }
 
+/// `s` starts the base of a based literal (`b`, `sh`, ... after the apostrophe).
 pub(crate) fn is_base_start(s: &[u8]) -> bool {
     let mut k = 0;
     if k < s.len() && (s[k] == b's' || s[k] == b'S') {
@@ -252,6 +271,8 @@ pub(crate) fn is_base_start(s: &[u8]) -> bool {
     k < s.len() && matches!(s[k], b'b' | b'B' | b'o' | b'O' | b'd' | b'D' | b'h' | b'H')
 }
 
+/// Lex a number literal at byte `i` (`after_hash`: a delay, where `#1step` and time units may
+/// follow): the token and the index after it.
 fn lex_number(text: &str, mut i: usize, after_hash: bool) -> std::result::Result<(Tok, usize), String> {
     let s = text.as_bytes();
     let mut size = None;

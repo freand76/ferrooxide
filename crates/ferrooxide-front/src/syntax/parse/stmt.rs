@@ -6,6 +6,7 @@ use crate::syntax::token::T;
 use crate::syntax::tree::*;
 use crate::Result;
 
+/// A statement of `kind` without a label.
 fn st(kind: StmtKind, loc: Loc) -> Stmt {
     Stmt { kind, label: None, loc }
 }
@@ -392,6 +393,7 @@ impl Parser {
         Ok(EventCtl::List(v))
     }
 
+    /// An optional `posedge` / `negedge` / `edge`.
     pub(crate) fn edge(&mut self) -> Option<Edge> {
         if self.eat_kw(Kw::Posedge) {
             Some(Edge::Pos)
@@ -442,6 +444,7 @@ impl Parser {
         Ok(StmtKind::Block { fork: if fork { join } else { None }, name, decls, stmts })
     }
 
+    /// `if (c) s [else s]` after its qualifier.
     fn if_stmt(&mut self, qual: Qualifier) -> Result<StmtKind> {
         self.expect_kw(Kw::If)?;
         self.expect_p("(")?;
@@ -452,6 +455,7 @@ impl Parser {
         Ok(StmtKind::If { qual, cond, then_, else_ })
     }
 
+    /// A case statement after its qualifier.
     fn case_stmt(&mut self, qual: Qualifier) -> Result<StmtKind> {
         let kw = match self.bump() {
             T::Kw(Kw::Casez) => CaseKw::Casez,
@@ -505,6 +509,7 @@ impl Parser {
         Ok(StmtKind::Case { qual, kw, expr, mode, items })
     }
 
+    /// A `for` loop.
     fn for_stmt(&mut self) -> Result<StmtKind> {
         self.expect_kw(Kw::For)?;
         self.expect_p("(")?;
@@ -650,6 +655,7 @@ impl Parser {
         Ok(Assertion { label, kind, body, action, loc })
     }
 
+    /// A `randsequence`.
     fn randsequence(&mut self) -> Result<StmtKind> {
         self.expect_kw(Kw::Randsequence)?;
         self.expect_p("(")?;
@@ -721,6 +727,7 @@ impl Parser {
         self.delay_primary()
     }
 
+    /// One item of a production rule.
     fn prod_item(&mut self) -> Result<ProdItem> {
         if self.eat_p("{") {
             let mut decls = Vec::new();

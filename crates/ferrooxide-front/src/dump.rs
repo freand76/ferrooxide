@@ -2,7 +2,7 @@
 //!
 //! Every binary, unary and conditional expression is parenthesized, so the print shows the
 //! tree's structure exactly. Loc numbers are left out (snapshots stay stable when comments
-//! move); SystemVerilog types appear as resolved by the parser.
+//! move); types appear as written.
 
 use crate::ast::*;
 use std::fmt::Write;
@@ -16,11 +16,15 @@ pub fn modules(mods: &[Module]) -> String {
     p.out
 }
 
+/// The print being built.
 struct Printer {
+    /// the text so far
     out: String,
+    /// the indentation level
     ind: usize,
 }
 
+/// A number literal as written (size, base and digits).
 pub fn number(n: &Number) -> String {
     if n.fill {
         return format!("'{}", n.digits);
@@ -38,6 +42,7 @@ pub fn number(n: &Number) -> String {
     format!("{size}'{}{b}{}", if n.signed { "s" } else { "" }, n.digits)
 }
 
+/// How a unary operator is written.
 fn unop(op: UnOp) -> &'static str {
     match op {
         UnOp::Plus => "+",
@@ -53,6 +58,7 @@ fn unop(op: UnOp) -> &'static str {
     }
 }
 
+/// How a binary operator is written.
 fn binop(op: BinOp) -> &'static str {
     match op {
         BinOp::Add => "+",
@@ -84,6 +90,7 @@ fn binop(op: BinOp) -> &'static str {
     }
 }
 
+/// Expressions separated by `, `.
 fn list(es: &[Expr]) -> String {
     es.iter().map(expr).collect::<Vec<_>>().join(", ")
 }
@@ -98,6 +105,7 @@ pub fn citems(v: &[CItem]) -> String {
     s
 }
 
+/// A constraint item.
 fn citem(it: &CItem) -> String {
     let soft = |b: bool| if b { "soft " } else { "" };
     let range = |(a, b): &(Expr, Option<Expr>)| match b {
@@ -153,6 +161,7 @@ fn cond_parts(c: &[CondPart]) -> String {
     v.join(" &&& ")
 }
 
+/// An expression (binary, unary and conditional ones in parentheses).
 pub fn expr(e: &Expr) -> String {
     match &e.kind {
         ExprKind::Num(n) => number(n),
@@ -232,10 +241,12 @@ pub fn expr(e: &Expr) -> String {
     }
 }
 
+/// `[msb:lsb]`.
 fn range(r: &Range) -> String {
     format!("[{}:{}]", expr(&r.0), expr(&r.1))
 }
 
+/// Ranges one after another.
 fn ranges(rs: &[Range]) -> String {
     rs.iter().map(range).collect()
 }
@@ -297,6 +308,7 @@ pub fn data_type(t: &DataType) -> String {
     s
 }
 
+/// A queue, dynamic or associative dimension.
 fn heap_dim(h: &HeapKind) -> String {
     match h {
         HeapKind::Dynamic => "[]".into(),
@@ -307,19 +319,22 @@ fn heap_dim(h: &HeapKind) -> String {
     }
 }
 
+/// A typedef as written.
 fn typedef_text(t: &Typedef) -> String {
     let heap: String = t.heap.iter().map(heap_dim).collect();
     format!("typedef {} {}{}{heap};", data_type(&t.ty), t.name, ranges(&t.dims))
 }
 
-fn strength(s: &Option<(u8, u8)>) -> String {
+/// A drive strength ` (strength s0, s1)` (empty for none).
+fn strength(s: Option<(u8, u8)>) -> String {
     match s {
         Some((a, b)) => format!(" (strength {a}, {b})"),
         None => String::new(),
     }
 }
 
-fn delay(d: &Option<Expr>) -> String {
+/// A delay ` #(d)` (empty for none).
+fn delay(d: Option<&Expr>) -> String {
     match d {
         Some(d) => format!(" #({})", expr(d)),
         None => String::new(),
@@ -336,6 +351,7 @@ fn class_ref(c: &ClassRef) -> String {
     s
 }
 
+/// A port connection or parameter value.
 fn conn(c: &Conn) -> String {
     match c {
         Conn::Positional(e) => e.as_ref().map(expr).unwrap_or_default(),
@@ -344,6 +360,7 @@ fn conn(c: &Conn) -> String {
     }
 }
 
+/// An event control.
 pub(crate) fn event_ctl(ec: &EventCtl) -> String {
     match ec {
         EventCtl::Star => "@*".into(),
@@ -364,6 +381,7 @@ pub(crate) fn event_ctl(ec: &EventCtl) -> String {
     }
 }
 
+/// A cycle count or range.
 fn cycles(c: &Cycles) -> String {
     match (&c.hi, c.unbounded) {
         (_, true) => format!("[{}:$]", expr(&c.lo)),
@@ -372,6 +390,7 @@ fn cycles(c: &Cycles) -> String {
     }
 }
 
+/// A sequence.
 fn sequence(s: &Sequence) -> String {
     let rep = |c: &Cycles| match (&c.hi, c.unbounded) {
         (None, false) => format!("[{}]", expr(&c.lo)),
@@ -400,6 +419,7 @@ fn sequence(s: &Sequence) -> String {
     }
 }
 
+/// A property.
 fn property(p: &Property) -> String {
     match p {
         Property::Seq(s) => sequence(s),
@@ -414,6 +434,7 @@ fn property(p: &Property) -> String {
     }
 }
 
+/// A delay or event control.
 fn timing(t: &Timing) -> String {
     match t {
         Timing::Delay(d) => format!("#({})", expr(d)),
@@ -430,7 +451,8 @@ fn simple_assign(s: &Stmt) -> Option<String> {
     }
 }
 
-fn name(n: &Option<String>) -> String {
+/// ` : name` of a named block (empty for none).
+fn name(n: Option<&str>) -> String {
     match n {
         Some(n) => format!(" : {n}"),
         None => String::new(),
@@ -438,6 +460,7 @@ fn name(n: &Option<String>) -> String {
 }
 
 impl Printer {
+    /// Append a line at the current indentation.
     fn line(&mut self, s: impl AsRef<str>) {
         for _ in 0..self.ind {
             self.out.push_str("  ");
@@ -446,6 +469,7 @@ impl Printer {
         self.out.push('\n');
     }
 
+    /// Print a module.
     fn module(&mut self, m: &Module) {
         let kind = if m.udp.is_some() {
             "primitive"
@@ -516,12 +540,14 @@ impl Printer {
         self.line(format!("end{kind}"));
     }
 
+    /// Print items.
     fn items(&mut self, items: &[Item]) {
         for it in items {
             self.item(it);
         }
     }
 
+    /// A declaration.
     fn decl_text(d: &Decl) -> String {
         let mut s = String::new();
         if d.static_ {
@@ -550,8 +576,8 @@ impl Printer {
         if d.real_net {
             s.push_str(" real");
         }
-        s.push_str(&strength(&d.strength));
-        s.push_str(&delay(&d.delay));
+        s.push_str(&strength(d.strength));
+        s.push_str(&delay(d.delay.as_ref()));
         // (no type keyword: only signing and packed dimensions, or nothing)
         let t = data_type(&d.ty);
         let t = t.strip_prefix("implicit").map(str::trim_start).unwrap_or(&t);
@@ -578,6 +604,7 @@ impl Printer {
         s
     }
 
+    /// Print an item.
     fn item(&mut self, it: &Item) {
         match it {
             Item::Decl(d) => self.line(Self::decl_text(d)),
@@ -595,7 +622,7 @@ impl Printer {
                 self.line(format!("defparam {} = {};", target.join("."), expr(value)))
             }
             Item::ContAssign { delay: d, lhs, rhs, strength: st, .. } => {
-                self.line(format!("assign{}{} {} = {};", strength(st), delay(d), expr(lhs), expr(rhs)))
+                self.line(format!("assign{}{} {} = {};", strength(*st), delay(d.as_ref()), expr(lhs), expr(rhs)))
             }
             Item::Process { kind, body, .. } => {
                 let k = match kind {
@@ -708,15 +735,15 @@ impl Printer {
                     expr(init),
                     expr(cond),
                     expr(step),
-                    name(n)
+                    name(n.as_deref())
                 ));
                 self.gen_items(items);
             }
             Item::GenIf { cond, then_items, then_name, else_items, else_name, .. } => {
-                self.line(format!("if ({}) begin{}", expr(cond), name(then_name)));
+                self.line(format!("if ({}) begin{}", expr(cond), name(then_name.as_deref())));
                 self.gen_items(then_items);
                 if !else_items.is_empty() || else_name.is_some() {
-                    self.line(format!("else begin{}", name(else_name)));
+                    self.line(format!("else begin{}", name(else_name.as_deref())));
                     self.gen_items(else_items);
                 }
             }
@@ -725,24 +752,25 @@ impl Printer {
                 self.ind += 1;
                 for (labels, n, items) in arms {
                     let l = if labels.is_empty() { "default".to_string() } else { list(labels) };
-                    self.line(format!("{l}: begin{}", name(n)));
+                    self.line(format!("{l}: begin{}", name(n.as_deref())));
                     self.gen_items(items);
                 }
                 self.ind -= 1;
                 self.line("endcase");
             }
             Item::GenBlock { name: n, items, .. } => {
-                self.line(format!("begin{}", name(n)));
+                self.line(format!("begin{}", name(n.as_deref())));
                 self.gen_items(items);
             }
             Item::Gate { kind, inst_name, dims, terms, strength: st, delay: d, .. } => {
                 let n = inst_name.clone().unwrap_or_default();
                 let r = dims.as_ref().map(range).unwrap_or_default();
-                self.line(format!("{kind}{}{} {n}{r}({});", strength(st), delay(d), list(terms)));
+                self.line(format!("{kind}{}{} {n}{r}({});", strength(*st), delay(d.as_ref()), list(terms)));
             }
         }
     }
 
+    /// Print the items of a generate block (indented).
     fn gen_items(&mut self, items: &[Item]) {
         self.ind += 1;
         self.items(items);
@@ -750,6 +778,7 @@ impl Printer {
         self.line("end");
     }
 
+    /// A parameter declaration.
     fn param_text(p: &ParamDecl) -> String {
         let kw = if p.local { "localparam" } else { "parameter" };
         let mut s = kw.to_string();
@@ -766,6 +795,7 @@ impl Printer {
         s
     }
 
+    /// Print a function or task.
     fn subroutine(&mut self, f: &SubroutineDecl) {
         let auto = if f.automatic { " automatic" } else { "" };
         if f.is_task {
@@ -809,6 +839,7 @@ impl Printer {
         }
     }
 
+    /// Print a statement.
     fn stmt(&mut self, s: &Stmt) {
         match s {
             Stmt::Null => self.line(";"),
@@ -819,7 +850,7 @@ impl Printer {
                     Some(Join::Any) => ("fork", "join_any"),
                     Some(Join::None) => ("fork", "join_none"),
                 };
-                self.line(format!("{open}{}", name(n)));
+                self.line(format!("{open}{}", name(n.as_deref())));
                 self.ind += 1;
                 for i in imports {
                     self.line(format!("import {i};"));

@@ -9,6 +9,7 @@ use crate::syntax::kw::Kw;
 use crate::syntax::tree as t;
 use crate::Result;
 
+/// The operator of a compound assignment (None: `=`).
 pub(crate) fn assign_binop(op: t::AssignOp) -> Option<BinOp> {
     use t::AssignOp as A;
     Some(match op {
@@ -53,6 +54,7 @@ pub(crate) fn syn_side_effects(e: &t::Expr) -> bool {
     }
 }
 
+/// An unnamed block of statements.
 fn block(stmts: Vec<Stmt>) -> Stmt {
     Stmt::Block { name: None, decls: vec![], imports: vec![], params: vec![], typedefs: vec![], stmts, fork: None }
 }
@@ -222,6 +224,7 @@ impl Lower {
         Ok(BlockDecls { decls, params, typedefs })
     }
 
+    /// Lower a statement.
     pub(crate) fn stmt(&mut self, s: &t::Stmt) -> Result<Stmt> {
         let line = s.loc;
         if s.label.is_some() && !matches!(s.kind, t::StmtKind::Block { .. } | t::StmtKind::Assertion(_)) {
@@ -269,11 +272,7 @@ impl Lower {
                 if let Some(vars) = saved_vars {
                     self.vars = vars;
                 }
-                let fork = fork.map(|j| match j {
-                    t::Join::All => Join::All,
-                    t::Join::Any => Join::Any,
-                    t::Join::None => Join::None,
-                });
+                let fork = *fork;
                 Stmt::Block { name, decls, imports, params, typedefs, stmts: v, fork }
             }
             t::StmtKind::Timed { timing, body } => match timing {
@@ -726,6 +725,8 @@ impl Lower {
         self.stmt(&t::Stmt { kind: t::StmtKind::Block { fork: None, name: None, decls, stmts: vec![assign] }, label: None, loc })
     }
 
+    /// Move the index expressions with side effects of `e` into variables declared in `decls`
+    /// (`what`: for messages).
     fn hoist_indexes(&mut self, e: &mut t::Expr, decls: &mut Vec<t::Item>, loc: t::Loc, what: &str) -> Result<()> {
         let hoist = |l: &mut Self, x: &mut t::Expr, decls: &mut Vec<t::Item>| -> Result<()> {
             if !syn_side_effects(x) {
@@ -769,6 +770,7 @@ impl Lower {
         })
     }
 
+    /// Lower an event control.
     pub(crate) fn event_ctl(&mut self, ec: &t::EventCtl, loc: t::Loc) -> Result<EventCtl> {
         let (ec, guard) = self.event_ctl_iff(ec, loc)?;
         if guard.is_some() {
