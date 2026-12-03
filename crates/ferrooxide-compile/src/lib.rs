@@ -424,6 +424,9 @@ pub(crate) struct Sigs {
     pub(crate) nba_events: HashSet<u32>,
     /// 2-state variables (bit, int, byte, ...): stores turn x/z into 0, they start at 0
     pub(crate) two_state: HashSet<u32>,
+    /// the bit ranges (offset, width) of the 2-state members of 4-state unpacked structs
+    /// (of each element of an array of them)
+    pub(crate) two_state_parts: HashMap<u32, Vec<(i64, i64)>>,
     /// automatic variables (of automatic subroutines and automatic blocks)
     pub(crate) automatic: HashSet<u32>,
     /// memory limit (words) and the error raised when a declaration exceeds it

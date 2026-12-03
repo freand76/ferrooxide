@@ -400,6 +400,7 @@ impl<'a> Compiler<'a> {
         let mut xs: Vec<(u32, u32)> = Vec::new();
         // (64 bits at each of these offsets start as 0: real and string struct members)
         let mut zeros: Vec<u32> = Vec::new();
+        let mut two_state: Vec<(u32, u32)> = Vec::new();
         // (the offsets of event properties, each a handle of an event object of its own)
         let mut events = base.map(|b| self.prog.classes[b as usize].events.clone()).unwrap_or_default();
         for d in &c.props {
@@ -445,6 +446,12 @@ impl<'a> Compiler<'a> {
                         self.intern(b"");
                     }
                     zeros.extend(zero.into_iter().map(|z| width + z as u32));
+                    // (the 2-state members of a 4-state struct start as 0)
+                    if !l.two_state {
+                        let mut two = Vec::new();
+                        crate::types::two_state_members(l, 0, &mut two);
+                        two_state.extend(two.into_iter().map(|(o, w)| (width + o as u32, w as u32)));
+                    }
                 }
                 if ty == Type::Event {
                     if n.heap.is_some() {
@@ -453,7 +460,11 @@ impl<'a> Compiler<'a> {
                     events.extend((0..p.count()).map(|k| width + 64 * k));
                 }
                 width += p.size();
+                // a vector property with a layout (a range not `[w-1:0]`): `$flat:n` is its
+                // bits as `[w-1:0]`, what its selects become (`Compiler::prop_root`)
+                let flat = p.layout.as_ref().filter(|l| l.fields.is_none()).map(|_| Prop { name: format!("$flat:{}", p.name), layout: None, enum_id: NONE, ..p.clone() });
                 props.push(p);
+                props.extend(flat);
             }
         }
         let n = rt::nw(width.max(1));
@@ -476,7 +487,7 @@ impl<'a> Compiler<'a> {
                 init[n + (b / 64) as usize] |= 1 << (b % 64);
             }
         }
-        for b in zeros.into_iter().flat_map(|z| z..z + 64) {
+        for b in zeros.into_iter().flat_map(|z| z..z + 64).chain(two_state.into_iter().flat_map(|(o, w)| o..o + w)) {
             init[(b / 64) as usize] &= !(1 << (b % 64));
             init[n + (b / 64) as usize] &= !(1 << (b % 64));
         }
@@ -727,6 +738,14 @@ impl<'a> Compiler<'a> {
             }
             self.sigs.has_structs = true;
             return Ok((Type::vec(r.packed.width() as u32, r.packed.signed), Some(Rc::new(r.packed.clone()))));
+        }
+        // a vector whose range is not `[w-1:0]`, or of several packed dimensions: its selects
+        // go through its layout, as a struct member's do
+        let p = &r.packed;
+        let scalar = d.names.iter().all(|n| n.dims.is_empty() && n.heap.is_none());
+        if scalar && matches!(r.ty, Type::Vec { .. }) && r.unpacked.is_empty() && r.heap.is_empty() && p.enum_names.is_none() && (p.dims.len() > 1 || p.dims.first().is_some_and(|&(m, l)| l != 0 || m < l)) {
+            self.sigs.has_structs = true;
+            return Ok((Type::vec(p.width() as u32, p.signed), Some(Rc::new(p.clone()))));
         }
         Ok((self.prop_type_plain(t, sid)?, None))
     }
@@ -992,6 +1011,7 @@ impl<'a> Compiler<'a> {
     /// declaring it, a `protected` one only there and in classes derived from it (IEEE
     /// 1800-2017 8.18).
     pub(crate) fn check_access(&self, c: u32, m: &str, sid: usize) -> R<()> {
+        let m = m.strip_prefix("$flat:").unwrap_or(m);
         let mut x = Some(c);
         while let Some(k) = x {
             let ci = &self.classes.list[k as usize];
@@ -2282,7 +2302,13 @@ impl<'a> Compiler<'a> {
                     crate::types::Leaf::Str => Type::Str,
                     crate::types::Leaf::Bits => Type::vec(w as u32, walk.ty.as_ref().is_some_and(|t| t.signed)),
                 };
-                let v = self.prop_rhs(rhs, t, walk.ty.as_ref(), sid)?;
+                let mut v = self.prop_rhs(rhs, t, walk.ty.as_ref(), sid)?;
+                // (a 2-state member of a 4-state struct: x and z bits become 0)
+                if walk.leaf == crate::types::Leaf::Bits && walk.ty.as_ref().is_some_and(|t| t.two_state && t.class.is_none()) {
+                    let d = self.tmp(w as u32);
+                    self.emit(Instr::Un { op: rt::UnOp::To2, d, s: v, w: w as u32 });
+                    v = d;
+                }
                 let h = self.handle_value(b, sid)?;
                 self.emit(Instr::Obj { op: ObjOp::Set, d: NONE, a: h, b: v, off: p.off + off as u32, w: w as u32 });
                 return Ok(true);

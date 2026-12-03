@@ -224,7 +224,15 @@ impl<'a> Compiler<'a> {
     }
 
     /// Store a value (slot, width) into an lvalue.
-    pub(crate) fn store_value(&mut self, lhs: &Lhs, slot: u32, w: u32, mode: StoreMode) -> R<()> {
+    pub(crate) fn store_value(&mut self, lhs: &Lhs, mut slot: u32, w: u32, mode: StoreMode) -> R<()> {
+        // a 2-state member of a 4-state unpacked struct (`s.i = x`): x and z bits become 0
+        if let Lhs::Expr(e @ Expr { kind: ExprKind::Member(..) | ExprKind::Index(..), .. }, s) = lhs {
+            if !self.sigs.two_state_parts.is_empty() && matches!(self.struct_walk(e, *s, true), Some(Ok(crate::types::Walk { ty: Some(ref t), .. })) if t.two_state && t.leaf == crate::types::Leaf::Bits && t.class.is_none()) {
+                let d = self.tmp(w);
+                self.emit(Instr::Un { op: rt::UnOp::To2, d, s: slot, w });
+                slot = d;
+            }
+        }
         // a property of an object (an output argument, a `$sscanf` result)
         if let Lhs::Expr(e, s) = lhs {
             if !self.classes.list.is_empty() && self.has_prop(e, *s)? && self.prop_store(e, crate::class::PropRhs::Slot(slot, w), *s)? {

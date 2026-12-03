@@ -54,7 +54,16 @@ impl<'a> Compiler<'a> {
                 }
                 found
             };
-            if self.sigs.two_state.contains(&self.canon(sig)) && !from_real {
+            // (a store into a 2-state member of a 4-state struct, `s.i = x`)
+            let member_2state = match t {
+                Target::Part { lsb, w, .. } | Target::ElemPart { lsb, w, .. } => self
+                    .sigs
+                    .two_state_parts
+                    .get(&self.canon(sig))
+                    .is_some_and(|v| v.iter().any(|&(o, n)| lsb as i64 >= o && (lsb + w) as i64 <= o + n)),
+                _ => false,
+            };
+            if (member_2state || self.sigs.two_state.contains(&self.canon(sig))) && !from_real {
                 let w = match t {
                     Target::Part { w, .. } | Target::DynPart { w, .. } | Target::ElemPart { w, .. } | Target::ElemDynPart { w, .. } => w,
                     _ => self.sig(sig).width,

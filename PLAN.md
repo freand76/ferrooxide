@@ -368,15 +368,14 @@ machinery must not assume static targets only (A3).
 
 2. **sv-tests features, by tests won**, in this order (84 left; about 11 are not to be
    won: they need what the standard forbids or their files are missing):
-   - invalid code accepted (3): an automatic variable in an NBA's event control in a
+   - invalid code accepted (2): an automatic variable in an NBA's event control in a
      subroutine never called (item 4), a non-constant attribute value (attributes are
-     dropped by the lexer), undefined names in a typedef never used (typedefs do not
-     reach the compiler).
+     dropped by the lexer).
    - data types: queues, dynamic and associative arrays as members of unpacked structs
      (4; they need a deep copy on every struct copy), a name of a block variable used
      before its process (`sub.i`).
-   - interfaces: a virtual interface with parameter values, a typedef of an interface
-     port's type, clocking signals with input and output skews.
+   - interfaces: a virtual interface with parameter values, clocking signals with input
+     and output skews (tnoc: elaborates, then runs out of memory in codegen).
    - randomization (~15): `rand_mode`, `constraint_mode`, `randomize(null)`, `disable
      soft`, whole-array constraints, constraints on members of rand objects, rand struct
      members.
@@ -387,10 +386,12 @@ machinery must not assume static targets only (A3).
    - checkers, covergroups, `extern forkjoin`.
    - DPI (7) needs a C interface: last.
    `let` works in modules only (not in packages or blocks).
-3. **Known bugs**: 2-state members (`int`) of unpacked structs that also have 4-state
-   members start as x and keep x bits (the struct is one 4-state signal); selects of vector
-   class properties whose range is not `[w-1:0]` (`logic [7:4] n; obj.n[5]` reads x;
-   assigning to such a part is rejected). Both go with R4 (item 1, slice 3's rest).
+3. **Known bugs**: DONE 2026-12-03: 2-state members of a 4-state unpacked struct start as
+   0 and stores turn x/z into 0 (`Sigs::two_state_parts`, also in class properties);
+   selects of a vector class property with a range other than `[w-1:0]` go through its
+   layout (`$flat:n`, the bits as `[w-1:0]`). Left: a part-select of such a member
+   (`s.i[3:0] = 'x` keeps x), and bit selects of the elements of an array property
+   (rejected as before).
 4. **sv-tests invalid code** (3 accepted that must fail, see item 2): errors in
    subroutines and class methods that are never called (they are never compiled: check
    them without emitting code, or compile and drop).

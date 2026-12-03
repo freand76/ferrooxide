@@ -563,6 +563,26 @@ pub(crate) fn value_members(t: &Packed, off: i64, out: &mut Vec<i64>) {
     }
 }
 
+/// The bit ranges (offset, width) of the 2-state members of unpacked struct type `t` at
+/// `off` (its members of integral 2-state types, or packed structs of them).
+pub(crate) fn two_state_members(t: &Packed, off: i64, out: &mut Vec<(i64, i64)>) {
+    let Some(f) = t.fields.as_ref().filter(|f| !f.packed && !f.union) else { return };
+    let n: i64 = t.dims.iter().map(|&d| dim_size(d)).product();
+    let el = t.leaf_width();
+    for k in 0..n {
+        let mut o = off + k * el;
+        for (_, ft) in f.fields.iter().rev() {
+            let unpacked = ft.fields.as_ref().is_some_and(|x| !x.packed);
+            if unpacked {
+                two_state_members(ft, o, out);
+            } else if ft.two_state && ft.leaf == Leaf::Bits && ft.class.is_none() {
+                out.push((o, ft.width()));
+            }
+            o += ft.width();
+        }
+    }
+}
+
 /// One select of a chain: `[i]`, `[m:l]`, `[b +: w]` / `[b -: w]`, `.m`.
 #[derive(Clone, Copy)]
 enum Sel<'e> {
@@ -686,6 +706,27 @@ impl<'a> Compiler<'a> {
         let id = self.packed_enum(&p, sid);
         if id != NONE {
             self.enums.sigs.insert(s, id);
+        }
+        // the 2-state members of a 4-state unpacked struct start as 0, and keep no x or z
+        // (IEEE 1800-2017 7.2: each member has its own type)
+        if !p.two_state {
+            let mut two = Vec::new();
+            two_state_members(&p, 0, &mut two);
+            if !two.is_empty() {
+                let info = self.sig(s);
+                let (slot, n) = (info.slot as usize, rt::nw(info.width) as usize);
+                for e in 0..info.depth.max(1) as usize {
+                    let base = slot + 2 * n * e;
+                    for &(off, w) in &two {
+                        for b in off..off + w {
+                            let (k, m) = ((b / 64) as usize, 1u64 << (b % 64));
+                            self.prog.mem[base + k] &= !m;
+                            self.prog.mem[base + n + k] &= !m;
+                        }
+                    }
+                }
+                self.sigs.two_state_parts.insert(s, two);
+            }
         }
         if p.fields.is_some() {
             // member chains name the flat storage
@@ -892,6 +933,12 @@ impl<'a> Compiler<'a> {
                         cur = apply(cur, ix);
                     }
                     return Some(((**l).clone(), cur, k + 1 + depth));
+                }
+                // (a vector of a declared range: its selects are those of its `$flat:` bits)
+                (Some(l), _) if l.fields.is_none() => {
+                    let ExprKind::Member(b, _) = cur.kind else { return None };
+                    let flat: Expr = ExprKind::Member(b, format!("$flat:{m}")).into();
+                    return Some(((**l).clone(), flat, k + 1));
                 }
                 (Some(l), _) => return Some(((**l).clone(), cur, k + 1)),
                 (None, Type::Class(x)) if x != NONE => c = x,
