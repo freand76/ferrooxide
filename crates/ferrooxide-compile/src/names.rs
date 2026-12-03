@@ -59,8 +59,54 @@ impl<'a> Compiler<'a> {
             ExprKind::Hier(p) => self.lookup_hier(p, sid).is_none(),
             ExprKind::Call(n, _) => self.var_call(n, sid).is_some(),
             ExprKind::Member(b, m) => self.enum_member(b, m, sid),
+            ExprKind::Type(dt) => self.spec_member_value(dt, sid).is_some(),
             _ => false,
         }
+    }
+
+    /// `C #(..)::T` / `C::T` the parser took for an expression (`$bits(C #(4)::T)`): the type
+    /// when the class declares a type of that name.
+    fn class_type_member(&self, e: &Expr, sid: usize) -> Option<Expr> {
+        let ExprKind::ClassMember { class, name } = &e.kind else { return None };
+        if !class.path.is_empty() || !self.class_declares_type(&class.name, name, sid, 0) {
+            return None;
+        }
+        let kind = match class.args {
+            Some(_) => TypeKind::SpecMember { class: class.clone(), name: name.clone() },
+            None => TypeKind::Named { scope: Some(class.name.clone()), name: name.clone() },
+        };
+        Some(ExprKind::Type(std::rc::Rc::new(DataType::of(kind, e.line))).into())
+    }
+
+    /// `C #(..)::P` the parser took for a type (an argument): a constant or static property
+    /// of the class unless the class declares a type of that name.
+    fn spec_member_value(&self, dt: &DataType, sid: usize) -> Option<Expr> {
+        let TypeKind::SpecMember { class, name } = &dt.kind else { return None };
+        if !dt.packed.is_empty() || dt.signed.is_some() || self.class_declares_type(&class.name, name, sid, 0) {
+            return None;
+        }
+        Some(ExprKind::ClassMember { class: class.clone(), name: name.clone() }.into())
+    }
+
+    /// Class `class` (as named from scope `sid`), a base class or an interface class of it
+    /// declares type `name` (a typedef, type parameter or class).
+    fn class_declares_type(&self, class: &str, name: &str, sid: usize, depth: u32) -> bool {
+        if depth > 32 {
+            return false;
+        }
+        let quiet = self.classes.quiet.replace(true);
+        let c = self.find_class(class, sid);
+        self.classes.quiet.set(quiet);
+        let Some(c) = c else { return false };
+        let d = self.classes.list[c as usize].decl;
+        if d.typedefs.iter().any(|t| t.name == name)
+            || d.params.iter().any(|p| matches!(p, Item::TypeParam { name: n, .. } if n == name))
+            || d.classes.iter().any(|x| matches!(x, Item::Class(k) if k.name == name))
+        {
+            return true;
+        }
+        let ds = self.classes.decl_scope.get(&c).copied().unwrap_or(sid);
+        d.base.iter().chain(d.interfaces.iter().map(|i| &i.0)).any(|b| self.class_declares_type(b, name, ds, depth + 1))
     }
 
     /// Expression `e` with its names given their meaning, in place (a continuous
@@ -85,11 +131,12 @@ impl<'a> Compiler<'a> {
     fn give_meaning(&mut self, e: &mut Expr, sid: usize, changed: &mut bool) {
         let line = e.line;
         let new = match &e.kind {
-            ExprKind::ClassMember { .. } if !self.classes.list.is_empty() => self.static_lhs(e, sid).ok().flatten(),
+            ExprKind::ClassMember { .. } if !self.classes.list.is_empty() => self.class_type_member(e, sid).or_else(|| self.static_lhs(e, sid).ok().flatten()),
             ExprKind::Hier(p) => self.hier_member(e, sid).or_else(|| self.enum_method_call(p, &[], sid)),
             ExprKind::Call(n, args) => self.var_call(n, sid).map(|(obj, m)| ExprKind::MethodCall(Box::new(obj), m, args.clone()).into()),
             // `v.next` of an enum variable named by a path (`P::e.next`): a method call
             ExprKind::Member(b, m) if self.enum_member(b, m, sid) => Some(ExprKind::MethodCall(b.clone(), m.clone(), vec![]).into()),
+            ExprKind::Type(dt) => self.spec_member_value(dt, sid),
             _ => None,
         };
         if let Some(mut n) = new {

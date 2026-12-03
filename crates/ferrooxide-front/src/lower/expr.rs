@@ -329,7 +329,7 @@ impl Lower {
                     if class.scopes.len() > 1 || class.scopes.iter().any(|s| s.params.is_some()) {
                         return self.unsupported(loc, "a constructor call of this class type");
                     }
-                    let (c, _) = self.spec_class(class.scopes.first().map(|s| s.name.as_str()), &class.name, ps, loc)?;
+                    let c = self.spec_class(class.scopes.first().map(|s| s.name.as_str()), &class.name, ps, loc)?;
                     return Ok(ExprKind::NewTyped(c, args_).into());
                 }
                 if !class.scopes.is_empty() {
@@ -500,18 +500,9 @@ impl Lower {
     }
 
     fn arg_at(&mut self, e: &t::Expr) -> Result<Expr> {
+        // (`C #(..)::P` parsed as a type: the compiler's, a constant unless the class declares
+        // a type of that name)
         if let t::ExprKind::Type(dt) = &e.kind {
-            // `C #(..)::P` (parsed as a type): a constant of a specialization, unless the class
-            // declares a type of that name
-            if let t::TypeKind::Named(n) = &dt.kind {
-                if n.scopes.len() == 1 && n.scopes[0].params.is_some() && dt.signed.is_none() && dt.packed.is_empty() {
-                    let n2 = self.despec(n, e.loc)?;
-                    let is_type = self.classes.get(&n2.scopes[0].name).is_some_and(|c| c.types.contains_key(&n2.name));
-                    if !is_type {
-                        return self.expr(&t::Expr::new(t::ExprKind::Scoped(n.clone()), e.loc));
-                    }
-                }
-            }
             if dt.signed.is_none() && dt.packed.is_empty() {
                 // (a keyword only where such a variable exists)
                 let var = |l: &Self, n: &str| l.vars.contains(n).then(|| n.to_string());
@@ -767,7 +758,7 @@ impl Lower {
                 // `C #(..)::f(args)`, `C #(..)::x`: of a specialization (made by the compiler
                 // where it is used), a static method, or a static property or constant
                 // (`C #(..)::T::x`, T a typedef of the class naming a class: of that class)
-                if let Some((mut class, _, more)) = self.spec_scope(n, e.loc)? {
+                if let Some((mut class, more)) = self.spec_scope(n, e.loc)? {
                     class.path = more.iter().map(|m| m.name.clone()).collect();
                     return self.class_member(class, &n.name, ops, lvalue, e.loc);
                 }

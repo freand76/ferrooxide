@@ -59,7 +59,7 @@ pub struct Package {
     /// `export`ed names: name -> the package that declares it
     pub exports: std::collections::HashMap<String, String>,
     /// the classes it declares (for `extends P::C`)
-    pub(crate) classes: std::collections::HashMap<String, Rc<super::class::ClassNames>>,
+    pub(crate) classes: std::collections::HashSet<String>,
 }
 
 /// The width of the tag of a tagged union with `n` members: the fewest bits that hold
@@ -383,7 +383,7 @@ impl Lower {
                         Some(TypeKind::Spec { scope: n.scopes.first().map(|s| s.name.clone()), name: n.name.clone(), args: Rc::new(v) })
                     }
                     (None, _) => match self.spec_scope(n, ty.loc)? {
-                        Some((class, _, [])) => Some(TypeKind::SpecMember { class, name: n.name.clone() }),
+                        Some((class, [])) => Some(TypeKind::SpecMember { class, name: n.name.clone() }),
                         Some(_) => return self.unsupported(ty.loc, "a type name with more than one scope"),
                         None => None,
                     },

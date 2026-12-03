@@ -51,7 +51,6 @@ pub(crate) struct Lower {
     /// a counter for names the lowering makes
     pub(crate) spec_count: usize,
     /// the lowering's names of specializations (`C#()`, `despec`): (name, class)
-    pub(crate) spec_of: Vec<(String, String)>,
     /// typedefs lowered ahead of their place for a forward declaration (node addresses)
     early: HashSet<usize>,
     /// the typedefs `typedef` lowered, for its caller to put in the scope's items
@@ -91,7 +90,9 @@ pub(crate) struct Lower {
     /// the module being lowered has a parameter port list: its own parameters are local
     body_params_local: bool,
     /// classes declared so far: the names their methods reach through `this`
-    classes: HashMap<String, Rc<class::ClassNames>>,
+    /// the classes the lowering knows (with a serial number, new for each declaration)
+    classes: HashMap<String, u32>,
+    class_serial: u32,
     /// out-of-class bodies (`function C::f ... endfunction`) of the class being lowered, by
     /// method name, and the bodies merged into their prototypes (name, line)
     extern_bodies: HashMap<String, t::Subroutine>,
@@ -206,7 +207,6 @@ impl Lower {
             specs: Vec::new(),
             local_typedefs: Vec::new(),
             spec_count: 0,
-            spec_of: Vec::new(),
             early: HashSet::new(),
             new_typedefs: Vec::new(),
             unit_items: Vec::new(),
@@ -229,6 +229,7 @@ impl Lower {
             in_program: false,
             body_params_local: false,
             classes: HashMap::new(),
+            class_serial: 0,
             extern_bodies: HashMap::new(),
             extern_cbodies: HashMap::new(),
             extern_done: HashSet::new(),
@@ -947,8 +948,8 @@ impl Lower {
         let classes = self
             .classes
             .iter()
-            .filter(|(k, v)| saved_classes.get(*k).is_none_or(|o| !Rc::ptr_eq(o, v)))
-            .map(|(k, v)| (k.clone(), v.clone()))
+            .filter(|(k, v)| saved_classes.get(*k) != Some(*v))
+            .map(|(k, _)| k.clone())
             .collect();
         let exports = self.exports(&ctx, &names)?;
         // (the packages it imports are found through its scope's imports)

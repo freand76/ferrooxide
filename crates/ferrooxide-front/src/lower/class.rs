@@ -13,15 +13,13 @@ use crate::Result;
 use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 
-/// The names of a class (with those of its base classes) the lowering needs for its own
-/// tables: its types (`C::x` of a member is the compiler's, `ExprKind::ClassMember`).
-#[derive(Debug, Default, Clone)]
-pub(crate) struct ClassNames {
-    /// typedefs declared in the class (`C::T`)
-    pub types: HashMap<String, Rc<TypeName>>,
-}
-
 impl Lower {
+    /// Notes `name` as a class (`Lower::classes`, a new serial number each time).
+    fn note_class(&mut self, name: &str) {
+        self.class_serial += 1;
+        self.classes.insert(name.to_string(), self.class_serial);
+    }
+
     /// A name class `class` declares: an error when it declares it already.
     fn own_name(&self, own: &mut HashSet<String>, n: &str, line: Loc, class: &str) -> Result<()> {
         if !own.insert(n.to_string()) {
@@ -93,12 +91,12 @@ impl Lower {
             if n.scopes.iter().any(|s| s.params.is_some()) || n.scopes.len() > 1 {
                 return self.unsupported(loc, "this parameterized class name");
             }
-            let (cref, names) = self.spec_class(n.scopes.first().map(|s| s.name.as_str()), &n.name, n.params.as_deref().unwrap_or(&[]), loc)?;
-            let spec = self.spec_marker(&cref.name, names);
+            let cref = self.spec_class(n.scopes.first().map(|s| s.name.as_str()), &n.name, n.params.as_deref().unwrap_or(&[]), loc)?;
+            let spec = self.spec_marker(&cref.name);
             return Ok(t::Name { scopes: vec![], name: spec, params: None, loc: n.loc });
         }
-        if let Some((cref, names, more)) = self.spec_scope(n, loc)? {
-            let spec = self.spec_marker(&cref.name, names);
+        if let Some((cref, more)) = self.spec_scope(n, loc)? {
+            let spec = self.spec_marker(&cref.name);
             let mut scopes = vec![t::NamePart { name: spec, params: None }];
             scopes.extend(more.iter().cloned());
             return Ok(t::Name { scopes, name: n.name.clone(), params: None, loc: n.loc });
@@ -107,8 +105,8 @@ impl Lower {
     }
 
     /// The specialization `n`'s scopes start with (`C #(..)::x`, `P::C #(..)::x`,
-    /// `C #(..)::T::x`): the class as written, its names and the scopes after it.
-    pub(crate) fn spec_scope<'n>(&mut self, n: &'n t::Name, loc: t::Loc) -> Result<Option<(ClassRef, Rc<ClassNames>, &'n [t::NamePart])>> {
+    /// `C #(..)::T::x`): the class as written and the scopes after it.
+    pub(crate) fn spec_scope<'n>(&mut self, n: &'n t::Name, loc: t::Loc) -> Result<Option<(ClassRef, &'n [t::NamePart])>> {
         let (pkg, s, more) = match n.scopes.as_slice() {
             [p, s, more @ ..] if p.params.is_none() && s.params.is_some() && self.packages.contains_key(&p.name) => (Some(p.name.as_str()), s, more),
             [s, more @ ..] if s.params.is_some() => (None, s, more),
@@ -122,26 +120,22 @@ impl Lower {
         if n.params.is_some() || more.iter().any(|m| m.params.is_some()) {
             return self.unsupported(loc, "this parameterized class name");
         }
-        let (cref, names) = self.spec_class(pkg, &s.name, s.params.as_deref().unwrap_or(&[]), loc)?;
-        Ok(Some((cref, names, more)))
+        let cref = self.spec_class(pkg, &s.name, s.params.as_deref().unwrap_or(&[]), loc)?;
+        Ok(Some((cref, more)))
     }
 
-    /// `pkg::name #(args)`: the class as written for the compiler, and its names.
-    pub(crate) fn spec_class(&mut self, pkg: Option<&str>, name: &str, args: &[t::ParamArg], loc: t::Loc) -> Result<(ClassRef, Rc<ClassNames>)> {
-        let (full, names) = match pkg {
-            None => match self.classes.get(name) {
-                Some(c) => (name.to_string(), c.clone()),
-                // a class declared later (`typedef class C;`; the compiler reports a name
-                // that is none): its names come with it
-                None => (name.to_string(), Rc::new(ClassNames::default())),
-            },
-            Some(p) => match self.packages.get(p).and_then(|k| k.classes.get(name)).cloned() {
-                Some(c) => {
-                    self.use_package(p);
-                    (format!("{p}::{name}"), c)
+    /// `pkg::name #(args)`: the class as written for the compiler (a name that is no class:
+    /// the compiler reports it).
+    pub(crate) fn spec_class(&mut self, pkg: Option<&str>, name: &str, args: &[t::ParamArg], loc: t::Loc) -> Result<ClassRef> {
+        let full = match pkg {
+            None => name.to_string(),
+            Some(p) => {
+                if !self.packages.get(p).is_some_and(|k| k.classes.contains(name)) {
+                    return self.err(loc, format!("'{p}::{name}' is not a class"));
                 }
-                None => return self.err(loc, format!("'{p}::{name}' is not a class")),
-            },
+                self.use_package(p);
+                format!("{p}::{name}")
+            }
         };
         let mut conns = Vec::new();
         for p in args {
@@ -149,19 +143,16 @@ impl Lower {
         }
         let cref = ClassRef { name: full, args: Some(Rc::new(conns)), path: vec![] };
         self.specs.push(SpecUse { class: cref.clone(), typedefs: self.local_typedefs.clone() });
-        Ok((cref, names))
+        Ok(cref)
     }
 
-    /// The lowering's name for the specializations of class `full` (`C#()`), known as a
-    /// class with `names` (its own tables only).
-    fn spec_marker(&mut self, full: &str, names: Rc<ClassNames>) -> String {
+    /// The lowering's name for the specializations of class `full` (`C#()`), a class name
+    /// of its own tables only.
+    fn spec_marker(&mut self, full: &str) -> String {
         let spec = format!("{full}#()");
         // (the tables are restored after a module, package or class)
         if !self.classes.contains_key(&spec) {
-            self.classes.insert(spec.clone(), names);
-        }
-        if !self.spec_of.iter().any(|(s, _)| *s == spec) {
-            self.spec_of.push((spec.clone(), full.to_string()));
+            self.note_class(&spec);
         }
         if !self.types.contains_key(&spec) {
             self.types.insert(spec.clone(), Self::class_type());
@@ -199,7 +190,6 @@ impl Lower {
     fn class_decl_body(&mut self, c: &t::ClassDecl) -> Result<ClassDecl> {
         let line = c.loc;
         let name = self.name(&c.name, c.loc);
-        let mut names = ClassNames::default();
         // the class is a type from here on (also inside itself)
         self.types.insert(name.clone(), Self::class_type());
         // (the class's parameters and typedefs, and those of its base class, stay inside)
@@ -237,7 +227,7 @@ impl Lower {
         iface_refs.extend(c.implements.iter());
         let mut interfaces = Vec::new();
         for n in iface_refs {
-            let (b, mut bname) = self.class_ref(n, c.loc, "interface class")?;
+            let mut bname = self.class_ref(n, c.loc, "interface class")?;
             let mut params = None;
             if let (Some(ps), [] | [t::NamePart { params: None, .. }]) = (&n.params, n.scopes.as_slice()) {
                 let mut v = Vec::new();
@@ -247,9 +237,6 @@ impl Lower {
                 params = Some(Rc::new(v));
                 bname = n.scopes.iter().map(|s| s.name.as_str()).chain([n.name.as_str()]).collect::<Vec<_>>().join("::");
             }
-            if c.interface {
-                names.types.extend(b.types.iter().map(|(k, v)| (k.clone(), v.clone())));
-            }
             interfaces.push((bname, params));
         }
         // (after the parameter ports: `extends B #(T)` may use them)
@@ -257,7 +244,7 @@ impl Lower {
         let (base, base_args) = match c.extends.as_ref().filter(|_| !c.interface) {
             None => (None, None),
             Some((n, args)) => {
-                let (b, mut bname) = self.class_ref(n, c.loc, "base class")?;
+                let mut bname = self.class_ref(n, c.loc, "base class")?;
                 // `B #(..)`: B and its parameter values as written
                 if let (Some(ps), [] | [t::NamePart { params: None, .. }]) = (&n.params, n.scopes.as_slice()) {
                     let mut v = Vec::new();
@@ -267,7 +254,6 @@ impl Lower {
                     base_params = Some(Rc::new(v));
                     bname = n.scopes.iter().map(|s| s.name.as_str()).chain([n.name.as_str()]).collect::<Vec<_>>().join("::");
                 }
-                names.types.extend(b.types.iter().map(|(k, v)| (k.clone(), v.clone())));
                 let args = match args {
                     Some(a) => Some(self.call_args(a)?),
                     None => None,
@@ -275,9 +261,6 @@ impl Lower {
                 (Some(bname), args)
             }
         };
-        for (k, v) in &names.types {
-            self.types.insert(k.clone(), v.clone());
-        }
         // properties are names in the methods (their types for member chains)
         let saved_vars = self.vars.clone();
         let mut props = Vec::new();
@@ -303,16 +286,13 @@ impl Lower {
             if let t::ClassItem::Item(t::Item::Class(k)) = it {
                 let d = self.class_decl(k, &[])?;
                 self.own_name(&mut own, &d.name, k.loc, &name)?;
-                let ty = Self::class_type();
-                self.types.insert(d.name.clone(), ty.clone());
-                names.types.insert(d.name.clone(), ty);
+                self.types.insert(d.name.clone(), Self::class_type());
                 nested.push(Item::Class(Rc::new(d)));
                 continue;
             }
             // parameters and typedefs (enum constants are parameters) in source order with
             // the properties that may use them
             if let t::ClassItem::Item(i @ (t::Item::Param(_) | t::Item::Typedef(_))) = it {
-                let before = self.types.clone();
                 let ntd = typedefs.len();
                 let mut v = Vec::new();
                 let r = match i {
@@ -359,11 +339,6 @@ impl Lower {
                 if let t::Item::Param(t::ParamDecl { kind: t::ParamKind::Type { assigns }, .. }) = i {
                     for (n, _, loc) in assigns {
                         self.own_name(&mut own, n, *loc, &name)?;
-                    }
-                }
-                for (k, t) in &self.types {
-                    if before.get(k).is_none_or(|o| !Rc::ptr_eq(o, t)) {
-                        names.types.insert(k.clone(), t.clone());
                     }
                 }
                 continue;
@@ -448,12 +423,7 @@ impl Lower {
             }
         }
         // (the class's names are known before its methods, which may call each other)
-        let names = Rc::new(names);
-        self.classes.insert(name.clone(), names.clone());
-        // specializations made before (of a forward declaration) know its names now
-        for (s, _) in self.spec_of.iter().filter(|(_, g)| *g == name) {
-            self.classes.insert(s.clone(), names.clone());
-        }
+        self.note_class(&name);
         let mut methods = Vec::new();
         let mut constraints = Vec::new();
         // (constraint names are the class's names too)
@@ -574,9 +544,9 @@ impl Lower {
         })
     }
 
-    /// The class `n` names (`B`, `B #(..)`, `P::B`) as a base or interface class: its names
-    /// and its name for the compiler.
-    fn class_ref(&mut self, n: &t::Name, loc: t::Loc, what: &str) -> Result<(Rc<ClassNames>, String)> {
+    /// The class `n` names (`B`, `B #(..)`, `P::B`) as a base or interface class: its name
+    /// for the compiler.
+    fn class_ref(&mut self, n: &t::Name, loc: t::Loc, what: &str) -> Result<String> {
         // `B #(..)`: a specialization (in the class's scope)
         let n = &self.despec(n, loc)?;
         if n.scopes.len() > 1 {
@@ -585,17 +555,16 @@ impl Lower {
         // `P::B`: a class of package P (named `P::B` for the compiler)
         match n.scopes.first() {
             Some(s) => {
-                let Some(b) = self.packages.get(&s.name).and_then(|p| p.classes.get(&n.name)).cloned() else {
+                if !self.packages.get(&s.name).is_some_and(|p| p.classes.contains(&n.name)) {
                     return self.err(loc, format!("unknown {what} '{}::{}'", s.name, n.name));
-                };
+                }
                 self.use_package(&s.name);
-                Ok((b, format!("{}::{}", s.name, n.name)))
+                Ok(format!("{}::{}", s.name, n.name))
             }
             None => {
                 // (`extends T`, T a type parameter (IEEE 1800-2017 8.25), or a class
                 // declared later: the compiler's)
-                let b = self.classes.get(&n.name).cloned().unwrap_or_else(|| Rc::new(ClassNames::default()));
-                Ok((b, n.name.clone()))
+                Ok(n.name.clone())
             }
         }
     }

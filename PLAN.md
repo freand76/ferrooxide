@@ -275,9 +275,12 @@ machinery must not assume static targets only (A3).
       constraints left (18.5.2, `ClassDecl::pure_constraints`) and the kind of base and
       interface classes are the compiler's; a bare `randomize()` outside a class is
       `std::randomize()` there; `C::T` of a type parameter is the compiler's, with the
-      8.25.1 check for type names (`check_class_prefix`). `in_class` is gone. Left: the
-      lowering's `ClassNames` keeps type names only (with its `types` table, slices 9/10);
-      `extern_bodies` (the bodies are lowered in their class for its type names).
+      8.25.1 check for type names (`check_class_prefix`). `in_class` is gone.
+      `ClassNames` DONE 2026-12-03: `C::T` and `C #(..)::x` as a type or a constant are the
+      compiler's (`names.rs`: `spec_member_value`, `class_type_member`, from the types the
+      class and its bases declare; `$bits(C #(4)::T)` read as an expression now works); the
+      lowering keeps only which names are classes. Left: `extern_bodies` (still matched in
+      the lowering, which lowers each body in its class).
       Dotted names DONE 2026-12-02: the compiler gives `a.b.c`, `a.b.f(..)` and `C::x`
       their meaning (`names.rs`: members of a variable or struct parameter from the
       longest prefix that is one, methods of handles and enum values, static properties;
