@@ -638,6 +638,9 @@ pub(crate) struct Sigs {
     /// select and its scope
     pub(crate) member_homes: Vec<(Expr, usize)>,
     /// the arrays holding arrays elements of which are being changed (`DynHome::Elem`)
+    /// the types of `KeyKind::Value` keys, by layout (`Program::key_layouts`): the target
+    /// type of an assignment pattern written as a key
+    pub(crate) key_types: Vec<types::Packed>,
     pub(crate) outers: Vec<(heap::DynArr, u32)>,
 }
 

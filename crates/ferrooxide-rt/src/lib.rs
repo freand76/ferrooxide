@@ -173,6 +173,9 @@ pub struct Program {
     pub start_order: Vec<u32>,
     /// strings known at compile time; a handle is an index (0: the empty string)
     pub strings: Vec<Vec<u8>>,
+    /// the layouts of `KeyKind::Value` keys: the bit offsets of the array handles (queue,
+    /// dynamic or associative array members) in the key value, whose contents are the key
+    pub key_layouts: Vec<Vec<u32>>,
     /// source locations ("file:line") of the instructions that can warn at run time
     pub locs: Vec<String>,
     /// packages with variables (not dumped; `$dumpvars` warns about them)
@@ -2083,5 +2086,14 @@ pub enum KeyKind {
         w: u32,
         /// signed (keys order as signed numbers)
         signed: bool,
+    },
+    /// a value of an unpacked type (a struct) of `w` bits: equal keys have equal bits and
+    /// arrays with equal contents (string members are interned handles); keys order
+    /// arbitrarily but consistently (IEEE 1800-2017 7.8.1)
+    Value {
+        /// width in bits
+        w: u32,
+        /// its layout (`Program::key_layouts`)
+        layout: u32,
     },
 }

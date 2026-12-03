@@ -5089,6 +5089,26 @@ impl Sim {
             KeyKind::Int { w, signed } => ops::read_index(&self.mem, b as usize, w, signed).map(|v| {
                 if signed { AKey::Int(v as i128) } else { AKey::Int((v as u64 & tmask(w)) as i128) }
             }),
+            KeyKind::Value { w, layout } => {
+                // (None with x/z bits, as an integer key)
+                let (s, n) = (b as usize, nw(w));
+                if self.mem[s + n..s + 2 * n].iter().any(|&x| x != 0) {
+                    return None;
+                }
+                let mut words = self.mem[s..s + n].to_vec();
+                let offs = &self.prog.key_layouts[layout as usize];
+                if offs.is_empty() {
+                    return Some(AKey::Wide(words.into()));
+                }
+                let mut arrs = Vec::with_capacity(offs.len());
+                for &o in offs {
+                    let h = ops::get_bits(&words, 0, o, 64);
+                    ops::set_bits(&mut words, 0, o, 64, 0);
+                    let o = (h != 0).then(|| self.heap.get(h as usize - 1).and_then(|o| o.as_ref())).flatten();
+                    arrs.push(o.map_or_else(Default::default, |o| (o.data.clone(), o.map.clone())));
+                }
+                Some(AKey::Value(Rc::new(ValKey { words, arrs })))
+            }
         }
     }
 
@@ -5107,7 +5127,27 @@ impl Sim {
                     self.mem[d + n + k] = 0;
                 }
             }
-            (AKey::Int(_) | AKey::Wide(_), KeyKind::Str) => {}
+            (AKey::Wide(v), KeyKind::Value { w, .. }) => {
+                let (d, n) = (d as usize, nw(w));
+                self.mem[d..d + n].copy_from_slice(v);
+                self.mem[d + n..d + 2 * n].fill(0);
+            }
+            (AKey::Value(v), KeyKind::Value { w, layout }) => {
+                // (each array member a new array: the variable owns it)
+                let (d, n) = (d as usize, nw(w));
+                self.mem[d..d + n].copy_from_slice(&v.words);
+                self.mem[d + n..d + 2 * n].fill(0);
+                for (k, (data, map)) in v.arrs.iter().enumerate() {
+                    let h = if data.is_empty() && map.is_empty() {
+                        0
+                    } else {
+                        self.alloc_obj(HObj { data: data.clone(), map: map.clone(), ..Default::default() })
+                    };
+                    let o = self.prog.key_layouts[layout as usize][k];
+                    ops::set_bits(&mut self.mem, d, o, 64, h);
+                }
+            }
+            _ => {}
         }
     }
 
@@ -5191,7 +5231,7 @@ impl Sim {
                         if b != NONE && b != c {
                             let m = 2 * match key {
                                 KeyKind::Str => 1,
-                                KeyKind::Int { w, .. } => nw(w),
+                                KeyKind::Int { w, .. } | KeyKind::Value { w, .. } => nw(w),
                             };
                             self.mem.copy_within(b as usize..b as usize + m, c as usize);
                         }
@@ -6733,6 +6773,22 @@ enum AKey {
     Int(i128),
     /// a string key
     Str(Rc<[u8]>),
-    /// an integer key wider than 64 bits (`akey`)
+    /// an integer key wider than 64 bits, or a value key without arrays (`akey`)
     Wide(Rc<[u64]>),
+    /// a value key with array members
+    Value(Rc<ValKey>),
 }
+
+/// A key of an associative array that is a value with array members (`KeyKind::Value`).
+#[derive(Clone, PartialEq, Eq, PartialOrd, Ord)]
+struct ValKey {
+    /// the value's words (2-state), the array handles 0
+    words: Vec<u64>,
+    /// the contents of each array member (`Program::key_layouts` order): the elements of a
+    /// queue or dynamic array, the entries of an associative array
+    arrs: Vec<ArrContents>,
+}
+
+/// The contents of an array in a `ValKey`: the elements of a queue or dynamic array, the
+/// entries of an associative array.
+type ArrContents = (Vec<u64>, BTreeMap<AKey, Vec<u64>>);

@@ -608,6 +608,27 @@ pub(crate) fn value_members(t: &Packed, off: i64, out: &mut Vec<i64>) {
     }
 }
 
+/// The bit offsets of the array members (queue, dynamic or associative array handles) in a
+/// value of type `t` at `off`.
+pub(crate) fn array_members(t: &Packed, off: i64, out: &mut Vec<i64>) {
+    if t.dyn_arr.is_some() {
+        out.push(off);
+        return;
+    }
+    let Some(f) = &t.fields else { return };
+    let n: i64 = t.dims.iter().map(|&d| dim_size(d)).product();
+    let el = t.leaf_width();
+    for k in 0..n {
+        let mut o = off + k * el;
+        for (_, ft) in f.fields.iter().rev() {
+            array_members(ft, o, out);
+            if !f.union {
+                o += ft.width();
+            }
+        }
+    }
+}
+
 /// The bit ranges (offset, width) of the 2-state members of unpacked struct type `t` at
 /// `off` (its members of integral 2-state types, or packed structs of them).
 pub(crate) fn two_state_members(t: &Packed, off: i64, out: &mut Vec<(i64, i64)>) {

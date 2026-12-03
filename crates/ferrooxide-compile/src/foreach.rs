@@ -118,6 +118,7 @@ impl<'a> Compiler<'a> {
                         Decl::var((*typed.unwrap()).clone(), names, true, line)
                     }
                     rt::KeyKind::Str => var_decl(DataType::of(TypeKind::String, line), v, line),
+                    rt::KeyKind::Value { .. } => return self.err("foreach over an associative array with an unpacked struct key is supported only for array variables"),
                     rt::KeyKind::Int { w, signed } => var_decl(DataType::int(IntKw::Logic, signed.then_some(true), vec![(num(w as i64 - 1), num(0))], line), v, line),
                 };
                 let lp = Stmt::For {

@@ -172,7 +172,7 @@ impl<'a> Compiler<'a> {
             HeapKind::Assoc(None) => DynKind::Assoc(KeyKind::Int { w: 64, signed: false }),
             HeapKind::Assoc(Some(k)) => {
                 let r = self.resolve_dt(k, sid)?;
-                if !r.unpacked.is_empty() || !r.heap.is_empty() || r.ty == Type::Real || r.packed.fields.as_ref().is_some_and(|f| !f.packed) {
+                if !r.unpacked.is_empty() || !r.heap.is_empty() || r.ty == Type::Real {
                     return self.err("this associative array key type is not supported");
                 }
                 if r.ty == Type::Str {
@@ -181,6 +181,15 @@ impl<'a> Compiler<'a> {
                 let w = r.packed.width();
                 if w < 1 {
                     return self.err("an associative array key type without bits");
+                }
+                if r.packed.fields.as_ref().is_some_and(|f| !f.packed) {
+                    // an unpacked struct: its value, the contents of its array members
+                    let mut offs = Vec::new();
+                    crate::types::array_members(&r.packed, 0, &mut offs);
+                    let layout = self.prog.key_layouts.len() as u32;
+                    self.prog.key_layouts.push(offs.into_iter().map(|o| o as u32).collect());
+                    self.sigs.key_types.push(r.packed.clone());
+                    return Ok(DynKind::Assoc(KeyKind::Value { w: w as u32, layout }));
                 }
                 let signed = match r.ty {
                     Type::Vec { signed, .. } => signed,
@@ -390,6 +399,14 @@ impl<'a> Compiler<'a> {
         match key {
             KeyKind::Str => self.str_expr(e, sid),
             KeyKind::Int { w, signed } => self.expr(e, sid, w, signed),
+            KeyKind::Value { w, layout } => {
+                // (an assignment pattern has the key's type)
+                let t = self.sigs.key_types[layout as usize].clone();
+                match self.with_target(e, Some(&t), sid)? {
+                    Some(p) => self.expr(&p, sid, w, false),
+                    None => self.expr(e, sid, w, false),
+                }
+            }
         }
     }
 
@@ -397,7 +414,7 @@ impl<'a> Compiler<'a> {
     fn key_width(key: KeyKind) -> u32 {
         match key {
             KeyKind::Str => 64,
-            KeyKind::Int { w, .. } => w,
+            KeyKind::Int { w, .. } | KeyKind::Value { w, .. } => w,
         }
     }
 
