@@ -329,7 +329,7 @@ impl Lower {
                     if class.scopes.len() > 1 || class.scopes.iter().any(|s| s.params.is_some()) {
                         return self.unsupported(loc, "a constructor call of this class type");
                     }
-                    let c = self.spec_class(class.scopes.first().map(|s| s.name.as_str()), &class.name, ps, loc)?;
+                    let c = self.spec_class(class.scopes.first().map(|s| s.name.as_str()), &class.name, ps)?;
                     return Ok(ExprKind::NewTyped(c, args_).into());
                 }
                 if !class.scopes.is_empty() {

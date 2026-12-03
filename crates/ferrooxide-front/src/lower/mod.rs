@@ -919,7 +919,6 @@ impl Lower {
         let saved_vars = std::mem::take(&mut self.vars);
         let saved_tu = std::mem::take(&mut self.local_tu);
         let saved_ctx = self.pkg_ctx.replace(PkgCtx { name: name.clone(), ..Default::default() });
-        let saved_classes = self.classes.clone();
         let saved_specs = std::mem::take(&mut self.specs);
         let mut own = Vec::new();
         let refs: Vec<&t::Item> = p.items.iter().collect();
@@ -936,12 +935,6 @@ impl Lower {
                 types.insert(k.clone(), v.clone());
             }
         }
-        let classes = self
-            .classes
-            .iter()
-            .filter(|(k, v)| saved_classes.get(*k) != Some(*v))
-            .map(|(k, _)| k.clone())
-            .collect();
         // (the packages it imports are found through its scope's imports)
         let used = std::mem::replace(&mut self.mod_pkgs, saved_pkgs);
         let mut items = Vec::new();
@@ -964,7 +957,7 @@ impl Lower {
         self.pkg_modules.push(m);
         self.local_tu = saved_tu;
         self.types = saved_types;
-        self.packages.insert(name, Rc::new(Package { types, classes }));
+        self.packages.insert(name, Rc::new(Package { types }));
         Ok(())
     }
 

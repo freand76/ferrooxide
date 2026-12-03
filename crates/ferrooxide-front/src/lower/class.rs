@@ -91,7 +91,7 @@ impl Lower {
             if n.scopes.iter().any(|s| s.params.is_some()) || n.scopes.len() > 1 {
                 return self.unsupported(loc, "this parameterized class name");
             }
-            let cref = self.spec_class(n.scopes.first().map(|s| s.name.as_str()), &n.name, n.params.as_deref().unwrap_or(&[]), loc)?;
+            let cref = self.spec_class(n.scopes.first().map(|s| s.name.as_str()), &n.name, n.params.as_deref().unwrap_or(&[]))?;
             let spec = self.spec_marker(&cref.name);
             return Ok(t::Name { scopes: vec![], name: spec, params: None, loc: n.loc });
         }
@@ -120,21 +120,16 @@ impl Lower {
         if n.params.is_some() || more.iter().any(|m| m.params.is_some()) {
             return self.unsupported(loc, "this parameterized class name");
         }
-        let cref = self.spec_class(pkg, &s.name, s.params.as_deref().unwrap_or(&[]), loc)?;
+        let cref = self.spec_class(pkg, &s.name, s.params.as_deref().unwrap_or(&[]))?;
         Ok(Some((cref, more)))
     }
 
     /// `pkg::name #(args)`: the class as written for the compiler (a name that is no class:
     /// the compiler reports it).
-    pub(crate) fn spec_class(&mut self, pkg: Option<&str>, name: &str, args: &[t::ParamArg], loc: t::Loc) -> Result<ClassRef> {
+    pub(crate) fn spec_class(&mut self, pkg: Option<&str>, name: &str, args: &[t::ParamArg]) -> Result<ClassRef> {
         let full = match pkg {
             None => name.to_string(),
-            Some(p) => {
-                if !self.packages.get(p).is_some_and(|k| k.classes.contains(name)) {
-                    return self.err(loc, format!("'{p}::{name}' is not a class"));
-                }
-                format!("{p}::{name}")
-            }
+            Some(p) => format!("{p}::{name}"),
         };
         let mut conns = Vec::new();
         for p in args {
@@ -551,14 +546,10 @@ impl Lower {
         if n.scopes.len() > 1 {
             return self.unsupported(loc, &format!("this {what}"));
         }
-        // `P::B`: a class of package P (named `P::B` for the compiler)
+        // `P::B`: a class of package P (named `P::B` for the compiler, which reports a name
+        // that is no class)
         match n.scopes.first() {
-            Some(s) => {
-                if !self.packages.get(&s.name).is_some_and(|p| p.classes.contains(&n.name)) {
-                    return self.err(loc, format!("unknown {what} '{}::{}'", s.name, n.name));
-                }
-                Ok(format!("{}::{}", s.name, n.name))
-            }
+            Some(s) => Ok(format!("{}::{}", s.name, n.name)),
             None => {
                 // (`extends T`, T a type parameter (IEEE 1800-2017 8.25), or a class
                 // declared later: the compiler's)

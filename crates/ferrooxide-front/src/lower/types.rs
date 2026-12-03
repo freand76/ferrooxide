@@ -46,12 +46,10 @@ fn range_written(ty: &t::DataType) -> bool {
     }
 }
 
-/// A package: its items (with those of the packages it imports) and its typedefs.
+/// A package as the lowering knows it: the kinds of its typedefs (forward typedefs).
 #[derive(Debug, Default)]
 pub struct Package {
     pub types: std::collections::HashMap<String, Rc<TypeName>>,
-    /// the classes it declares (for `extends P::C`)
-    pub(crate) classes: std::collections::HashSet<String>,
 }
 
 /// The width of the tag of a tagged union with `n` members: the fewest bits that hold

@@ -338,8 +338,9 @@ machinery must not assume static targets only (A3).
       (`package_exports`, `Scope::exported`, which `P::x` and wildcard imports go through)
       and checks the 26.3 wildcard rule (`check_wild_uses`) from the names the lowering
       lists as written (`Module::refs` of a package, `Module::wild_uses` of a module). The
-      lowering's `Package` keeps only the kinds of the package's types (forward typedefs)
-      and its classes (`P::C #(..)`). `$unit` is one scope already (the file-scope items
+      lowering's `Package` keeps only the kinds of the package's types (forward
+      typedefs); `P::C` naming no class is the compiler's error (a class another package
+      exports now works as a base, `extends q::D`). `$unit` is one scope already (the file-scope items
       are not copied into modules).
    10. **The rest and cleanup.** Whatever name table is left in `Lower` (genvar checks,
       modports, nettypes, interface port types: a typedef of an interface port's type,
