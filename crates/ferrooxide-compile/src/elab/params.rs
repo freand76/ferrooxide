@@ -518,7 +518,7 @@ impl<'a> Compiler<'a> {
             if self.scopes[sid].syms.contains_key(n) {
                 return set(&self.scopes[sid]).contains(n);
             }
-            if let Some(&p) = self.scopes[sid].name_imports.get(n) {
+            if let Some(&p) = self.scopes[sid].name_import(n) {
                 return set(&self.scopes[p]).contains(n);
             }
             for &p in &self.scopes[sid].imports {

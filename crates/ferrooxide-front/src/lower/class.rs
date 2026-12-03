@@ -133,7 +133,6 @@ impl Lower {
                 if !self.packages.get(p).is_some_and(|k| k.classes.contains(name)) {
                     return self.err(loc, format!("'{p}::{name}' is not a class"));
                 }
-                self.use_package(p);
                 format!("{p}::{name}")
             }
         };
@@ -558,7 +557,6 @@ impl Lower {
                 if !self.packages.get(&s.name).is_some_and(|p| p.classes.contains(&n.name)) {
                     return self.err(loc, format!("unknown {what} '{}::{}'", s.name, n.name));
                 }
-                self.use_package(&s.name);
                 Ok(format!("{}::{}", s.name, n.name))
             }
             None => {

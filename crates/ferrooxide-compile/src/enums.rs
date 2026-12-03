@@ -186,7 +186,7 @@ impl<'a> Compiler<'a> {
             if self.scopes[sid].syms.contains_key(name) {
                 return Some((sid, name.to_string()));
             }
-            if let Some(&p) = self.scopes[sid].name_imports.get(name) {
+            if let Some(&p) = self.scopes[sid].name_import(name) {
                 if self.scopes[p].syms.contains_key(name) {
                     return Some((p, name.to_string()));
                 }
@@ -391,7 +391,11 @@ impl<'a> Compiler<'a> {
             EnumOf::Cast => Ok(()),
             EnumOf::Id(id) if id == want => Ok(()),
             EnumOf::Id(_) => self.err("an enum value assigned to a target of another enum type (it needs a cast)"),
-            EnumOf::No => self.err("a value that is not of the target's enum type needs a cast to it"),
+            // (a name not declared: that error first)
+            EnumOf::No => match &rhs.kind {
+                ExprKind::Ident(n) if self.lookup(n, sid).is_none() => self.err(format!("undeclared identifier '{n}'")),
+                _ => self.err("a value that is not of the target's enum type needs a cast to it"),
+            },
         }
     }
 

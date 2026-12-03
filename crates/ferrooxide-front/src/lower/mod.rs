@@ -1082,7 +1082,8 @@ impl Lower {
                     c.imported_types.extend(p.types.keys().cloned());
                 }
                 // and a wildcard import includes what the package exports
-                let ex: Vec<t::Import> = vp.exports.keys().map(|n| t::Import { package: via.clone(), name: Some(n.clone()), loc: im.loc }).collect();
+                let mut ex: Vec<t::Import> = vp.exports.keys().map(|n| t::Import { package: via.clone(), name: Some(n.clone()), loc: im.loc }).collect();
+                ex.sort_by(|a, b| a.name.cmp(&b.name));
                 if !ex.is_empty() {
                     let saved = self.pkg_ctx.take();
                     self.import(&ex, file_scope)?;
@@ -1113,21 +1114,18 @@ impl Lower {
                     }
                 }
             }
-            if file_scope && !self.unit_pkgs.contains(&pkg) {
-                self.unit_pkgs.push(pkg.clone());
-            }
-            if !file_scope && !self.mod_pkgs.contains(&pkg) {
-                self.mod_pkgs.push(pkg);
+            // (for the compiler: `P` all names of P, `P::x` the one name, from the package
+            // that declares it)
+            let what = match &im.name {
+                None => pkg,
+                Some(n) => format!("{pkg}::{n}"),
+            };
+            let list = if file_scope { &mut self.unit_pkgs } else { &mut self.mod_pkgs };
+            if !list.contains(&what) {
+                list.push(what);
             }
         }
         Ok(())
-    }
-
-    /// A reference `pkg::...`: the package's items become part of the current module.
-    pub(crate) fn use_package(&mut self, pkg: &str) {
-        if !self.mod_pkgs.iter().any(|p| p == pkg) {
-            self.mod_pkgs.push(pkg.to_string());
-        }
     }
 
     /// A simple name used in the module: when no declaration of the module (so far) or of

@@ -1,5 +1,5 @@
 module m ();
-  // imports p1, p2, $unit
+  // imports p1::nib_t, p1::x, p2, $unit
   var nib_t n;
   initial
     n = x;
@@ -9,5 +9,5 @@ package p1 ();
   var integer x = 1;
 endpackage
 package p2 ();
-  // imports p1
+  // imports p1::x, p1::nib_t
 endpackage

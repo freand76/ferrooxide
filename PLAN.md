@@ -323,6 +323,11 @@ machinery must not assume static targets only (A3).
       compiler reports unknown types); `later_typedefs` is gone. `T::new` and base and
       interface classes the lowering does not know are the compiler's (a base class
       declared later, `typedef class B;`, now works).
+      Imports by name DONE 2026-12-03: a module's or package's imports reach the compiler
+      as written (`Module::imports`: `P`, or `P::x` for one name, from the package that
+      declares it), as a block's do (`scope_imports`); `import p::a;` no longer makes p's
+      other names visible, and `p::x` no longer imports p (the compiler finds it in p's
+      scope; a package typedef's key type is the package's). `use_package` is gone.
    10. **The rest and cleanup.** Whatever name table is left in `Lower` (genvar checks,
       modports, nettypes, interface port types: a typedef of an interface port's type,
       sv-test tnoc) moves to the compiler. `lower/mod.rs` doc and CLAUDE.md (Layout,

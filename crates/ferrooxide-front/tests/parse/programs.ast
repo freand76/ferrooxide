@@ -1,5 +1,5 @@
 program top_prog ();
-  // imports pk, $unit
+  // imports $unit
   var int n;
   initial
     n = pk::W;

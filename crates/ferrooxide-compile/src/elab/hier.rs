@@ -99,7 +99,7 @@ impl<'a> Compiler<'a> {
         let sid = self.new_scope(path.clone(), outer, m.file.clone());
         self.scopes[sid].inst_parent = conns.map(|c| c.1);
         self.hier.scope_module.insert(sid, m);
-        self.scopes[sid].imports = m.imports.iter().filter_map(|n| self.hier.pkg_scopes.get(n).copied()).collect();
+        self.scope_imports(&m.imports, sid);
         self.scopes[sid].tunit = m.timescale.unwrap_or(DEFAULT_TIMESCALE).0;
         self.scopes[sid].tprec = m.timescale.unwrap_or(DEFAULT_TIMESCALE).1;
         self.scopes[sid].nettype = m.default_nettype.clone();
@@ -439,7 +439,7 @@ impl<'a> Compiler<'a> {
     pub(crate) fn port_widths(&mut self, m: &'a Module, overrides: &[(Option<String>, PVal)]) -> R<HashMap<String, u32>> {
         let saved = std::mem::replace(&mut self.file, m.file.clone());
         let sid = self.new_scope(format!("$ports.{}", m.name), None, m.file.clone());
-        self.scopes[sid].imports = m.imports.iter().filter_map(|n| self.hier.pkg_scopes.get(n).copied()).collect();
+        self.scope_imports(&m.imports, sid);
         for it in &m.items {
             if let Item::Subroutine(f) = it {
                 self.scopes[sid].funcs.insert(f.name.clone(), f);

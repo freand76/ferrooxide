@@ -939,6 +939,9 @@ impl<'a> Compiler<'a> {
             if let Some(&c) = self.classes.by_name.get(&(sid, name.to_string())) {
                 return Some(c);
             }
+            if let Some(&c) = self.scopes[sid].name_import(name).and_then(|&p| self.classes.by_name.get(&(p, name.to_string()))) {
+                return Some(c);
+            }
             for &p in &self.scopes[sid].imports {
                 if let Some(&c) = self.classes.by_name.get(&(p, name.to_string())) {
                     return Some(c);

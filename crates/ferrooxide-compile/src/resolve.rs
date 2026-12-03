@@ -114,13 +114,29 @@ impl<'a> Compiler<'a> {
             if let Some(n) = here(self, sid) {
                 return Some(n);
             }
-            if let Some(n) = self.scopes[sid].name_imports.get(name).and_then(|&p| here(self, p)) {
+            if let Some(n) = self.scopes[sid].name_import(name).and_then(|&p| here(self, p)) {
                 return Some(n);
             }
             for &p in &self.scopes[sid].imports {
                 if let Some(n) = here(self, p) {
                     return Some(n);
                 }
+            }
+            sid = self.scopes[sid].parent?;
+        }
+    }
+
+    /// The scope that declares the typedef or type parameter `name` visible from `sid`.
+    fn type_name_scope(&self, name: &str, mut sid: usize) -> Option<usize> {
+        loop {
+            if self.type_name_in(name, sid).is_some() {
+                return Some(sid);
+            }
+            if let Some(&p) = self.scopes[sid].name_import(name).filter(|&&p| self.type_name_in(name, p).is_some()) {
+                return Some(p);
+            }
+            if let Some(&p) = self.scopes[sid].imports.iter().find(|&&p| self.type_name_in(name, p).is_some()) {
+                return Some(p);
             }
             sid = self.scopes[sid].parent?;
         }
@@ -172,7 +188,15 @@ impl<'a> Compiler<'a> {
                 let kw = if p.two_state { IntKw::Bit } else { IntKw::Logic };
                 DataType::int(kw, Some(signed), vec![num_range((w as i64 - 1, 0))], Loc::NONE)
             }
-            _ => return h.clone(),
+            // (a type name the typedef's package declares or imports: of that package)
+            _ => match &k.kind {
+                TypeKind::Named { scope: None, name } => {
+                    let Some(ds) = self.type_name_scope(name, ts) else { return h.clone() };
+                    let Some(p) = self.hier.pkg_scopes.iter().find(|x| *x.1 == ds).map(|x| x.0.clone()) else { return h.clone() };
+                    DataType { kind: TypeKind::Named { scope: Some(p), name: name.clone() }, ..(**k).clone() }
+                }
+                _ => return h.clone(),
+            },
         };
         HeapKind::Assoc(Some(Rc::new(dt)))
     }

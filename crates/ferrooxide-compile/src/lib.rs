@@ -116,6 +116,15 @@ pub(crate) struct Scope<'a> {
     pub members: Option<Rc<HashSet<String>>>,
 }
 
+impl Scope<'_> {
+    /// The package scope an explicit import (`import P::x;`) makes name `name` (or a name
+    /// derived from it: `$flat:x`, `$type:x`) visible from.
+    pub(crate) fn name_import(&self, name: &str) -> Option<&usize> {
+        let base = name.strip_prefix('$').and_then(|r| r.split_once(':')).map_or(name, |x| x.1);
+        self.name_imports.get(base)
+    }
+}
+
 enum Job<'a> {
     Proc { kind: ProcKind, body: &'a Stmt, scope: usize, line: Loc },
     Assign { lhs: Expr, rhs: Expr, delay: Option<Expr>, scope: usize, line: Loc },
@@ -925,7 +934,7 @@ impl<'a> Compiler<'a> {
             if self.scopes[sid].syms.contains_key(name) {
                 return self.scopes[sid].param_ranges.get(name).copied();
             }
-            if let Some(&p) = self.scopes[sid].name_imports.get(name) {
+            if let Some(&p) = self.scopes[sid].name_import(name) {
                 return self.scopes[p].param_ranges.get(name).copied();
             }
             for &p in &self.scopes[sid].imports {
@@ -950,7 +959,7 @@ impl<'a> Compiler<'a> {
             if let Some(s) = self.scopes[sid].syms.get(name) {
                 return Some(s.clone());
             }
-            if let Some(s) = self.scopes[sid].name_imports.get(name).and_then(|&p| self.scopes[p].syms.get(name)) {
+            if let Some(s) = self.scopes[sid].name_import(name).and_then(|&p| self.scopes[p].syms.get(name)) {
                 return Some(s.clone());
             }
             for &p in &self.scopes[sid].imports {
@@ -977,7 +986,7 @@ impl<'a> Compiler<'a> {
             if let Some(f) = self.scopes[sid].funcs.get(name) {
                 return Some((f, sid));
             }
-            if let Some(f) = self.scopes[sid].name_imports.get(name).and_then(|&p| self.scopes[p].funcs.get(name).map(|f| (*f, p))) {
+            if let Some(f) = self.scopes[sid].name_import(name).and_then(|&p| self.scopes[p].funcs.get(name).map(|f| (*f, p))) {
                 return Some(f);
             }
             // functions and tasks of packages run in their package's scope

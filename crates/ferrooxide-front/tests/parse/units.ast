@@ -6,7 +6,7 @@ endpackage
 module top ();
   // timescale 1e-9 / 1e-9
   // default_nettype none
-  // imports q, $unit
+  // imports q::rec_t, $unit
   var rec_t r;
   var word_t w2;
   initial begin

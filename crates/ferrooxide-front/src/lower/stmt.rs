@@ -129,7 +129,6 @@ impl Lower {
             if !p.exports.is_empty() {
                 return self.unsupported(im.loc, "an import in a block of a package that exports names");
             }
-            self.use_package(&im.package);
             match &im.name {
                 None => {
                     for (k, t) in &p.types {
@@ -608,14 +607,13 @@ impl Lower {
                 let p = &n.scopes[0].name;
                 if let Some(pk) = self.packages.get(p).cloned() {
                     if pk.funcs.contains(&n.name) {
-                        self.use_package(p);
                         return Ok(format!("{p}.{}", n.name));
                     }
-                    if let Some(t) = pk.types.get(&n.name) {
-                        self.types.insert(n.name.clone(), t.clone());
+                    // (a task the package exports: of the package that declares it)
+                    if let Some(o) = pk.exports.get(&n.name) {
+                        return Ok(format!("{o}.{}", n.name));
                     }
-                    self.use_package(p);
-                    return Ok(n.name.clone());
+                    return self.unsupported(loc, "this scoped task name");
                 }
                 // `P::t` inside package P: its own t
                 if self.pkg_ctx.as_ref().is_some_and(|c| c.name == *p) {
@@ -635,7 +633,6 @@ impl Lower {
             if let ([p], false, None) = (n.scopes.as_slice(), members.is_empty(), &n.params) {
                 if p.params.is_none() && self.packages.get(&p.name).is_some_and(|pk| pk.vars.contains(&n.name)) {
                     let mut path = vec![p.name.clone(), n.name.clone()];
-                    self.use_package(&p.name);
                     path.extend(members.into_iter().rev());
                     return Ok(path.join("."));
                 }

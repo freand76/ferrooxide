@@ -2295,12 +2295,22 @@ impl<'a> Compiler<'a> {
     /// The imports of a block's scope `b`: `P` makes all names of package P visible (after the
     /// block's own), `P::x` the one name.
     fn block_imports(&mut self, imports: &[String], b: usize) -> R<()> {
+        if let Some(p) = imports.iter().map(|i| i.split_once("::").map_or(i.as_str(), |x| x.0)).find(|p| !self.hier.pkg_scopes.contains_key(*p)) {
+            return self.err(format!("unknown package '{p}'"));
+        }
+        self.scope_imports(imports, b);
+        Ok(())
+    }
+
+    /// The imports of a module's, package's or block's scope `b` (`P`, `P::x`), of the
+    /// packages elaborated so far.
+    pub(crate) fn scope_imports(&mut self, imports: &[String], b: usize) {
         for i in imports {
             let (p, n) = match i.split_once("::") {
                 Some((p, n)) => (p, Some(n)),
                 None => (i.as_str(), None),
             };
-            let Some(&ps) = self.hier.pkg_scopes.get(p) else { return self.err(format!("unknown package '{p}'")) };
+            let Some(&ps) = self.hier.pkg_scopes.get(p) else { continue };
             match n {
                 None => self.scopes[b].imports.push(ps),
                 Some(n) => {
@@ -2308,7 +2318,6 @@ impl<'a> Compiler<'a> {
                 }
             }
         }
-        Ok(())
     }
 }
 

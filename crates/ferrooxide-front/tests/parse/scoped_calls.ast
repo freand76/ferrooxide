@@ -1,5 +1,5 @@
 module m ();
-  // imports P, $unit
+  // imports $unit
   var E::J q;
   var Cfg cfg;
   initial begin

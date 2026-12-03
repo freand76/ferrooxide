@@ -35,7 +35,8 @@ pub struct Module {
     /// a package (or the file scope, `$unit`) holding variables: elaborated once, not a
     /// top-level module
     pub package: bool,
-    /// packages (and `$unit`) whose variables the module sees after its own names
+    /// the imports of the module (and `$unit`): `P` all names of package P, `P::x` one
+    /// name, seen after the module's own names
     pub imports: Vec<String>,
     /// a `program ... endprogram`
     pub program: bool,

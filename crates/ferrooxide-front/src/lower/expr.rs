@@ -791,7 +791,6 @@ impl Lower {
                     if !pk.vars.contains(&n.name) {
                         return self.unsupported(e.loc, "this scoped name as an assignment target");
                     }
-                    self.use_package(&p);
                     let base: Expr = ExprKind::Hier(vec![p, n.name.clone()]).into();
                     return if ops.iter().any(|o| matches!(o, Op::Member(..))) { self.members(base, ops) } else { self.selects(base, ops) };
                 }
@@ -807,27 +806,19 @@ impl Lower {
                 // `P::v`, `P::v[i]`, `P::v.m`, `P::q.size()`: a variable of the package, its
                 // members and methods (as the compiler finds them)
                 if pk.vars.contains(&n.name) && !call {
-                    self.use_package(&p);
                     let base: Expr = ExprKind::Hier(vec![p, n.name.clone()]).into();
                     return if ops.iter().any(|o| matches!(o, Op::Member(..))) { self.members(base, ops) } else { self.selects(base, ops) };
                 }
                 if pk.funcs.contains(&n.name) {
-                    self.use_package(&p);
                     let (args, rest) = match ops.split_first() {
                         Some((Op::Call(a, _), rest)) => (self.call_args(a)?, rest),
                         _ => (vec![], ops),
                     };
                     return self.call_rest(ExprKind::Call(format!("{p}.{}", n.name), args).into(), rest, lvalue, e.loc);
                 }
-                self.use_package(&p);
-                if let Some(t) = pk.types.get(&n.name) {
-                    self.types.insert(n.name.clone(), t.clone());
-                    (n.name.clone(), e.loc)
-                } else {
-                    // a parameter (or enum constant) of the package: looked up in its scope,
-                    // not through the imports (another package may have the same name)
-                    (format!("{p}::{}", n.name), e.loc)
-                }
+                // a parameter, enum constant or type of the package: looked up in its scope,
+                // not through the imports (another package may have the same name)
+                (format!("{p}::{}", n.name), e.loc)
             }
             Base::Name(_, loc) if iter.is_some() => (iter.unwrap(), loc),
             Base::Name(n @ ("this" | "super"), loc) => (n.to_string(), loc),

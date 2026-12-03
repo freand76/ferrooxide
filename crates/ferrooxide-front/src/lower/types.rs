@@ -407,7 +407,6 @@ impl Lower {
                         let Some(t) = self.packages.get(&s.name).and_then(|p| p.types.get(&n.name)).cloned() else {
                             return Ok(Some((named(outer), TypeName::default())));
                         };
-                        self.use_package(&s.name);
                         if t.shape == Shape::Class {
                             return Ok(Some((named(outer), TypeName::class())));
                         }
