@@ -1,5 +1,5 @@
 module t ();
-  // imports $unit
+  // file scope imports $unit::*
   var A a, b;
   var int i, x;
   initial begin

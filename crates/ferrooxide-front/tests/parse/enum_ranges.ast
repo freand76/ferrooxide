@@ -1,4 +1,4 @@
 module m ();
-  // imports $unit
+  // file scope imports $unit::*
   var enum {A = 2, N0, N1, M4, M3} e;
 endmodule

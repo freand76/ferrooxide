@@ -1,5 +1,5 @@
 module m ();
-  // imports $unit
+  // file scope imports $unit::*
   var C::T x;
   var C c;
   var C::Q q;

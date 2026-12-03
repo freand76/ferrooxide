@@ -1,6 +1,6 @@
 module m (a, b, y, q);
   // timescale 1e-9 / 1e-12
-  // imports $unit
+  // file scope imports $unit::*
   parameter integer N = 4;
   parameter logic[7:0] P = 8'ha5;
   input wire(implicit) [(N - 1):0] a, b;

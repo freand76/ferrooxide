@@ -1,5 +1,5 @@
 module t ();
-  // imports $unit
+  // file scope imports $unit::*
   typedef struct { int a; logic[3:0] c; } s_t;
   var s_t s;
   var int n[0:(2 - 1)][0:(4 - 1)];

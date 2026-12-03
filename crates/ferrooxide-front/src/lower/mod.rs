@@ -60,8 +60,8 @@ pub(crate) struct Lower {
     /// variables, functions and tasks at file scope (in the `$unit` module) and the types
     unit_vars: Vec<Item>,
     unit_var_types: HashSet<String>,
-    /// packages imported at file scope
-    unit_pkgs: Vec<String>,
+    /// the imports at file scope
+    unit_pkgs: Vec<Import>,
     unit_name: String,
     /// `timeunit` / `timeprecision` at file scope and in the current module
     file_tu: (Option<i32>, Option<i32>),
@@ -73,8 +73,8 @@ pub(crate) struct Lower {
     /// the `begin_keywords versions in effect (innermost last; none: IEEE 1800-2017)
     keywords: Vec<String>,
     packages: HashMap<String, Rc<Package>>,
-    /// packages the current module (or package) imports or refers to
-    mod_pkgs: Vec<String>,
+    /// the imports of the current module (or package)
+    mod_pkgs: Vec<Import>,
     /// lowering a package: its imports, exports and the names it refers to
     pkg_ctx: Option<PkgCtx>,
     /// the return type of the function being lowered (for `return '{...}`)
@@ -112,17 +112,19 @@ pub(crate) struct Lower {
 }
 
 /// IEEE 1800-2017 26.3: a name a module uses through a wildcard import must come from one
-/// package only, and the module may not declare it after the use.
+/// package only, and the module may not declare it after the use; the names the compiler
+/// checks for this.
 #[derive(Default)]
 pub(crate) struct WildCheck {
     /// checking a module's items (not a package, the file scope or a nested module)
     on: bool,
-    /// the packages imported with `p::*`
-    pkgs: Vec<String>,
+    /// the module has wildcard imports
+    any: bool,
     /// the module's own names declared so far
     declared: HashSet<String>,
-    /// names a reference imported: (the package, the line of the first use)
-    used: HashMap<String, (String, Loc)>,
+    /// names used before the module declared them, and their first uses
+    used: HashSet<String>,
+    uses: Vec<(String, Loc)>,
     /// names declared by the blocks and subroutines being lowered
     pub(crate) locals: Vec<String>,
     /// in a generate block or a class (their names are not the module's)
@@ -134,16 +136,10 @@ pub(crate) struct WildCheck {
 struct PkgCtx {
     /// the package's name
     name: String,
-    /// `import p::n`: (p, n, the package declaring n)
-    explicit: Vec<(String, String, String)>,
-    /// `import p::*`
-    wildcard: Vec<String>,
-    /// type names that came in through imports (not declared in the package)
-    imported_types: HashSet<String>,
     /// names the package refers to
     refs: HashSet<String>,
-    /// `export p::n` items, `*` for wildcards
-    exports: Vec<(String, String, t::Loc)>,
+    /// its `export` items
+    exports: Vec<Import>,
 }
 
 /// Lower the parsed files (one compilation unit unless `separate_units`).
@@ -430,7 +426,7 @@ impl Lower {
         ExprKind::Real(scale(steps, prec - unit)).into()
     }
 
-    fn package_module(&self, name: String, items: Vec<Item>, imports: Vec<String>) -> Module {
+    fn package_module(&self, name: String, items: Vec<Item>, imports: Vec<Import>) -> Module {
         Module {
             name,
             timescale: self.eff_timescale(),
@@ -447,6 +443,10 @@ impl Lower {
             modports: vec![],
             package: true,
             imports,
+            unit_imports: vec![],
+            exports: vec![],
+            refs: vec![],
+            wild_uses: vec![],
             program: false,
             nested: vec![],
             is_nested: false,
@@ -520,8 +520,7 @@ impl Lower {
         let saved_genvars = std::mem::take(&mut self.genvars);
         if !nested {
             self.wild.on = true;
-            let wild: Vec<t::Import> = m.imports.iter().filter(|i| i.name.is_none()).cloned().collect();
-            self.wild.pkgs = wild.into_iter().map(|i| i.package).collect();
+            self.wild.any = m.imports.iter().any(|i| i.name.is_none());
             self.wild.declared.extend(ports.iter().cloned());
             self.wild.declared.extend(iface_ports.iter().map(|p| p.0.clone()));
         }
@@ -537,8 +536,9 @@ impl Lower {
             Ok(())
         });
         self.sva = saved_sva;
+        let mut wild_uses = Vec::new();
         if let Some(w) = saved_wild {
-            self.wild = w;
+            wild_uses = std::mem::replace(&mut self.wild, w).uses;
         }
         self.genvars = saved_genvars;
         r?;
@@ -591,10 +591,9 @@ impl Lower {
         self.body_params_local = saved_local;
         self.types = saved_types;
         // names of the packages it uses and of the file scope are found in their scopes
-        let pkgs = std::mem::take(&mut self.mod_pkgs);
-        let mut imports = pkgs;
-        imports.extend(self.unit_pkgs.iter().cloned());
-        imports.push(self.unit_name.clone());
+        let imports = std::mem::take(&mut self.mod_pkgs);
+        let mut unit_imports = self.unit_pkgs.clone();
+        unit_imports.push(Import { package: self.unit_name.clone(), name: None, line: Loc::NONE });
         Ok(Module {
             name: mname,
             timescale: self.eff_timescale(),
@@ -611,6 +610,10 @@ impl Lower {
             modports: std::mem::take(&mut self.modports),
             package: false,
             imports,
+            unit_imports,
+            exports: vec![],
+            refs: vec![],
+            wild_uses,
             program,
             nested: nested_mods,
             is_nested: nested,
@@ -889,6 +892,10 @@ impl Lower {
             modports: vec![],
             package: false,
             imports: vec![],
+            unit_imports: vec![],
+            exports: vec![],
+            refs: vec![],
+            wild_uses: vec![],
             program: false,
             nested: vec![],
             is_nested: false,
@@ -921,28 +928,12 @@ impl Lower {
         }
         own.extend(std::mem::replace(&mut self.specs, saved_specs).into_iter().map(Item::SpecUse));
         let ctx = std::mem::replace(&mut self.pkg_ctx, saved_ctx).unwrap_or_default();
-        // the package's typedefs: those added while lowering it
+        // the kinds of the package's typedefs (and those it imports): those added while
+        // lowering it
         let mut types = HashMap::new();
-        let mut names = HashSet::new();
         for (k, v) in &self.types {
             if saved_types.get(k).is_none_or(|o| !Rc::ptr_eq(o, v)) {
                 types.insert(k.clone(), v.clone());
-                if !ctx.imported_types.contains(k) {
-                    names.insert(k.clone());
-                }
-            }
-        }
-        for it in &own {
-            names.extend(it.enum_names().into_iter().map(|x| x.0));
-            match it {
-                Item::Param(p) => {
-                    names.insert(p.name.clone());
-                }
-                Item::Decl(d) => names.extend(d.names.iter().map(|n| n.name.clone())),
-                Item::Subroutine(f) => {
-                    names.insert(f.name.clone());
-                }
-                _ => {}
             }
         }
         let classes = self
@@ -951,7 +942,6 @@ impl Lower {
             .filter(|(k, v)| saved_classes.get(*k) != Some(*v))
             .map(|(k, _)| k.clone())
             .collect();
-        let exports = self.exports(&ctx, &names)?;
         // (the packages it imports are found through its scope's imports)
         let used = std::mem::replace(&mut self.mod_pkgs, saved_pkgs);
         let mut items = Vec::new();
@@ -967,64 +957,15 @@ impl Lower {
         self.vars = saved_vars;
         let mut all = items;
         all.extend(var_items);
-        let m = self.package_module(name.clone(), all, used);
+        let mut m = self.package_module(name.clone(), all, used);
+        m.exports = ctx.exports;
+        m.refs = ctx.refs.into_iter().collect();
+        m.refs.sort();
         self.pkg_modules.push(m);
         self.local_tu = saved_tu;
         self.types = saved_types;
-        self.packages.insert(name, Rc::new(Package { types, names, exports, classes }));
+        self.packages.insert(name, Rc::new(Package { types, classes }));
         Ok(())
-    }
-
-    /// The package that declares `name` as seen through package `pkg` (itself, or the
-    /// package it exports the name from).
-    fn origin(&self, pkg: &str, name: &str) -> Option<String> {
-        let p = self.packages.get(pkg)?;
-        if p.names.contains(name) {
-            return Some(pkg.to_string());
-        }
-        p.exports.get(name).cloned()
-    }
-
-    /// A package's `export` items (26.6): name -> declaring package. An exported name must
-    /// be imported into the package: explicitly, or through a wildcard import and then not
-    /// declared in the package itself; `p::*` and `*::*` export the names imported
-    /// explicitly and those of wildcard imports the package refers to.
-    fn exports(&self, ctx: &PkgCtx, own: &HashSet<String>) -> Result<HashMap<String, String>> {
-        let mut out = HashMap::new();
-        for (pkg, name, loc) in &ctx.exports {
-            let all_pkgs = pkg == "*";
-            if name == "*" {
-                if !all_pkgs && !ctx.explicit.iter().any(|e| &e.0 == pkg) && !ctx.wildcard.contains(pkg) {
-                    return self.err(*loc, format!("package '{pkg}' is not imported here"));
-                }
-                for (via, n, o) in &ctx.explicit {
-                    if all_pkgs || via == pkg {
-                        out.insert(n.clone(), o.clone());
-                    }
-                }
-                for via in ctx.wildcard.iter().filter(|w| all_pkgs || *w == pkg) {
-                    for n in ctx.refs.iter().filter(|n| !own.contains(*n)) {
-                        if let Some(o) = self.origin(via, n) {
-                            out.entry(n.clone()).or_insert(o);
-                        }
-                    }
-                }
-                continue;
-            }
-            if all_pkgs {
-                return self.err(*loc, "`*::name` is not a valid export");
-            }
-            let o = match ctx.explicit.iter().find(|e| &e.0 == pkg && &e.1 == name) {
-                Some(e) => Some(e.2.clone()),
-                None if ctx.wildcard.contains(pkg) && !own.contains(name) => self.origin(pkg, name),
-                None => None,
-            };
-            let Some(o) = o else {
-                return self.err(*loc, format!("'{pkg}::{name}' is not imported into this package"));
-            };
-            out.insert(name.clone(), o);
-        }
-        Ok(out)
     }
 
     /// Notes a name the package being lowered refers to (wildcard exports).
@@ -1036,53 +977,21 @@ impl Lower {
         }
     }
 
-    /// `import p::*, q::name;` (in a module, a package, or at file scope).
+    /// `import p::*, q::name;` (in a module, a package, or at file scope): for the
+    /// compiler, which checks them; the lowering knows the kinds of the package's types
+    /// (forward typedefs).
     pub(crate) fn import(&mut self, v: &[t::Import], file_scope: bool) -> Result<()> {
         for im in v {
-            let via = im.package.clone();
-            let Some(vp) = self.packages.get(&via).cloned() else {
-                return self.err(im.loc, format!("unknown package '{via}'"));
+            let Some(p) = self.packages.get(&im.package).cloned() else {
+                return self.err(im.loc, format!("unknown package '{}'", im.package));
             };
-            // a name the package exports comes from the package that declares it
-            let mut pkg = via.clone();
-            let mut p = vp.clone();
-            if let Some(n) = &im.name {
-                let known = vp.names.contains(n) || vp.exports.contains_key(n) || vp.types.contains_key(n);
-                if !known {
-                    return self.err(im.loc, format!("'{n}' is not declared in or exported by package '{via}'"));
-                }
-                let o = self.origin(&via, n).unwrap_or(via.clone());
-                if o != via {
-                    p = self.packages[&o].clone();
-                    pkg = o;
-                }
-                if let Some(c) = &mut self.pkg_ctx {
-                    c.explicit.push((via.clone(), n.clone(), pkg.clone()));
-                    if p.types.contains_key(n) {
-                        c.imported_types.insert(n.clone());
-                    }
-                }
-            } else {
-                if self.wild.on && !file_scope && !self.wild.pkgs.contains(&via) {
-                    self.wild.pkgs.push(via.clone());
-                }
-                if let Some(c) = &mut self.pkg_ctx {
-                    c.wildcard.push(via.clone());
-                    c.imported_types.extend(p.types.keys().cloned());
-                }
-                // and a wildcard import includes what the package exports
-                let mut ex: Vec<t::Import> = vp.exports.keys().map(|n| t::Import { package: via.clone(), name: Some(n.clone()), loc: im.loc }).collect();
-                ex.sort_by(|a, b| a.name.cmp(&b.name));
-                if !ex.is_empty() {
-                    let saved = self.pkg_ctx.take();
-                    self.import(&ex, file_scope)?;
-                    self.pkg_ctx = saved;
-                }
-            }
             match &im.name {
                 None => {
                     for (k, v) in &p.types {
                         self.types.insert(k.clone(), v.clone());
+                    }
+                    if self.wild.on && !file_scope {
+                        self.wild.any = true;
                     }
                 }
                 Some(n) => {
@@ -1091,14 +1000,9 @@ impl Lower {
                     }
                 }
             }
-            // (for the compiler: `P` all names of P, `P::x` the one name, from the package
-            // that declares it)
-            let what = match &im.name {
-                None => pkg,
-                Some(n) => format!("{pkg}::{n}"),
-            };
+            let what = Import { package: im.package.clone(), name: im.name.clone(), line: im.loc };
             let list = if file_scope { &mut self.unit_pkgs } else { &mut self.mod_pkgs };
-            if !list.contains(&what) {
+            if !list.iter().any(|i| i.package == what.package && i.name == what.name) {
                 list.push(what);
             }
         }
@@ -1106,32 +1010,20 @@ impl Lower {
     }
 
     /// A simple name used in the module: when no declaration of the module (so far) or of
-    /// an enclosing block has it, it comes from a wildcard import, which must be unique.
+    /// an enclosing block has it, it may come from a wildcard import (the compiler checks
+    /// it: `Module::wild_uses`).
     pub(crate) fn wild_ref(&mut self, n: &str, loc: t::Loc) -> Result<()> {
         let w = &self.wild;
-        if !w.on || w.pkgs.is_empty() || w.skip > 0 || w.declared.contains(n) || w.used.contains_key(n) || w.locals.iter().any(|l| l == n) {
+        if !w.on || !w.any || w.skip > 0 || w.declared.contains(n) || w.used.contains(n) || w.locals.iter().any(|l| l == n) {
             return Ok(());
         }
-        let mut from: Vec<(String, String)> = Vec::new();
-        for p in &w.pkgs {
-            if let Some(o) = self.origin(p, n) {
-                if !from.iter().any(|f| f.1 == o) {
-                    from.push((p.clone(), o));
-                }
-            }
-        }
-        match &from[..] {
-            [] => Ok(()),
-            [(p, _)] => {
-                self.wild.used.insert(n.to_string(), (p.clone(), loc));
-                Ok(())
-            }
-            [(a, _), (b, _), ..] => self.err(loc, format!("'{n}' is imported from both package '{a}' and package '{b}'")),
-        }
+        self.wild.used.insert(n.to_string());
+        self.wild.uses.push((n.to_string(), loc));
+        Ok(())
     }
 
-    /// The names a module item declared (`items`: what it was lowered to): a name used
-    /// through a wildcard import before may not be declared now.
+    /// The names a module item declared (`items`: what it was lowered to): uses after it
+    /// are not through a wildcard import.
     fn wild_declared(&mut self, it: &t::Item, items: &[Item]) -> Result<()> {
         if !self.wild.on {
             return Ok(());
@@ -1151,10 +1043,7 @@ impl Lower {
         if let t::Item::Typedef(t::Typedef::Type { name, loc, .. } | t::Typedef::Forward { name, loc, .. } | t::Typedef::IfaceType { name, loc, .. }) = it {
             names.push((name.clone(), *loc));
         }
-        for (n, line) in names {
-            if let Some((p, used)) = self.wild.used.get(&n) {
-                return self.err(line, format!("'{n}' is declared after its use at line {} imported it from package '{p}'", used.line));
-            }
+        for (n, _) in names {
             self.wild.declared.insert(n);
         }
         Ok(())

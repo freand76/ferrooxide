@@ -1,5 +1,5 @@
 module top ();
-  // imports $unit
+  // file scope imports $unit::*
   class C;
     var int v = 7;
     function automatic int get;

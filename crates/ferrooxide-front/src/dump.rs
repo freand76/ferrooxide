@@ -468,8 +468,15 @@ impl Printer {
         if let Some(d) = m.unconnected_drive {
             self.line(format!("// unconnected_drive pull{}", d as u8));
         }
+        let list = |v: &[crate::ast::Import]| v.iter().map(|i| i.to_string()).collect::<Vec<_>>().join(", ");
         if !m.imports.is_empty() {
-            self.line(format!("// imports {}", m.imports.join(", ")));
+            self.line(format!("// imports {}", list(&m.imports)));
+        }
+        if !m.unit_imports.is_empty() {
+            self.line(format!("// file scope imports {}", list(&m.unit_imports)));
+        }
+        if !m.exports.is_empty() {
+            self.line(format!("// exports {}", list(&m.exports)));
         }
         for (p, i, r, mp) in &m.iface_ports {
             let r = r.as_ref().map(range).unwrap_or_default();
@@ -814,7 +821,7 @@ impl Printer {
                 self.line(format!("{open}{}", name(n)));
                 self.ind += 1;
                 for i in imports {
-                    self.line(if i.contains("::") { format!("import {i};") } else { format!("import {i}::*;") });
+                    self.line(format!("import {i};"));
                 }
                 for p in params.iter().filter_map(LocalConst::param) {
                     self.line(Self::param_text(p));

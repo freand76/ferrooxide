@@ -1,5 +1,5 @@
 module m ();
-  // imports $unit
+  // file scope imports $unit::*
   var int q[$];
   function int f;
     input var int x;

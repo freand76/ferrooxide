@@ -1,5 +1,5 @@
 module sel ($port1, lo, $port3);
-  // imports $unit
+  // file scope imports $unit::*
   input wire(implicit) [7:0] a;
   output wire(implicit) [7:0] b;
   assign b = {(a[7:4] + 4'd1), a[3:0]};
@@ -11,7 +11,7 @@ module sel ($port1, lo, $port3);
   assign $port3 = b[3:0];
 endmodule
 module cat ($port1, o);
-  // imports $unit
+  // file scope imports $unit::*
   input wire(implicit) [1:0] x;
   input wire(implicit) [3:0] y;
   output wire(implicit) p;
@@ -23,7 +23,7 @@ module cat ($port1, o);
   assign o = {p, q};
 endmodule
 module test ();
-  // imports $unit
+  // file scope imports $unit::*
   var reg[3:0] hi = 4'h9;
   var reg[1:0] lo = 2'b10;
   wire [3:0] b;

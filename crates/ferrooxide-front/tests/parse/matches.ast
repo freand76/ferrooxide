@@ -1,5 +1,5 @@
 module top ();
-  // imports $unit
+  // file scope imports $unit::*
   var item_t x;
   var int n;
   initial begin

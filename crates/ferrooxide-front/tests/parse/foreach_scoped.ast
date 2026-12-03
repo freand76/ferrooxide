@@ -1,5 +1,5 @@
 module t ();
-  // imports $unit
+  // file scope imports $unit::*
   var N a[0:(2 - 1)];
   initial begin
     foreach (N::st[i])

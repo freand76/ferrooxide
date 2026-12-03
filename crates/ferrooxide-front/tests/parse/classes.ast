@@ -1,5 +1,5 @@
 module m ();
-  // imports $unit
+  // file scope imports $unit::*
   var Derived d;
   var Base b;
   initial begin

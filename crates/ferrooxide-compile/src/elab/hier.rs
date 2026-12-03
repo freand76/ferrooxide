@@ -99,7 +99,8 @@ impl<'a> Compiler<'a> {
         let sid = self.new_scope(path.clone(), outer, m.file.clone());
         self.scopes[sid].inst_parent = conns.map(|c| c.1);
         self.hier.scope_module.insert(sid, m);
-        self.scope_imports(&m.imports, sid);
+        self.scope_imports(&m.imports, sid, true)?;
+        self.scope_imports(&m.unit_imports, sid, true)?;
         self.scopes[sid].tunit = m.timescale.unwrap_or(DEFAULT_TIMESCALE).0;
         self.scopes[sid].tprec = m.timescale.unwrap_or(DEFAULT_TIMESCALE).1;
         self.scopes[sid].nettype = m.default_nettype.clone();
@@ -253,6 +254,7 @@ impl<'a> Compiler<'a> {
             self.scopes[sid].children.insert(pn.clone(), target);
         }
         self.elab_items(&m.items, sid, true, &port_conns, parent_scope)?;
+        self.check_wild_uses(m, sid)?;
         // nested modules without ports that are not instantiated explicitly: one instance
         // each, named after the module (IEEE 1800-2017 23.4)
         for n in &m.nested {
@@ -439,7 +441,8 @@ impl<'a> Compiler<'a> {
     pub(crate) fn port_widths(&mut self, m: &'a Module, overrides: &[(Option<String>, PVal)]) -> R<HashMap<String, u32>> {
         let saved = std::mem::replace(&mut self.file, m.file.clone());
         let sid = self.new_scope(format!("$ports.{}", m.name), None, m.file.clone());
-        self.scope_imports(&m.imports, sid);
+        self.scope_imports(&m.imports, sid, false)?;
+        self.scope_imports(&m.unit_imports, sid, false)?;
         for it in &m.items {
             if let Item::Subroutine(f) = it {
                 self.scopes[sid].funcs.insert(f.name.clone(), f);

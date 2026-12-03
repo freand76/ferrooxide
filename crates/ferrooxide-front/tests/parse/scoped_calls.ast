@@ -1,5 +1,5 @@
 module m ();
-  // imports $unit
+  // file scope imports $unit::*
   var E::J q;
   var Cfg cfg;
   initial begin

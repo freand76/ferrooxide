@@ -1,5 +1,5 @@
 module top ();
-  // imports $unit
+  // file scope imports $unit::*
   var int q[$], b[$:3];
   var bit[3:0] d[];
   var int aa[string], w[*];

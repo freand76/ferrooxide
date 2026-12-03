@@ -1,5 +1,5 @@
 module m ();
-  // imports $unit
+  // file scope imports $unit::*
   var integer i, j;
   var reg[3:0] x;
   initial begin

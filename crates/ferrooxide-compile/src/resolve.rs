@@ -108,7 +108,7 @@ impl<'a> Compiler<'a> {
     pub(crate) fn find_type_name(&self, scope: Option<&str>, name: &str, mut sid: usize) -> Option<Named> {
         let here = |c: &Self, s: usize| c.type_name_in(name, s);
         if let Some(p) = scope {
-            return here(self, self.qualifier_scope(p, sid)?);
+            return here(self, self.member_scope(self.qualifier_scope(p, sid)?, name));
         }
         loop {
             if let Some(n) = here(self, sid) {

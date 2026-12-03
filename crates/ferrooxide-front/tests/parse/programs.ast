@@ -1,5 +1,5 @@
 program top_prog ();
-  // imports $unit
+  // file scope imports $unit::*
   var int n;
   initial
     n = pk::W;
@@ -7,25 +7,25 @@ program top_prog ();
     $display(n);
 endprogram
 program chk (a);
-  // imports $unit
+  // file scope imports $unit::*
   input wire(implicit) [7:0] a;
   final
     $display(a);
 endprogram
 module outer ();
   // timescale 1e-9 / 1e-9
-  // imports $unit
+  // file scope imports $unit::*
   var reg[7:0] s;
   chk c(s);
   program setter ();
     // timescale 1e-9 / 1e-9
-    // imports $unit
+    // file scope imports $unit::*
     initial
       s <= 8'h55;
   endprogram
   module inner ();
     // timescale 1e-8 / 1e-9
-    // imports $unit
+    // file scope imports $unit::*
     var reg r;
     initial
       r = s[0];

@@ -1,5 +1,5 @@
 module t ();
-  // imports $unit
+  // file scope imports $unit::*
   initial begin
     var Counter #(4) c = new();
     var Source #(type(logic[3:0])) s = c;

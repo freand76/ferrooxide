@@ -1,5 +1,5 @@
 module top ();
-  // imports $unit
+  // file scope imports $unit::*
   wire [(SFR::w - 1):0] a;
   var int m[SFR::nib_t];
   var logic[SFR::w:1] b;

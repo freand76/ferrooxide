@@ -1,5 +1,5 @@
 module t ();
-  // imports $unit
+  // file scope imports $unit::*
   var integer errors = 0;
   task check;
     input var integer line;

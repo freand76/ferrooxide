@@ -121,10 +121,15 @@ impl Lower {
                 items.extend(std::mem::take(&mut self.new_typedefs).into_iter().map(Item::Typedef));
             }
             t::Item::Import(v, _) => self.import(v, false)?,
-            t::Item::Export(v, loc) => match &mut self.pkg_ctx {
-                Some(c) => c.exports.extend(v.iter().map(|(p, n)| (p.clone(), n.clone(), *loc))),
-                None => return self.err(*loc, "an export is only allowed in a package"),
-            },
+            t::Item::Export(v, loc) => {
+                if let Some((p, n)) = v.iter().find(|(p, n)| p == "*" && n != "*") {
+                    return self.err(*loc, format!("`{p}::{n}` is not a valid export"));
+                }
+                match &mut self.pkg_ctx {
+                    Some(c) => c.exports.extend(v.iter().map(|(p, n)| Import { package: p.clone(), name: (n != "*").then(|| n.clone()), line: *loc })),
+                    None => return self.err(*loc, "an export is only allowed in a package"),
+                }
+            }
             t::Item::Modport(v, _) => {
                 for m in v {
                     let n = self.name(&m.name, m.loc);

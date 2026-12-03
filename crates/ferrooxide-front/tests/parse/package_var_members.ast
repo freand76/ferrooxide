@@ -1,5 +1,5 @@
 module test ();
-  // imports $unit
+  // file scope imports $unit::*
   localparam N = 2;
   var int fails = 0;
   var int k3 = 3;

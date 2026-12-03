@@ -1,5 +1,5 @@
 module s ();
-  // imports $unit
+  // file scope imports $unit::*
   var reg[7:0] a, b;
   var reg c;
   var event ev;

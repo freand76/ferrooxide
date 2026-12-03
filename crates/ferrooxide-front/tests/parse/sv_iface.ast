@@ -1,5 +1,5 @@
 interface bus_if (clk);
-  // imports $unit
+  // file scope imports $unit::*
   // modports master, slave
   parameter W = 4;
   input wire logic clk;
@@ -7,14 +7,14 @@ interface bus_if (clk);
   var logic valid;
 endinterface
 module prod (b);
-  // imports $unit
+  // file scope imports $unit::*
   // interface port bus_if.master b
   always_ff
     @(posedge b.clk)
       b.valid <= (~b.valid);
 endmodule
 module top ();
-  // imports $unit
+  // file scope imports $unit::*
   var logic clk = 0;
   bus_if #(.W(8)) bi(clk);
   bus_if arr[0:(2 - 1)](clk);

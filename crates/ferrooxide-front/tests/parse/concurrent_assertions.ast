@@ -1,5 +1,5 @@
 module m (clk, rst, a, b, x);
-  // imports $unit
+  // file scope imports $unit::*
   input wire(implicit) clk;
   input wire(implicit) rst;
   input wire(implicit) a;
@@ -44,7 +44,7 @@ module m (clk, rst, a, b, x);
         $error();
 endmodule
 module elab ();
-  // imports $unit
+  // file scope imports $unit::*
   parameter N = 1;
   if ((N > 1)) begin
     $error("N = %0d", N);

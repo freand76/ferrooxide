@@ -1,5 +1,5 @@
 module m ();
-  // imports $unit
+  // file scope imports $unit::*
   function automatic integer f;
     input var integer v;
     var integer acc = 1;

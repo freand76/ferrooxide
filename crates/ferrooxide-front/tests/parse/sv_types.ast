@@ -1,5 +1,6 @@
 module top (clk);
-  // imports p, $unit
+  // imports p::*
+  // file scope imports $unit::*
   parameter type T = logic[3:0];
   input wire logic clk;
   typedef union packed { logic[5:0] v; s_t s; } u_t;

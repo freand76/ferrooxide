@@ -774,17 +774,13 @@ impl Lower {
                     let class = n.scopes.iter().map(|s| s.name.as_str()).collect::<Vec<_>>().join("::");
                     return self.class_member(ClassRef::named(class), &n.name, ops, lvalue, e.loc);
                 }
-                let mut p = p0.clone();
+                let p = p0.clone();
                 // `P::x` inside package P: its own name x
                 if own_pkg {
                     return self.chain(Base::Name(&n.name, e.loc), ops, lvalue);
                 }
-                let Some(pk) = self.packages.get(&p) else {
+                if !self.packages.contains_key(&p) {
                     return self.err(e.loc, format!("unknown package '{p}'"));
-                };
-                // a name the package exports: the package that declares it
-                if let Some(o) = pk.exports.get(&n.name) {
-                    p = o.clone();
                 }
                 // `P::f(..)`: a function of the package (or a method of what `P::x` is, which
                 // the compiler finds)

@@ -927,7 +927,7 @@ impl<'a> Compiler<'a> {
         }
         if let Some((a, n)) = name.rsplit_once("::") {
             // `P::C`: class C of package P
-            if let Some(c) = self.hier.pkg_scopes.get(a).and_then(|ps| self.classes.by_name.get(&(*ps, n.to_string()))) {
+            if let Some(c) = self.hier.pkg_scopes.get(a).and_then(|&ps| self.classes.by_name.get(&(self.member_scope(ps, n), n.to_string()))) {
                 return Some(*c);
             }
             // `C::T`: the class typedef T of class C names (in C's scope)

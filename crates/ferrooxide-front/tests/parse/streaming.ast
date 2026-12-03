@@ -1,5 +1,5 @@
 module t ();
-  // imports $unit
+  // file scope imports $unit::*
   typedef logic[3:0] nib;
   var logic[15:0] a, x;
   var logic[7:0] p, q;

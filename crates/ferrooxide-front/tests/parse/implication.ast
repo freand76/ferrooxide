@@ -1,5 +1,5 @@
 module m ();
-  // imports $unit
+  // file scope imports $unit::*
   var reg a, b, c;
   initial
     c = (((!a) || b) || (((!a) || b) && ((!b) || a)));

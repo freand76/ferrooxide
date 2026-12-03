@@ -1,5 +1,5 @@
 module test ();
-  // imports $unit
+  // file scope imports $unit::*
   class B;
     var int x = 1;
     function automatic int get;

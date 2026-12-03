@@ -1,5 +1,6 @@
 module m ();
-  // imports p1::nib_t, p1::x, p2, $unit
+  // imports p2::*
+  // file scope imports $unit::*
   var nib_t n;
   initial
     n = x;
@@ -10,4 +11,5 @@ package p1 ();
 endpackage
 package p2 ();
   // imports p1::x, p1::nib_t
+  // exports p1::x, p1::nib_t, p1::*, *::*
 endpackage

@@ -512,7 +512,7 @@ impl<'a> Compiler<'a> {
     /// The scope that declares `n` lists it in `set`.
     fn param_in(&self, n: &str, mut sid: usize, set: for<'s> fn(&'s Scope<'a>) -> &'s HashSet<String>) -> bool {
         if let Some((p, n)) = n.split_once("::") {
-            return self.hier.pkg_scopes.get(p).is_some_and(|&s| set(&self.scopes[s]).contains(n));
+            return self.hier.pkg_scopes.get(p).is_some_and(|&s| set(&self.scopes[self.member_scope(s, n)]).contains(n));
         }
         loop {
             if self.scopes[sid].syms.contains_key(n) {

@@ -16,6 +16,7 @@ mod konst;
 mod lint;
 mod matches;
 mod names;
+mod packages;
 mod query;
 mod random;
 mod resolve;
@@ -108,6 +109,9 @@ pub(crate) struct Scope<'a> {
     pub imports: Vec<usize>,
     /// names imported one by one (`import P::x;` in a block): the package's scope
     pub name_imports: HashMap<String, usize>,
+    /// a package's scope: the names it exports that other packages declare (`export`):
+    /// the scope declaring each
+    pub exported: HashMap<String, usize>,
     /// a module instance's scope: the scope it is instantiated in (hierarchical names are
     /// searched upwards through it, IEEE 1800 23.8; simple names are not)
     pub inst_parent: Option<usize>,
@@ -250,6 +254,8 @@ pub(crate) struct Hier<'a> {
     pub(crate) top_names: HashSet<String>,
     /// package (and `$unit`) scopes by name
     pub(crate) pkg_scopes: HashMap<String, usize>,
+    /// the modules whose wildcard imports are checked (`check_wild_uses`)
+    pub(crate) wild_checked: std::collections::HashSet<usize>,
 }
 
 /// Warnings and lint findings.
@@ -583,6 +589,7 @@ pub fn compile_dialect(
     for m in modules.iter().filter(|m| m.package) {
         let sid = c.instantiate(m, m.name.clone(), &[], None)?;
         c.hier.pkg_scopes.insert(m.name.clone(), sid);
+        c.package_exports(m, sid)?;
     }
     for m in &top_mods {
         let ovs = c.top_overrides(&m.name)?;
@@ -874,6 +881,7 @@ impl<'a> Compiler<'a> {
             uncdrive: parent.and_then(|p| self.scopes[p].uncdrive),
             imports: Vec::new(),
             name_imports: HashMap::new(),
+            exported: HashMap::new(),
             inst_parent: None,
             members: None,
         });
@@ -928,7 +936,7 @@ impl<'a> Compiler<'a> {
     /// Declared range of a parameter named `name` visible from `sid`.
     pub(crate) fn param_range(&self, name: &str, mut sid: usize) -> Option<(i64, i64)> {
         if let Some((p, n)) = name.split_once("::") {
-            return self.scopes[self.prefix_scope(p, sid)?].param_ranges.get(n).copied();
+            return self.scopes[self.member_scope(self.prefix_scope(p, sid)?, n)].param_ranges.get(n).copied();
         }
         loop {
             if self.scopes[sid].syms.contains_key(name) {
@@ -951,9 +959,9 @@ impl<'a> Compiler<'a> {
             // `pkg::name`: in the package's scope only; `$flat:pkg::name` and the like name
             // `$flat:name` there
             if let Some((pre, p)) = p.strip_prefix('$').and_then(|r| r.split_once(':')) {
-                return self.scopes[self.prefix_scope(p, sid)?].syms.get(&format!("${pre}:{n}")).cloned();
+                return self.scopes[self.member_scope(self.prefix_scope(p, sid)?, n)].syms.get(&format!("${pre}:{n}")).cloned();
             }
-            return self.scopes[self.prefix_scope(p, sid)?].syms.get(n).cloned();
+            return self.scopes[self.member_scope(self.prefix_scope(p, sid)?, n)].syms.get(n).cloned();
         }
         loop {
             if let Some(s) = self.scopes[sid].syms.get(name) {
@@ -978,13 +986,15 @@ impl<'a> Compiler<'a> {
     pub(crate) fn lookup_func(&self, name: &str, mut sid: usize) -> Option<(&'a SubroutineDecl, usize)> {
         // `P::f` (called without parentheses): of package P
         if let Some((p, n)) = name.split_once("::") {
-            let ps = *self.hier.pkg_scopes.get(p)?;
+            let ps = self.member_scope(*self.hier.pkg_scopes.get(p)?, n);
             return self.scopes[ps].funcs.get(n).map(|f| (*f, ps));
         }
         if name.contains('.') {
             // hierarchical: inst.inst.task
             let parts: Vec<String> = name.split('.').map(String::from).collect();
             let sc = self.hier_scope(&parts[..parts.len() - 1], sid)?;
+            // (`P.f`: of the package that declares f when package P exports it)
+            let sc = self.member_scope(sc, parts.last().unwrap());
             return self.scopes[sc].funcs.get(parts.last().unwrap()).map(|f| (*f, sc));
         }
         loop {

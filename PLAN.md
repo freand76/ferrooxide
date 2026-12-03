@@ -332,6 +332,15 @@ machinery must not assume static targets only (A3).
       the package that declares x when P exports it; the compiler finds what it is in P's
       scope (`P::f` without parentheses is a call: `pkg_func_name`). `Package::vars` and
       `funcs` are gone; a method of a variable another package exports now works.
+      Exports and the wildcard rule DONE 2026-12-03: imports and exports reach the compiler
+      as written (`ast::Import`, `Module::imports` / `unit_imports` / `exports`); the
+      compiler checks `import P::x` (`scope_imports`), makes each package's export table
+      (`package_exports`, `Scope::exported`, which `P::x` and wildcard imports go through)
+      and checks the 26.3 wildcard rule (`check_wild_uses`) from the names the lowering
+      lists as written (`Module::refs` of a package, `Module::wild_uses` of a module). The
+      lowering's `Package` keeps only the kinds of the package's types (forward typedefs)
+      and its classes (`P::C #(..)`). `$unit` is one scope already (the file-scope items
+      are not copied into modules).
    10. **The rest and cleanup.** Whatever name table is left in `Lower` (genvar checks,
       modports, nettypes, interface port types: a typedef of an interface port's type,
       sv-test tnoc) moves to the compiler. `lower/mod.rs` doc and CLAUDE.md (Layout,

@@ -1,5 +1,5 @@
 module old (bit, logic);
-  // imports $unit
+  // file scope imports $unit::*
   // keyword names small
   input wire(implicit) bit;
   output wire(implicit) logic;
@@ -7,11 +7,11 @@ module old (bit, logic);
   assign logic = (~bit);
 endmodule
 module older ();
-  // imports $unit
+  // file scope imports $unit::*
   var reg config, uwire, int;
 endmodule
 module m ();
-  // imports $unit
+  // file scope imports $unit::*
   // keyword names bit, config
   var reg bit, config;
 endmodule

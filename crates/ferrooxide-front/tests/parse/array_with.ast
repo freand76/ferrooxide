@@ -1,5 +1,5 @@
 module m ();
-  // imports $unit
+  // file scope imports $unit::*
   var int d[$], q[$], r[$];
   var string s[];
   initial begin

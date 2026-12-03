@@ -35,9 +35,20 @@ pub struct Module {
     /// a package (or the file scope, `$unit`) holding variables: elaborated once, not a
     /// top-level module
     pub package: bool,
-    /// the imports of the module (and `$unit`): `P` all names of package P, `P::x` one
-    /// name, seen after the module's own names
-    pub imports: Vec<String>,
+    /// the module's (or package's) imports as written, seen after its own names
+    pub imports: Vec<Import>,
+    /// the imports of the file scope and `$unit` itself (as `$unit::*`), seen after those
+    /// of the module
+    pub unit_imports: Vec<Import>,
+    /// a package's exports as written (`*::*`: package `*`)
+    pub exports: Vec<Import>,
+    /// a package: the simple names its source uses (what `export P::*` exports of the names
+    /// a wildcard import provides, IEEE 1800-2017 26.6)
+    pub refs: Vec<String>,
+    /// a module with wildcard imports: the simple names it uses before declaring them (in
+    /// its own scope, not in blocks, subroutines, classes or generate blocks), with the
+    /// line of the first use (the wildcard import rules of 26.3)
+    pub wild_uses: Vec<(String, Loc)>,
     /// a `program ... endprogram`
     pub program: bool,
     /// modules and programs declared inside this one (visible only here; those without
@@ -46,6 +57,20 @@ pub struct Module {
     /// declared inside another module: names not found in it are looked up in the enclosing
     /// instance
     pub is_nested: bool,
+}
+
+/// An import or export: `P::x`, or `P::*` (`name` None).
+#[derive(Debug, Clone, PartialEq)]
+pub struct Import {
+    pub package: String,
+    pub name: Option<String>,
+    pub line: Loc,
+}
+
+impl std::fmt::Display for Import {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "{}::{}", self.package, self.name.as_deref().unwrap_or("*"))
+    }
 }
 
 /// A UDP table. Each row: input symbols ("0", "1", "x", "?", "b", "r", "f", "p", "n", "*" or an
@@ -736,9 +761,9 @@ pub enum Timing {
 pub enum Stmt {
     Null,
     /// `fork`: Some(join kind) for fork ... join / join_any / join_none
-    /// `imports`: packages imported in the block (`P`: all its names, `P::x`: one name)
+    /// `imports`: the block's imports
     /// `params`: parameters declared in the block (local to it)
-    Block { name: Option<String>, decls: Vec<Decl>, imports: Vec<String>, params: Vec<LocalConst>, typedefs: Vec<std::rc::Rc<Typedef>>, stmts: Vec<Stmt>, fork: Option<Join> },
+    Block { name: Option<String>, decls: Vec<Decl>, imports: Vec<Import>, params: Vec<LocalConst>, typedefs: Vec<std::rc::Rc<Typedef>>, stmts: Vec<Stmt>, fork: Option<Join> },
     Assign { lhs: Expr, rhs: Expr, nonblocking: bool, timing: Option<Timing>, line: Loc },
     If { cond: Expr, then_s: Box<Stmt>, else_s: Option<Box<Stmt>>, line: Loc },
     /// `if (a &&& e matches p ...) then else` (IEEE 1800-2017 12.6.2): the parts of the
