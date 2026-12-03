@@ -1,0 +1,20 @@
+module m (clk, a, b, c);
+  // file scope imports $unit::*
+  input wire(implicit) clk;
+  input wire(implicit) a;
+  output var logic b;
+  output var logic c;
+  default clocking ck1 @(posedge clk);
+    input [input #(10.0)] a = a;
+    output [output #(5.0)] b = b;
+    output [output #(3.0)] c = c;
+    inout [input 1step output #(2)] d = top.x;
+    inout [input #(10.0) output #(5.0)] e = e;
+  endclocking
+  initial begin
+    ##(2)
+      ;
+    ck1.b <= ##(1) 1;
+    ck1.c <= 0;
+  end
+endmodule

@@ -365,6 +365,11 @@ impl Lower {
             }
             t::Item::Property(_) | t::Item::Sequence(_) | t::Item::Let(_) | t::Item::Clocking(_) | t::Item::ClockingRef { .. } | t::Item::DefaultDisable(..) => {
                 self.sva_item(it)?;
+                if let t::Item::Clocking(c) = it {
+                    if let Some(c) = self.clocking(c)? {
+                        items.push(Item::Clocking(std::rc::Rc::new(c)));
+                    }
+                }
             }
             other => return self.unsupported(item_loc(other), item_what(other)),
         }

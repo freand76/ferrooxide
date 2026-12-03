@@ -788,6 +788,8 @@ pub enum Item {
     },
     /// a typedef
     Typedef(std::rc::Rc<Typedef>),
+    /// a clocking block with its clocking signals (IEEE 1800-2017 14)
+    Clocking(std::rc::Rc<Clocking>),
     /// attribute instances `(* name = value *)` (IEEE 1800-2017 5.12): no meaning, but a
     /// value must be a constant expression of the scope
     Attributes {
@@ -796,6 +798,49 @@ pub enum Item {
         /// where they are in the source
         line: Loc,
     },
+}
+
+/// A clocking block (IEEE 1800-2017 14.3) with its skews resolved: `name` is a scope holding
+/// the sampled inputs (`name.x`), the event of the block (`@(name)`), and the target of
+/// synchronous drives (`name.y <= v`).
+#[derive(Debug, Clone)]
+pub struct Clocking {
+    /// its name (an unnamed default clocking block: empty)
+    pub name: String,
+    /// the default clocking of its scope (`##n` waits for its events)
+    pub default: bool,
+    /// the clocking event
+    pub event: EventCtl,
+    /// the clocking signals
+    pub signals: Vec<ClockingSignal>,
+    /// where it is in the source
+    pub line: Loc,
+}
+
+/// A clocking signal of a clocking block.
+#[derive(Debug, Clone)]
+pub struct ClockingSignal {
+    /// its name in the block
+    pub name: String,
+    /// its direction
+    pub dir: Dir,
+    /// the input skew (of an input or inout)
+    pub input: ClockSkew,
+    /// the output skew (of an output or inout)
+    pub output: ClockSkew,
+    /// the signal it samples or drives (the name itself, or the `= expr` given)
+    pub signal: Expr,
+    /// where it is in the source
+    pub line: Loc,
+}
+
+/// The skew of a clocking signal (IEEE 1800-2017 14.4).
+#[derive(Debug, Clone)]
+pub enum ClockSkew {
+    /// `1step`: the value before the time step of the clocking event
+    Step,
+    /// `#d` (in the time unit of the scope)
+    Delay(Expr),
 }
 
 /// A concurrent assertion (IEEE 1800-2017 16.14): `assert property`, `assume property`,
@@ -1072,6 +1117,9 @@ pub enum Timing {
     Event(EventCtl),
     /// intra-assignment `repeat (n) @(ev)`
     Repeat(Expr, EventCtl),
+    /// `##n`: n events of the default clocking block (IEEE 1800-2017 14.11); of a
+    /// synchronous drive, of the block driven (14.16)
+    Cycle(Expr),
 }
 
 /// A statement.

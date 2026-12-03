@@ -4,6 +4,7 @@
 //! evaluation.
 
 mod class;
+mod clocking;
 mod codegen;
 mod elab;
 mod enums;
@@ -430,6 +431,10 @@ pub(crate) struct Diag {
 pub(crate) struct Code<'a> {
     /// the jobs to compile
     pub(crate) jobs: Vec<Job<'a>>,
+    /// the clocking blocks, by their scopes
+    pub(crate) clockings: HashMap<usize, clocking::ClockingInfo>,
+    /// the default clocking block of a scope (its scope)
+    pub(crate) default_clocking: HashMap<usize, usize>,
     /// initializers of static properties of parameterized classes: compiled only if the
     /// class (a specialization, or the default one) is used
     pub(crate) lazy_inits: Vec<(u32, Job<'a>)>,

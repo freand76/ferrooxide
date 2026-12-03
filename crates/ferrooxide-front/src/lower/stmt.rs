@@ -295,7 +295,7 @@ impl Lower {
                     };
                     Stmt::Timed { timing: Timing::Event(ec), body: Box::new(block(vec![again, body])), line }
                 }
-                t::Timing::Cycle(_) => return self.unsupported(s.loc, "a cycle delay"),
+                t::Timing::Cycle(n) => Stmt::Timed { timing: Timing::Cycle(self.expr(n)?), body: Box::new(self.stmt(body)?), line },
                 t::Timing::Repeat(..) => return self.unsupported(s.loc, "repeat as a statement's timing control"),
             },
             t::StmtKind::Trigger { nonblocking, timing: None, target } => {
@@ -766,7 +766,7 @@ impl Lower {
                 let n = self.expr(n)?;
                 Timing::Repeat(n, self.event_ctl(ec, loc)?)
             }
-            t::Timing::Cycle(_) => return self.unsupported(loc, "a cycle delay"),
+            t::Timing::Cycle(n) => Timing::Cycle(self.expr(n)?),
         })
     }
 

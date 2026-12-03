@@ -5,6 +5,8 @@ module m (clk, rst, a, b, x);
   input wire(implicit) a;
   input wire(implicit) b;
   input wire(implicit) [3:0] x;
+  default clocking  @(posedge clk);
+  endclocking
   a1: assert property (@(posedge clk) disable iff (rst) (a |=> (a ##[1:2] b)))
     ;
     else

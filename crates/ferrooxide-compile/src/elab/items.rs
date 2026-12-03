@@ -285,6 +285,7 @@ impl<'a> Compiler<'a> {
             Item::Instances { module, params, insts, line } => self.instances(module, params, insts, *line, sid)?,
             Item::Assert(a) => self.code.jobs.push(Job::Assert { a, scope: sid }),
             Item::ElabTask { name, args, line } => self.elab_task(name, args, *line, sid)?,
+            Item::Clocking(c) => self.clocking_block(c, sid)?,
             Item::Attributes { attrs, line } => {
                 // (IEEE 1800-2017 5.12: a value is a constant expression)
                 if let Some((n, _)) = attrs.iter().find(|(_, v)| v.as_ref().is_some_and(|v| !self.is_const_expr(v, sid))) {

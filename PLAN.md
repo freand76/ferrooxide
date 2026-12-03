@@ -13,7 +13,7 @@
   (milliseconds) and simulates.
 
 ## Status (2026-12-03)
-- sv-tests: 5031 of 5112 (98.4%); all of chapters 5, 6, 11 and 20 outside UVM. Baseline in
+- sv-tests: 5032 of 5112 (98.4%); all of chapters 5, 6, 11 and 20 outside UVM. Baseline in
   `target/svtests-baseline.res`.
 - Speed: 13x (cpuish) and 19x (mixed) fewer cycles than Icarus; the real-design benchmark
   10-13x.
@@ -113,6 +113,10 @@ first, time-0 processes by scope, `always_comb` after all others at time 0 (9.2.
   it back, so struct copies (assignments, arguments, queue elements) never share an
   array. The UVM 1.2 examples get past `uvm_component` (now: covergroups, a base class
   declared after its subclass).
+- Clocking blocks (2026-12-03): sampled inputs (`#1step`, `#d`), synchronous drives with
+  output skews and `##n`, `@(cb)`, `##n` of the default clocking, also through interface
+  instances and virtual interfaces (`vif.cb.x`), expanded into processes and statements by
+  the compiler (`clocking.rs`).
 - Process: own test suite in three modes (no other simulator needed), parser snapshots,
   sv-tests runner with baseline, regenerated sv-tests (`make generate-tests`, Python
   requirements in a scratch venv).
@@ -122,13 +126,13 @@ UVM must run eventually (item 4): new work keeps it possible. In particular, cla
 features must work per specialization and for classes declared later, and the event/wait
 machinery must not assume static targets only (A3).
 
-1. **sv-tests features, by tests won**, in this order (81 left; about 11 are not to be
+1. **sv-tests features, by tests won**, in this order (80 left; about 11 are not to be
    won: they need what the standard forbids or their files are missing):
    - data types: unpacked structs as associative array keys (wider than 64 bits; the
      sv-tests one holds an associative array member), a name of a block variable used
      before its process (`sub.i`: block scopes exist only once their process compiles).
-   - interfaces: a virtual interface with parameter values, clocking signals with input
-     and output skews (tnoc: elaborates, then runs out of memory in codegen).
+   - interfaces: a virtual interface with parameter values (tnoc: elaborates, then runs
+     out of memory in codegen).
    - randomization (~15): `rand_mode`, `constraint_mode`, `randomize(null)`, `disable
      soft`, whole-array constraints, constraints on members of rand objects, rand struct
      members.
@@ -287,6 +291,11 @@ compare instructions too.
 Kept up to date as features stop short.
 
 SystemVerilog data and testbench:
+- clocking blocks: an input skew of `#0` (Observed region), skews with an edge, outputs
+  of expressions other than a variable's name (and of nets), properties and sequences
+  declared in a clocking block, clocking blocks in modports; a process woken by the raw
+  clock in the same time step as the block's event may run before the block samples
+  (`@(posedge clk) ##1` then counts that event).
 - Function results of several unpacked dimensions (as local variables of subroutines);
   an unpacked array result in a continuous assignment or a method call.
 - `ref` arguments are copied in and out; calls where that differs from a reference are
@@ -350,7 +359,7 @@ SystemVerilog data and testbench:
 - assertions: inside procedures, local variables of sequences and properties, match items,
   `first_match`, `nexttime`/`always`/`eventually`/`until`/`accept_on` & co., `#-#`/`#=#`,
   `case` properties, strong sequences, several clocks, `.triggered`/`.matched` of sequences,
-  `expect`, clocking blocks with clocking signals; a deferred assertion run several times
+  `expect`; a deferred assertion run several times
   in one activation reports only the last outcome. Global clocking: only the module's own
   block (not one of an enclosing module), the `_gclk` functions only in assertions clocked
   by it; an assertion with future values (`$future_gclk`, `$rising_gclk`, ...) decides an

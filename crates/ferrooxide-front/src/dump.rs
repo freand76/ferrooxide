@@ -451,6 +451,7 @@ fn timing(t: &Timing) -> String {
         Timing::Delay(d) => format!("#({})", expr(d)),
         Timing::Event(ec) => event_ctl(ec),
         Timing::Repeat(n, ec) => format!("repeat ({}) {}", expr(n), event_ctl(ec)),
+        Timing::Cycle(n) => format!("##({})", expr(n)),
     }
 }
 
@@ -658,6 +659,23 @@ impl Printer {
                 }
             }
             Item::Subroutine(f) => self.subroutine(f),
+            Item::Clocking(c) => {
+                let skew = |s: &ClockSkew| match s {
+                    ClockSkew::Step => "1step".to_string(),
+                    ClockSkew::Delay(d) => format!("#({})", expr(d)),
+                };
+                let kw = if c.default { "default clocking" } else { "clocking" };
+                self.line(format!("{kw} {} {};", c.name, event_ctl(&c.event)));
+                for s in &c.signals {
+                    let (dir, sk) = match s.dir {
+                        Dir::Input => ("input", format!("input {}", skew(&s.input))),
+                        Dir::Output => ("output", format!("output {}", skew(&s.output))),
+                        Dir::Inout => ("inout", format!("input {} output {}", skew(&s.input), skew(&s.output))),
+                    };
+                    self.line(format!("  {dir} [{sk}] {} = {};", s.name, expr(&s.signal)));
+                }
+                self.line("endclocking")
+            }
             Item::Attributes { attrs, .. } => {
                 let a: Vec<String> = attrs.iter().map(|(n, v)| v.as_ref().map_or(n.clone(), |v| format!("{n} = {}", expr(v)))).collect();
                 self.line(format!("(* {} *)", a.join(", ")))

@@ -154,6 +154,21 @@ impl<'a> Compiler<'a> {
         e.for_each_child_mut(&mut |c| Self::vif_subst(c, key, s));
     }
 
+    /// `e` with the selects of a scope reached through a handle (`vif.cb.x`: `cb` a clocking
+    /// block of the instance) as hierarchical names.
+    fn vif_flatten(&self, e: &mut Expr) {
+        e.for_each_child_mut(&mut |c| self.vif_flatten(c));
+        if let ExprKind::Member(b, m) = &e.kind {
+            if let ExprKind::Hier(p) = &b.kind {
+                if p[0].starts_with("$scope#") && self.hier_scope(p, 0).is_some() {
+                    let mut p = p.clone();
+                    p.push(m.clone());
+                    e.kind = ExprKind::Hier(p);
+                }
+            }
+        }
+    }
+
     /// `h == handle of s`.
     fn vif_test(h: &Expr, s: usize) -> Expr {
         let k: Expr = ExprKind::Num(ferrooxide_front::ast::Number {
@@ -187,6 +202,7 @@ impl<'a> Compiler<'a> {
         for &s in insts.iter().rev() {
             let mut x = e.clone();
             Self::vif_subst(&mut x, &key, s);
+            self.vif_flatten(&mut x);
             out = Some(match out {
                 None => x,
                 Some(rest) => {
@@ -267,6 +283,7 @@ impl<'a> Compiler<'a> {
         for &s in insts.iter().rev() {
             let mut x = st.clone();
             Self::stmt_exprs(&mut x, &mut |e| Self::vif_subst(e, &key, s));
+            Self::stmt_exprs(&mut x, &mut |e| self.vif_flatten(e));
             out = Some(match out {
                 None => x,
                 Some(rest) => Stmt::If { cond: Self::vif_test(&h, s), then_s: Box::new(x), else_s: Some(Box::new(rest)), line },
@@ -280,7 +297,7 @@ impl<'a> Compiler<'a> {
         let mut v: Vec<&Expr> = Vec::new();
         fn timing(t: &Timing) -> Vec<&Expr> {
             let (n, ev) = match t {
-                Timing::Delay(e) => return vec![e],
+                Timing::Delay(e) | Timing::Cycle(e) => return vec![e],
                 Timing::Event(ev) => (None, ev),
                 Timing::Repeat(n, ev) => (Some(n), ev),
             };
@@ -324,7 +341,7 @@ impl<'a> Compiler<'a> {
     /// Calls `f` for each expression of statement `st` itself (not of its statements).
     pub(crate) fn stmt_exprs(st: &mut Stmt, f: &mut dyn FnMut(&mut Expr)) {
         let timing = |t: &mut Timing, f: &mut dyn FnMut(&mut Expr)| match t {
-            Timing::Delay(e) => f(e),
+            Timing::Delay(e) | Timing::Cycle(e) => f(e),
             Timing::Event(ev) => {
                 if let EventCtl::List(v) = ev {
                     v.iter_mut().for_each(|(_, e)| f(e));

@@ -32,6 +32,8 @@ pub(crate) struct Sva {
     clockings: HashMap<String, t::EventCtl>,
     /// the clock of `default clocking`
     default_clock: Option<t::EventCtl>,
+    /// the clocking block `default clocking name;` names
+    default_name: Option<String>,
     /// the event of the module's global clocking block (IEEE 1800-2017 14.14)
     pub(crate) global_clock: Option<t::EventCtl>,
     /// a global clocking sampled value function was lowered (`$past_gclk`, ...)
@@ -85,8 +87,8 @@ impl Lower {
                 self.sva_decl(&d.name, &d.decls, decl)?;
             }
             t::Item::Clocking(c) => {
-                if c.items.iter().any(|i| !matches!(i, t::ClockingItem::Default { .. })) {
-                    return self.unsupported(c.loc, "a clocking block with clocking signals or items");
+                if c.items.iter().any(|i| matches!(i, t::ClockingItem::Item(_))) {
+                    return self.unsupported(c.loc, "a property, sequence or let in a clocking block");
                 }
                 match c.kind {
                     Some(crate::syntax::kw::Kw::Global) => self.sva.global_clock = Some(c.event.clone()),
@@ -99,7 +101,10 @@ impl Lower {
             }
             t::Item::ClockingRef { global: true, loc, .. } => return self.unsupported(*loc, "a global clocking block"),
             t::Item::ClockingRef { global: false, name, loc } => match self.sva.clockings.get(name) {
-                Some(ev) => self.sva.default_clock = Some(ev.clone()),
+                Some(ev) => {
+                    self.sva.default_clock = Some(ev.clone());
+                    self.sva.default_name = Some(name.clone());
+                }
                 None => return self.err(*loc, format!("unknown clocking block '{name}'")),
             },
             t::Item::DefaultDisable(e, _) => self.sva.default_disable = Some(e.clone()),
@@ -109,6 +114,64 @@ impl Lower {
             _ => return Ok(false),
         }
         Ok(true)
+    }
+
+    /// A clocking block with its default skews applied (None: a global clocking block, whose
+    /// event only assertions use).
+    pub(crate) fn clocking(&mut self, c: &t::ClockingDecl) -> Result<Option<Clocking>> {
+        if matches!(c.kind, Some(crate::syntax::kw::Kw::Global)) {
+            return Ok(None);
+        }
+        let skew = |l: &mut Self, s: &t::Skew| -> Result<Option<ClockSkew>> {
+            if s.edge.is_some() {
+                return l.unsupported(c.loc, "a clocking skew with an edge");
+            }
+            Ok(match &s.delay {
+                None => None,
+                Some(t::Expr { kind: t::ExprKind::Step, .. }) => Some(ClockSkew::Step),
+                Some(d) => Some(ClockSkew::Delay(l.expr(d)?)),
+            })
+        };
+        // (IEEE 1800-2017 14.3: inputs default to #1step, outputs to #0)
+        let (mut din, mut dout) = (ClockSkew::Step, ClockSkew::Delay(ExprKind::Num(dec(0)).into()));
+        for it in &c.items {
+            if let t::ClockingItem::Default { input, output } = it {
+                if let Some(s) = input.as_ref().map(|s| skew(self, s)).transpose()?.flatten() {
+                    din = s;
+                }
+                if let Some(s) = output.as_ref().map(|s| skew(self, s)).transpose()?.flatten() {
+                    dout = s;
+                }
+            }
+        }
+        let mut signals = Vec::new();
+        for it in &c.items {
+            let t::ClockingItem::Signals { dir, input, output, names } = it else { continue };
+            let dir = match dir {
+                // (`input #a output #b x`: an inout with both skews, IEEE 1800-2017 A.6.11)
+                t::Dir::Input if output.is_some() => Dir::Inout,
+                t::Dir::Input => Dir::Input,
+                t::Dir::Output => Dir::Output,
+                t::Dir::Inout => Dir::Inout,
+                t::Dir::Ref | t::Dir::ConstRef => return self.err(c.loc, "a clocking signal is an input, output or inout"),
+            };
+            let input = input.as_ref().map(|s| skew(self, s)).transpose()?.flatten().unwrap_or_else(|| din.clone());
+            let output = output.as_ref().map(|s| skew(self, s)).transpose()?.flatten().unwrap_or_else(|| dout.clone());
+            for (n, e) in names {
+                let signal = match e {
+                    Some(e) => self.expr(e)?,
+                    None => Expr::new(ExprKind::Ident(n.clone()), c.loc),
+                };
+                signals.push(ClockingSignal { name: n.clone(), dir, input: input.clone(), output: output.clone(), signal, line: c.loc });
+            }
+        }
+        let name = c.name.clone().unwrap_or_default();
+        let default = matches!(c.kind, Some(crate::syntax::kw::Kw::Default)) || (!name.is_empty() && self.sva.default_name.as_deref() == Some(name.as_str()));
+        if name.is_empty() && !default {
+            return self.err(c.loc, "a clocking block that is not the default clocking needs a name");
+        }
+        let event = self.event_ctl(&c.event, c.loc)?;
+        Ok(Some(Clocking { name, default, event, signals, line: c.loc }))
     }
 
     /// Record a named sequence or property (local variables are not supported).

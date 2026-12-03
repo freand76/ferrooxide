@@ -587,6 +587,8 @@ impl<'a> Compiler<'a> {
                 let wait = Stmt::Timed { timing: Timing::Event(ec.clone()), body: Box::new(Stmt::Null), line: self.line };
                 self.stmt(&Stmt::Repeat { count: n.clone(), body: Box::new(wait), line: self.line }, sid)?;
             }
+            // (`Stmt::Timed` expands it)
+            Timing::Cycle(_) => return self.err("a cycle delay (`##n`) is not supported here"),
         }
         Ok(None)
     }
@@ -986,6 +988,14 @@ impl<'a> Compiler<'a> {
             }
             Stmt::Assign { lhs, rhs, nonblocking, timing, line } => {
                 self.line = *line;
+                // a synchronous drive of a clocking block's output
+                if let Some(st) = self.clocking_drive(lhs, rhs, *nonblocking, timing.as_ref(), sid)? {
+                    let st: &'a Stmt = Box::leak(Box::new(st));
+                    return self.stmt(st, sid);
+                }
+                if let Some(Timing::Cycle(_)) = timing {
+                    return self.err("a cycle delay (`##n`) in an assignment to other than a clocking block's output");
+                }
                 // `inst.s.m = v`: members of a variable (or object) in another scope
                 if let Some(m) = self.hier_member(lhs, sid) {
                     let st = Stmt::Assign { lhs: m, rhs: rhs.clone(), nonblocking: *nonblocking, timing: timing.clone(), line: *line };
@@ -1317,6 +1327,10 @@ impl<'a> Compiler<'a> {
             }
             Stmt::Timed { timing, body, line } => {
                 self.line = *line;
+                if let Timing::Cycle(n) = timing {
+                    let st: &'a Stmt = Box::leak(Box::new(self.cycle_delay(n, body, sid)?));
+                    return self.stmt(st, sid);
+                }
                 let star = self.timing(timing, body, sid)?;
                 self.stmt(body, sid)?;
                 if let Some(ctl) = star {

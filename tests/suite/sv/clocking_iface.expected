@@ -1,0 +1,5 @@
+5 3
+15 1
+25 vif 3
+35 0
+clocking_iface.v:31: $finish called at 35 (1ns)

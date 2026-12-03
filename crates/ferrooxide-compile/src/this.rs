@@ -499,7 +499,7 @@ fn this_timing(t: &mut Timing, c: &Ctx, locals: &[String]) {
         }
     };
     match t {
-        Timing::Delay(e) => this_expr(e, c, locals),
+        Timing::Delay(e) | Timing::Cycle(e) => this_expr(e, c, locals),
         Timing::Event(ec) => ctl(ec),
         Timing::Repeat(e, ec) => {
             this_expr(e, c, locals);
