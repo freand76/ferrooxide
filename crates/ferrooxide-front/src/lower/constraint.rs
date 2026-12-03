@@ -53,8 +53,10 @@ impl Lower {
             Some(t::With::Constraint(list, items)) => (Some(self.constraint_items(items)?), list.clone()),
             Some(t::With::Expr(_)) => return self.err(loc, "randomize() takes constraints with `with { ... }`"),
         };
-        if vars.iter().any(|v| matches!(&v.kind, ExprKind::Null)) {
-            return self.unsupported(loc, "randomize(null)");
+        // `randomize(null)` (IEEE 1800-2017 18.11.1): no variable is random, the constraints
+        // are checked
+        if vars.iter().any(|v| matches!(&v.kind, ExprKind::Null)) && (vars.len() > 1 || std) {
+            return self.err(loc, "null is an argument of randomize() only alone, of an object");
         }
         Ok(ExprKind::Randomize { obj, vars, with, std, only }.into())
     }

@@ -375,6 +375,8 @@ impl<'a> Compiler<'a> {
         } else {
             for v in vars {
                 match &v.kind {
+                    // (`randomize(null)`: none, the constraints are checked)
+                    ExprKind::Null => {}
                     ExprKind::Member(_, p) => {
                         let cyclic = chain.iter().any(|&c| self.classes.list[c as usize].decl.rand.iter().any(|(n, cy)| *cy && n == p));
                         names.push((p.clone(), cyclic))
@@ -564,7 +566,7 @@ impl<'a> Compiler<'a> {
             dy.size = Some(hs);
         }
         // pre_randomize(), then the values, then post_randomize() after a success
-        let at = self.loc();
+        let at = if matches!(vars, [Expr { kind: ExprKind::Null, .. }]) { String::new() } else { self.loc() };
         if let Some((f, owner)) = self.find_method(d, "pre_randomize") {
             let scope = self.class_scope(owner);
             self.call_resolved(f, scope, "pre_randomize", Some(h), &[], sid)?;
@@ -982,10 +984,42 @@ impl<'a> Compiler<'a> {
     }
 
     /// The solving loop: values for `rv`, `res` = 1 on success, else the old values stay
-    /// and `res` = 0.
+    /// and `res` = 0 (a warning is printed at `at`, unless it is empty).
     fn solve(&mut self, rv: &[RVar], items: &[Item], h: Option<u32>, res: u32, at: &str) -> R<()> {
         let items = self.unroll(items)?;
         let items = self.disable_soft(items, rv)?;
+        // no random variables (`randomize(null)`): whether the constraints hold, the soft
+        // ones aside
+        if rv.is_empty() {
+            let mut checks = Vec::new();
+            for i in &items {
+                Self::checks(&i.it, None, i.sid, &mut checks);
+            }
+            let ok = self.tmp(1);
+            let one = self.const_slot(&Const::from_i64(1, 1, false));
+            self.emit(Instr::Copy { d: ok, s: one, w: 1 });
+            for (e, soft, sid) in checks {
+                if soft {
+                    continue;
+                }
+                let (c, cw) = self.truth(&e, sid)?;
+                let c1 = self.tmp(1);
+                self.emit(Instr::Red { op: rt::RedOp::Bool, d: c1, s: c, w: cw });
+                self.emit(Instr::Un { op: rt::UnOp::To2, d: c1, s: c1, w: 1 });
+                self.emit(Instr::Bin { op: rt::BinOp::And, d: ok, a: ok, b: c1, w: 1 });
+            }
+            let z = self.const_slot(&Const::zero(32));
+            self.emit(Instr::Copy { d: res, s: z, w: 32 });
+            self.emit(Instr::Copy { d: res, s: ok, w: 1 });
+            // (a warning, unless the call only checks: `at` empty)
+            if !at.is_empty() {
+                let skip = self.jump_if(ok);
+                let msg = format!("{at}: warning: randomize() found no values that satisfy the constraints");
+                self.emit(Instr::Sys(Box::new(rt::SysTask::Display { nl: true, args: vec![rt::FmtArg::Lit(msg)], scope: String::new(), fd: None, texp: 0, radix: 'd' })));
+                self.patch_all(vec![skip]);
+            }
+            return Ok(());
+        }
         // the old values (restored when there is no solution)
         let old: Vec<u32> = rv.iter().map(|v| self.rvar_load(v, h)).collect::<R<_>>()?;
         let old: Vec<u32> = old

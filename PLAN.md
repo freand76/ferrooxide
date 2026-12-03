@@ -1,8 +1,8 @@
 # ferrooxide — plan
 
 ## Status (2026-12-03)
-- sv-tests 5049/5112 (98.8%), baseline `target/svtests-baseline.res`; chapters 5, 6, 11, 20
-  complete outside UVM. 63 left, ~11 unwinnable (need what the standard forbids, or files
+- sv-tests 5051/5112 (98.8%), baseline `target/svtests-baseline.res`; chapters 5, 6, 11, 20
+  complete outside UVM. 61 left, ~11 unwinnable (need what the standard forbids, or files
   missing).
 - Speed vs Icarus (cycles, `speed` profile): cpuish 13x, mixed 19x, real design 10-13x.
 - Debug: `-i`, `--mcp` (JSON-RPC stdio), `--cdsp` (CXXRTL protocol, value history in
@@ -30,7 +30,7 @@ Keep UVM possible: class features per specialization and for classes declared la
 wait machinery must not assume static targets (A3).
 
 1. **sv-tests by tests won**:
-   - randomization (~6): `randomize(null)`, whole-array constraints, constraints on
+   - randomization (~4): whole-array constraints, constraints on
      members of rand objects (18.5.9), rand struct members.
    - assertions (~16): sequence/property local variables (needs an engine with attempt
      threads), `expect`, clocks inside sequences, `until`, assertions in procedures,
