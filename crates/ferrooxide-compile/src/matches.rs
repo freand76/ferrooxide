@@ -17,26 +17,33 @@ enum Test {
 
 /// A pattern variable: its name and the part of the value it takes.
 struct Bind {
+    /// the variable
     name: String,
+    /// the part of the matched value it takes
     sel: Expr,
 }
 
+/// `lhs = rhs;`
 fn assign(lhs: Expr, rhs: Expr, line: Loc) -> Stmt {
     Stmt::Assign { lhs, rhs, nonblocking: false, timing: None, line }
 }
 
+/// A name expression.
 fn ident(n: &str) -> Expr {
     ExprKind::Ident(n.to_string()).into()
 }
 
+/// A 1-bit constant.
 fn bit(v: u64) -> Expr {
     ExprKind::Num(Number { size: Some(1), signed: false, base: 2, based: true, digits: v.to_string(), fill: false }).into()
 }
 
+/// `!e`
 fn not(e: Expr) -> Expr {
     ExprKind::Unary(UnOp::LNot, Box::new(e)).into()
 }
 
+/// A block of declarations and statements.
 fn block(decls: Vec<Decl>, stmts: Vec<Stmt>) -> Stmt {
     Stmt::Block { name: None, decls, imports: vec![], params: vec![], typedefs: vec![], stmts, fork: None }
 }

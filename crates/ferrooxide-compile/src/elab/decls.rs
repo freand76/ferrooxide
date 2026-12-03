@@ -7,29 +7,40 @@ use crate::*;
 
 /// A signal's declarations merged by name (`output [3:0] q; reg [3:0] q;`).
 struct Merged<'d> {
+    /// the port direction
     dir: Option<Dir>,
+    /// the kind
     kind: NetKind,
+    /// the net type
     net: NetType,
+    /// a real-valued net
     real_net: bool,
+    /// the drive strength
     strength: Option<(u8, u8)>,
+    /// the net delay
     delay: Option<&'d Expr>,
     /// the declarations of the name, in order
     decls: Vec<&'d Decl>,
     /// from the types of `decls` (`merge_types`): kind, sign, the first packed range and
     /// further packed dimensions
     signed: bool,
+    /// (see `signed`)
     range: Option<(i64, i64)>,
+    /// (see `signed`)
     packed: Vec<(i64, i64)>,
     /// the type of the last declaration
     ty: Option<DeclTy>,
     /// declared with a type parameter's type
     tparam: bool,
+    /// the unpacked dimensions
     dims: &'d [Range],
+    /// the initializer
     init: Option<&'d Expr>,
     /// a queue or dynamic array
     heap: Option<&'d HeapKind>,
     /// of queues, dynamic or associative arrays of this kind
     inner: &'d [HeapKind],
+    /// where the first declaration is
     line: Loc,
     /// declared as a port without a range (`input a;`)
     scalar_port: bool,
@@ -45,21 +56,31 @@ struct Merged<'d> {
 
 /// The evaluated shape of a declared signal.
 struct Shape {
+    /// the declared msb
     msb: i64,
+    /// the declared lsb
     lsb: i64,
+    /// the width (of an element)
     width: u32,
+    /// signed
     signed: bool,
     /// the number of elements of an array (0: no array), its lowest index, a descending range
     depth: u32,
+    /// (see `depth`)
     arr_lo: i64,
+    /// (see `depth`)
     desc: bool,
     /// packed dimensions (the vector is flat)
     pk: Option<Vec<(i64, i64)>>,
     /// the dimensions of a multi-dimensional array (stored flat)
     md: Option<Vec<UnpackedDim>>,
+    /// the kind (for VCD)
     kind: SigKind,
+    /// a `real`
     is_real: bool,
+    /// an `event`
     is_event: bool,
+    /// the layout of a struct or of several packed dimensions
     layout: Option<Packed>,
 }
 

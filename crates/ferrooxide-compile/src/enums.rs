@@ -35,6 +35,7 @@ pub(crate) struct Enums {
 pub(crate) enum EnumOf {
     /// not an enum
     No,
+    /// the enum with this id
     Id(u32),
     /// an explicit cast (target type not known here)
     Cast,

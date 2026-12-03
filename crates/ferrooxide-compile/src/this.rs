@@ -94,13 +94,16 @@ fn this_name(n: &str, c: &Ctx, locals: &[String]) -> bool {
 /// What the names are made explicit with: the class's names and the object (`this`, or
 /// the object of `obj.randomize() with`).
 struct Ctx<'c> {
+    /// the class's names
     names: &'c ClassNames,
+    /// the object
     obj: Expr,
     /// `obj.randomize() with (list)`: only these names are the object's
     only: Option<&'c [String]>,
 }
 
 impl Ctx<'_> {
+    /// The object, boxed.
     fn obj(&self) -> Box<Expr> {
         Box::new(self.obj.clone())
     }
@@ -128,6 +131,7 @@ fn this_expr(e: &mut Expr, c: &Ctx, locals: &[String]) {
     }
 }
 
+/// (`this_expr` of an expression that is not a member chain)
 fn this_expr_here(e: &mut Expr, c: &Ctx, locals: &[String]) {
     match &mut e.kind {
         ExprKind::Ident(n) if this_name(n, c, locals) => *e = ExprKind::Member(c.obj(), n.clone()).into(),
@@ -361,6 +365,7 @@ fn this_cond_parts(parts: &mut [CondPart], c: &Ctx, locals: &mut Vec<String>) {
     }
 }
 
+/// Make the class's names in a statement explicit (`locals`: the names its blocks declare).
 fn this_stmt(s: &mut Stmt, c: &Ctx, locals: &mut Vec<String>) {
     let ex = |e: &mut Expr, l: &[String]| this_expr(e, c, l);
     match s {
@@ -482,6 +487,7 @@ fn this_stmt(s: &mut Stmt, c: &Ctx, locals: &mut Vec<String>) {
     }
 }
 
+/// Make the class's names in a delay or event control explicit.
 fn this_timing(t: &mut Timing, c: &Ctx, locals: &[String]) {
     let ctl = |ec: &mut EventCtl| {
         if let EventCtl::List(v) = ec {

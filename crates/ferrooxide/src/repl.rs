@@ -3,6 +3,7 @@
 use crate::session::Session;
 use std::io::Write;
 
+/// The help text of the interactive mode.
 const HELP: &str = "commands:
   run [T | +T]        run to time T (or T more); without T until nothing is scheduled
   step                run the current and the next time step
@@ -31,6 +32,7 @@ pub fn prompt() {
     crate::console::ready();
 }
 
+/// The interactive mode: read commands from the console until `quit` or the end of input.
 pub fn run(ses: &mut Session) {
     let mut con = crate::console::Console::new();
     while let Some(line) = con.read() {

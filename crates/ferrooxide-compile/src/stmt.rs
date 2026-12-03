@@ -4,13 +4,19 @@ use crate::types::Type;
 use crate::*;
 use ferrooxide_rt::{CmpOp, Edge as REdge, FmtArg, StoreMode, SysTask, Target};
 
+/// The target of a store.
 pub(crate) enum Lhs<'e> {
+    /// an expression, compiled in a scope
     Expr(&'e Expr, usize),
+    /// a whole signal
     Sig(u32),
 }
 
+/// The value of a store.
 pub(crate) enum Rhs<'e> {
+    /// an expression, compiled in a scope
     Expr(&'e Expr, usize),
+    /// a whole signal's value
     Sig(u32),
 }
 
@@ -205,6 +211,7 @@ impl<'a> Compiler<'a> {
         }
     }
 
+    /// The signal an assignment target names (for a store that writes the whole signal).
     fn lsig(&mut self, e: &Expr, sid: usize) -> R<u32> {
         match self.resolve_base(e, sid)? {
             Some(expr::Base::Sig(s)) => Ok(self.redir(s)),
@@ -212,6 +219,7 @@ impl<'a> Compiler<'a> {
         }
     }
 
+    /// The parts of a target: (store target, width), msb first (a concatenation has several).
     fn lhs_targets(&mut self, lhs: &Lhs) -> R<Vec<(Option<Target>, u32)>> {
         match lhs {
             Lhs::Sig(s) => {
@@ -226,6 +234,7 @@ impl<'a> Compiler<'a> {
         }
     }
 
+    /// The width of a target.
     pub(crate) fn lhs_width(&mut self, lhs: &Lhs) -> R<u32> {
         match lhs {
             Lhs::Sig(s) => Ok(self.sig(*s).width),
@@ -593,10 +602,12 @@ impl<'a> Compiler<'a> {
         self.prog.ctls[ctl as usize].triggers = trig;
     }
 
+    /// Compile a statement.
     pub(crate) fn stmt(&mut self, st: &Stmt, sid: usize) -> R<()> {
         self.at(Loc::NONE, |c| c.stmt_here(st, sid))
     }
 
+    /// (`stmt`, with the statement's location)
     fn stmt_here(&mut self, st: &Stmt, sid: usize) -> R<()> {
         // accesses through virtual interface handles: a choice between the instances
         if let Some(v) = self.vif_stmt(st, sid)? {
@@ -838,7 +849,13 @@ impl<'a> Compiler<'a> {
                 }
                 match fork {
                     None => {
-                        let pushed = loop_evict.filter(|_| !auto_mem.is_empty()).map(|e| self.code.pb.last_mut().unwrap().loop_autos.push(crate::LoopAutos { depth, mem: auto_mem.clone(), evict: e })).is_some();
+                        let pushed = match loop_evict {
+                            Some(evict) if !auto_mem.is_empty() => {
+                                self.code.pb.last_mut().unwrap().loop_autos.push(crate::LoopAutos { depth, mem: auto_mem.clone(), evict });
+                                true
+                            }
+                            _ => false,
+                        };
                         let r = stmts.iter().try_for_each(|s| self.stmt(s, bsid));
                         if pushed {
                             self.code.pb.last_mut().unwrap().loop_autos.pop();
@@ -1580,6 +1597,7 @@ impl<'a> Compiler<'a> {
         Ok(())
     }
 
+    /// Compile a loop body; its `continue`s jump to `cont_target`.
     fn loop_body(&mut self, body: &Stmt, sid: usize, cont_target: u32) -> R<()> {
         self.code.pb.last_mut().unwrap().loops.push((Vec::new(), Vec::new()));
         self.stmt(body, sid)?;
@@ -1590,6 +1608,7 @@ impl<'a> Compiler<'a> {
         Ok(())
     }
 
+    /// Close a loop: its `break`s jump to `end`.
     fn finish_loop(&mut self, end: u32) {
         let (brk, _) = self.code.pb.last_mut().unwrap().loops.pop().unwrap();
         for j in brk {
@@ -1653,6 +1672,7 @@ impl<'a> Compiler<'a> {
         self.prop_assign(base, &ExprKind::Ident(name).into(), sid)
     }
 
+    /// The arguments of a formatting system task.
     pub(crate) fn fmt_args(&mut self, args: &[Option<Expr>], sid: usize) -> R<Vec<FmtArg>> {
         let mut v = Vec::new();
         for a in args {
@@ -1809,6 +1829,7 @@ impl<'a> Compiler<'a> {
         Some(self.sig(s).name.rsplit('.').next().unwrap_or_default().to_string())
     }
 
+    /// Compile a system task call.
     fn sys_task(&mut self, name: &str, args: &[Option<Expr>], sid: usize) -> R<()> {
         let scope = self.scopes[sid].name.clone();
         // (these read their arguments later, when the variables may be gone)
@@ -2183,6 +2204,8 @@ impl<'a> Compiler<'a> {
     }
 
     // ------------------------------------------------------------------ read sets
+    /// The signals (and elements) statement `st` reads, without its own local variables (the
+    /// sensitivity of `@*`).
     pub(crate) fn reads_stmt(&self, st: &Stmt, sid: usize, out: &mut Vec<(u32, u32)>) {
         let mut locals: Vec<u32> = Vec::new();
         self.reads_stmt_inner(st, sid, out, &mut locals);
@@ -2191,6 +2214,7 @@ impl<'a> Compiler<'a> {
         out.dedup();
     }
 
+    /// (`reads_stmt`; `locals`: the variables of the blocks inside)
     fn reads_stmt_inner(&self, st: &Stmt, sid: usize, out: &mut Vec<(u32, u32)>, locals: &mut Vec<u32>) {
         match st {
             Stmt::Null | Stmt::Disable { .. } | Stmt::Trigger { .. } | Stmt::Break { .. } | Stmt::Continue { .. } | Stmt::WaitFork { .. } => {}

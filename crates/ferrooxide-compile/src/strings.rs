@@ -165,6 +165,7 @@ impl<'a> Compiler<'a> {
         self.at(e.line, |c| c.str_expr_here(e, sid))
     }
 
+    /// (`str_expr`, at the expression's location)
     fn str_expr_here(&mut self, e: &Expr, sid: usize) -> R<u32> {
         if let Some(x) = self.type_cast(e, sid)? {
             return self.str_expr(&x, sid);

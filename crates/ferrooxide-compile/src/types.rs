@@ -9,7 +9,9 @@ use ferrooxide_front::ast::BinOp as B;
 pub(crate) enum Type {
     /// a packed vector
     Vec {
+        /// width in bits
         w: u32,
+        /// signed
         signed: bool,
     },
     /// `real` / `realtime`: the value word holds f64 bits
@@ -18,7 +20,9 @@ pub(crate) enum Type {
     Str,
     /// a queue, dynamic or associative array: a 64-bit handle of a heap object (`heap.rs`)
     Dyn {
+        /// its kind
         kind: DynKind,
+        /// its element type
         elem: Elem,
     },
     /// a handle of an object of this class (`classes.list`; NONE: `null`, `new`)
@@ -33,15 +37,20 @@ pub(crate) enum Type {
 pub(crate) enum DynKind {
     /// a queue holding at most this many elements (0: unbounded)
     Queue(u32),
+    /// a dynamic array
     Darray,
+    /// an associative array with this key type
     Assoc(rt::KeyKind),
 }
 
 /// The element type of a queue or dynamic array.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct Elem {
+    /// width in bits
     pub(crate) w: u32,
+    /// signed
     pub(crate) signed: bool,
+    /// what an element holds
     pub(crate) leaf: Leaf,
     /// a 2-state type: an element outside the array reads as 0, not x
     pub(crate) two_state: bool,
@@ -72,6 +81,7 @@ impl Elem {
 }
 
 impl Type {
+    /// A packed vector of `w` bits.
     pub(crate) fn vec(w: u32, signed: bool) -> Type {
         Type::Vec { w, signed }
     }
@@ -104,10 +114,12 @@ impl Type {
         Type::vec(self.width(), self.signed())
     }
 
+    /// A `real`.
     pub(crate) fn is_real(self) -> bool {
         self == Type::Real
     }
 
+    /// A `string`.
     pub(crate) fn is_str(self) -> bool {
         self == Type::Str
     }
@@ -143,6 +155,7 @@ impl<'a> Compiler<'a> {
         self.at(e.line, |c| c.type_of_here(e, sid))
     }
 
+    /// (`type_of`, at the expression's location)
     fn type_of_here(&mut self, e: &Expr, sid: usize) -> R<Type> {
         if let Some(x) = self.type_cast(e, sid)? {
             return self.type_of(&x, sid);
@@ -441,6 +454,7 @@ impl<'a> Compiler<'a> {
 pub(crate) struct Packed {
     /// packed dimensions (left, right), outermost first
     pub(crate) dims: Vec<(i64, i64)>,
+    /// signed
     pub(crate) signed: bool,
     /// `int`, `integer`, `byte`, ...: declared without a range (a pattern gives it one value)
     pub(crate) int_kind: bool,
@@ -457,20 +471,27 @@ pub(crate) struct Packed {
     pub(crate) two_state: bool,
 }
 
+/// What the bits of a leaf hold.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Leaf {
+    /// vector bits
     Bits,
+    /// a real (f64 bits)
     Real,
+    /// a string handle
     Str,
 }
 
+/// The members of a struct or union.
 #[derive(Clone, Debug)]
 pub(crate) struct Fields {
+    /// a union
     pub(crate) union: bool,
     /// a tagged union: the tag (`tag_bits` wide) above the widest member
     pub(crate) tagged: bool,
     /// a packed struct or union
     pub(crate) packed: bool,
+    /// the members: (name, type), in declaration order
     pub(crate) fields: Vec<(String, Packed)>,
     /// the members' defaults (of an unpacked struct, IEEE 1800-2017 7.2.2)
     pub(crate) defaults: Vec<Option<Expr>>,
@@ -488,11 +509,18 @@ impl Fields {
     }
 }
 
+/// The number of elements of a dimension `(left, right)`.
 fn dim_size(d: (i64, i64)) -> i64 {
     (d.0 - d.1).abs() + 1
 }
 
 impl Packed {
+    /// A 4-state bit vector with these dimensions (`int_kind`: an integer type without a
+    /// range of its own).
+    pub(crate) fn vector(dims: Vec<(i64, i64)>, signed: bool, int_kind: bool) -> Packed {
+        Packed { dims, signed, int_kind, fields: None, leaf: Leaf::Bits, enum_names: None, class: None, two_state: false }
+    }
+
     /// Width of one element after the packed dimensions.
     pub(crate) fn leaf_width(&self) -> i64 {
         match &self.fields {
@@ -508,6 +536,7 @@ impl Packed {
         self.dims[from..].iter().map(|&d| dim_size(d)).product::<i64>() * self.leaf_width()
     }
 
+    /// The width in bits.
     pub(crate) fn width(&self) -> i64 {
         self.width_from(0)
     }
@@ -592,9 +621,13 @@ pub(crate) fn two_state_members(t: &Packed, off: i64, out: &mut Vec<(i64, i64)>)
 /// One select of a chain: `[i]`, `[m:l]`, `[b +: w]` / `[b -: w]`, `.m`.
 #[derive(Clone, Copy)]
 enum Sel<'e> {
+    /// `[i]`
     Index(&'e Expr),
+    /// `[m:l]`
     Range(&'e Expr, &'e Expr),
+    /// `[b +: w]` (true) / `[b -: w]`
     Part(&'e Expr, &'e Expr, bool),
+    /// `.m`
     Member(&'e str),
 }
 
@@ -627,6 +660,7 @@ fn chain(e: &Expr) -> (&Expr, Vec<Sel<'_>>) {
     (cur, ops)
 }
 
+/// Apply one select to `e`.
 fn apply(e: Expr, op: Sel) -> Expr {
     let b = Box::new;
     match op {
@@ -637,7 +671,8 @@ fn apply(e: Expr, op: Sel) -> Expr {
     }
 }
 
-fn num(v: i64) -> Expr {
+/// An integer constant expression (a negative one as `-n`).
+pub(crate) fn num(v: i64) -> Expr {
     let n = ExprKind::Num(ferrooxide_front::ast::dec(v.unsigned_abs()));
     if v < 0 {
         ExprKind::Unary(UnOp::Neg, Box::new(n.into())).into()
@@ -646,6 +681,7 @@ fn num(v: i64) -> Expr {
     }
 }
 
+/// The value of an integer literal (or its negation) without x/z digits.
 fn lit(e: &Expr) -> Option<i64> {
     match &e.kind {
         ExprKind::Num(n) if !n.fill && !n.digits.contains(['x', 'z', 'X', 'Z', '?']) => {

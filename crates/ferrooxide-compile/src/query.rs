@@ -202,10 +202,10 @@ impl<'a> Compiler<'a> {
                 }
             }
         }
-        let leaf = |leaf: Leaf, signed: bool, class: Option<String>| Packed { leaf, class, two_state: true, int_kind: true, ..vec_packed(vec![(63, 0)], signed) };
+        let leaf = |leaf: Leaf, signed: bool, class: Option<String>| Packed { leaf, class, two_state: true, int_kind: true, ..Packed::vector(vec![(63, 0)], signed, false) };
         Ok(match self.type_of(v, sid)? {
             Type::Vec { w, signed } => {
-                let p = Packed { two_state: self.two_state_expr(v, sid), ..vec_packed(vec![(w as i64 - 1, 0)], signed) };
+                let p = Packed { two_state: self.two_state_expr(v, sid), ..Packed::vector(vec![(w as i64 - 1, 0)], signed, false) };
                 mk(Type::Vec { w, signed }, p, vec![])
             }
             Type::Real => mk(Type::Real, leaf(Leaf::Real, true, None), vec![]),
@@ -266,6 +266,4 @@ impl<'a> Compiler<'a> {
     }
 }
 
-fn vec_packed(dims: Dims, signed: bool) -> Packed {
-    Packed { dims, signed, int_kind: false, fields: None, leaf: Leaf::Bits, enum_names: None, class: None, two_state: false }
-}
+

@@ -3,19 +3,26 @@
 use ferrooxide_front::ast::Number;
 use ferrooxide_rt::{nw, tmask};
 
+/// A constant 4-state value (as in memory: value and unknown planes).
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct Const {
+    /// width in bits
     pub w: u32,
+    /// signed
     pub signed: bool,
+    /// the value plane
     pub a: Vec<u64>,
+    /// the unknown plane
     pub b: Vec<u64>,
 }
 
 impl Const {
+    /// `w` zero bits.
     pub fn zero(w: u32) -> Const {
         Const { w, signed: false, a: vec![0; nw(w)], b: vec![0; nw(w)] }
     }
 
+    /// `v` as a `w`-bit value.
     pub fn from_i64(v: i64, w: u32, signed: bool) -> Const {
         let n = nw(w);
         let mut a = vec![if v < 0 { !0 } else { 0 }; n];
@@ -25,6 +32,7 @@ impl Const {
         c
     }
 
+    /// The characters of a string literal, 8 bits each (the last one in the low byte).
     pub fn from_str_lit(s: &str) -> Const {
         let bytes = s.as_bytes();
         let w = (8 * bytes.len()).max(8) as u32;
@@ -36,6 +44,7 @@ impl Const {
         c
     }
 
+    /// Clear the bits above the width.
     fn mask(&mut self) {
         let n = nw(self.w);
         self.a.resize(n, 0);
@@ -53,14 +62,17 @@ impl Const {
         self
     }
 
+    /// No bit is x or z.
     pub fn is_known(&self) -> bool {
         self.b.iter().all(|&x| x == 0)
     }
 
+    /// Bit `i`: (value, unknown).
     pub fn bit(&self, i: u32) -> (u64, u64) {
         ((self.a[(i / 64) as usize] >> (i % 64)) & 1, (self.b[(i / 64) as usize] >> (i % 64)) & 1)
     }
 
+    /// The value as an integer (None: x/z bits; saturated at the bounds of i64).
     pub fn to_i64(&self) -> Option<i64> {
         if !self.is_known() {
             return None;
@@ -73,10 +85,12 @@ impl Const {
         Some(v as i64)
     }
 
+    /// Known and nonzero.
     pub fn is_true(&self) -> bool {
         self.a.iter().zip(&self.b).any(|(a, b)| a & !b != 0)
     }
 
+    /// The value as `w` bits, extended by its sign (`sign`) or zeros, or truncated.
     pub fn resize(&self, w: u32, sign: bool) -> Const {
         let n = nw(w);
         let msb = if self.w > 0 { self.bit(self.w - 1) } else { (0, 0) };
@@ -96,6 +110,7 @@ impl Const {
         Const { w, signed: self.signed, a, b }
     }
 
+    /// The value with signedness `s`.
     pub fn with_sign(mut self, s: bool) -> Const {
         self.signed = s;
         self
@@ -135,6 +150,7 @@ impl Const {
         Ok(c.resize(w, sign))
     }
 
+    /// The value of a number literal at its own width.
     pub fn from_number(n: &Number) -> Result<Const, String> {
         if n.fill {
             return Ok(Const::fill(n.digits.chars().next().unwrap(), 1));

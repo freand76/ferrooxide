@@ -26,6 +26,7 @@ impl Write for Captured {
 /// At most this many lines of simulation output per tool result (first and last halves).
 const MAX_LINES: usize = 200;
 
+/// The tools the server offers (`tools/list`).
 fn tools() -> Value {
     let s = |d: &str| json!({"type": "string", "description": d});
     let arr = |d: &str| json!({"type": "array", "items": {"type": "string"}, "description": d});
@@ -70,12 +71,16 @@ fn tools() -> Value {
     ])
 }
 
+/// The MCP server: a session and its captured output.
 struct Server {
+    /// the session (None: no design loaded)
     ses: Option<Session>,
+    /// the simulation's output since the last tool call
     out: Captured,
 }
 
 impl Server {
+    /// The session, or an error when no design is loaded.
     fn ses(&mut self) -> Result<&mut Session, String> {
         self.ses.as_mut().ok_or_else(|| "no design loaded: call load_design first".to_string())
     }
@@ -100,6 +105,7 @@ impl Server {
         )
     }
 
+    /// Run a tool: its result text.
     fn call(&mut self, name: &str, a: &Value) -> Result<String, String> {
         let st = |k: &str| a.get(k).and_then(Value::as_str);
         let list = |k: &str| -> Vec<String> {
@@ -191,6 +197,7 @@ impl Server {
         }
     }
 
+    /// Handle a JSON-RPC message; the response (None for a notification).
     fn handle(&mut self, msg: &Value) -> Option<Value> {
         let id = msg.get("id").cloned();
         let method = msg.get("method").and_then(Value::as_str).unwrap_or("");

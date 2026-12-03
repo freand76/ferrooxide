@@ -33,7 +33,7 @@ pub(crate) struct Resolved {
 impl Resolved {
     /// A type parameter's default that does not resolve (`error`).
     pub(crate) fn failed(msg: String) -> Resolved {
-        let packed = vec_packed(vec![(0, 0)], false, false);
+        let packed = Packed::vector(vec![(0, 0)], false, false);
         Resolved { ty: Type::Vec { w: 1, signed: false }, packed, unpacked: vec![], heap: vec![], param: false, origin: None, error: Some(msg.into()) }
     }
 
@@ -51,13 +51,10 @@ pub(crate) enum Named {
     Param(Rc<Resolved>),
 }
 
-fn vec_packed(dims: Vec<(i64, i64)>, signed: bool, int_kind: bool) -> Packed {
-    Packed { dims, signed, int_kind, fields: None, leaf: Leaf::Bits, enum_names: None, class: None, two_state: false }
-}
 
 /// A 64-bit leaf (a real, a string handle, a class handle).
 fn leaf64(leaf: Leaf, signed: bool, class: Option<String>) -> Packed {
-    Packed { leaf, class, two_state: true, ..vec_packed(vec![(63, 0)], signed, true) }
+    Packed { leaf, class, two_state: true, ..Packed::vector(vec![(63, 0)], signed, true) }
 }
 
 impl<'a> Compiler<'a> {
@@ -197,6 +194,7 @@ impl<'a> Compiler<'a> {
         HeapKind::Assoc(Some(Rc::new(dt)))
     }
 
+    /// Evaluate constant ranges.
     fn eval_dims(&mut self, dims: &[Range], sid: usize) -> R<Vec<(i64, i64)>> {
         dims.iter().map(|(a, b)| Ok((self.const_int(a, sid)?, self.const_int(b, sid)?))).collect()
     }
@@ -210,7 +208,7 @@ impl<'a> Compiler<'a> {
             Resolved { ty: Type::Vec { w, signed: p.signed }, packed: p, unpacked: vec![], heap: vec![], param: false, origin: None, error: None }
         };
         Ok(match &t.kind {
-            TypeKind::Implicit => vec_of(vec_packed(packed, t.signed.unwrap_or(false), false)),
+            TypeKind::Implicit => vec_of(Packed::vector(packed, t.signed.unwrap_or(false), false)),
             TypeKind::Int(k) => {
                 let two_state = !matches!(k, IntKw::Logic | IntKw::Reg | IntKw::Integer | IntKw::Time);
                 let (signed, iw) = match k {
@@ -227,15 +225,15 @@ impl<'a> Compiler<'a> {
                     dims.push((w - 1, 0));
                 }
                 dims.extend(packed);
-                vec_of(Packed { two_state, ..vec_packed(dims, t.signed.unwrap_or(signed), iw.is_some()) })
+                vec_of(Packed { two_state, ..Packed::vector(dims, t.signed.unwrap_or(signed), iw.is_some()) })
             }
             TypeKind::Real(_) => plain(Type::Real, leaf64(Leaf::Real, true, None)),
             TypeKind::String => plain(Type::Str, leaf64(Leaf::Str, false, None)),
-            TypeKind::Chandle => vec_of(Packed { two_state: true, ..vec_packed(vec![(63, 0)], false, true) }),
-            TypeKind::Event => plain(Type::Event, vec_packed(vec![], false, false)),
+            TypeKind::Chandle => vec_of(Packed { two_state: true, ..Packed::vector(vec![(63, 0)], false, true) }),
+            TypeKind::Event => plain(Type::Event, Packed::vector(vec![], false, false)),
             // (a member of a tagged union without a value: 0 bits)
             TypeKind::Void => {
-                let p = Packed { fields: Some(Rc::new(Fields { union: false, tagged: false, packed: true, fields: vec![], defaults: vec![] })), two_state: true, ..vec_packed(vec![], false, false) };
+                let p = Packed { fields: Some(Rc::new(Fields { union: false, tagged: false, packed: true, fields: vec![], defaults: vec![] })), two_state: true, ..Packed::vector(vec![], false, false) };
                 vec_of(p)
             }
             TypeKind::Struct(st) => {
@@ -276,11 +274,11 @@ impl<'a> Compiler<'a> {
                 let two_state = fields.iter().all(|x| x.1.two_state);
                 let defaults = st.members.iter().map(|m| m.default.clone()).collect();
                 let f = Fields { union: st.union, tagged: st.tagged, packed: st.packed, fields, defaults };
-                vec_of(Packed { fields: Some(Rc::new(f)), two_state, ..vec_packed(packed, t.signed.unwrap_or(false), false) })
+                vec_of(Packed { fields: Some(Rc::new(f)), two_state, ..Packed::vector(packed, t.signed.unwrap_or(false), false) })
             }
             TypeKind::Enum(et) => {
                 let mut p = match &et.base {
-                    None => Packed { two_state: true, ..vec_packed(vec![(31, 0)], true, true) },
+                    None => Packed { two_state: true, ..Packed::vector(vec![(31, 0)], true, true) },
                     // (an implicit base: `enum [3:0]`, `enum signed`)
                     Some(b) => {
                         // an integer atom type, or an integer vector type with at most one
@@ -457,6 +455,7 @@ impl<'a> Compiler<'a> {
 pub(crate) struct DeclTy {
     /// the kind: a net (`Wire`), or the variable kind the data type gives
     pub(crate) kind: NetKind,
+    /// signed
     pub(crate) signed: bool,
     /// the first packed range (None: none, or an integer type's implicit one); a struct:
     /// its whole width
@@ -535,12 +534,16 @@ pub(crate) struct ParamTy {
     pub(crate) r: Option<Resolved>,
     /// `integer`, `int` (and an enum of those): 32 bits, signed, no range of its own
     pub(crate) integer: bool,
+    /// a `real`
     pub(crate) real: bool,
+    /// a `string`
     pub(crate) string: bool,
     /// the range of a vector value: the declared one, the whole width of a struct or of
     /// several packed dimensions, [0:0] for a scalar `bit` or `logic`
     pub(crate) range: Option<(i64, i64)>,
+    /// signed
     pub(crate) signed: bool,
+    /// a 2-state type
     pub(crate) two_state: bool,
 }
 
@@ -677,6 +680,8 @@ impl<'a> Compiler<'a> {
         Ok(self.full_declarator(&t, dl)?.init.clone())
     }
 
+    /// A declarator with the defaults of its struct type's members as its initializer, when it has
+    /// none.
     pub(crate) fn full_declarator<'d>(&self, t: &DeclTy, dl: &'d Declarator) -> R<std::borrow::Cow<'d, Declarator>> {
         let r = &t.r;
         // a variable of a struct type with member defaults and no initializer starts with
@@ -847,10 +852,7 @@ impl<'a> Compiler<'a> {
     }
 }
 
+/// A range of constant bounds.
 fn num_range((a, b): (i64, i64)) -> Range {
-    let num = |v: i64| -> Expr {
-        let n = ExprKind::Num(dec(v.unsigned_abs()));
-        if v < 0 { ExprKind::Unary(UnOp::Neg, Box::new(n.into())).into() } else { n.into() }
-    };
-    (num(a), num(b))
+    (crate::types::num(a), crate::types::num(b))
 }

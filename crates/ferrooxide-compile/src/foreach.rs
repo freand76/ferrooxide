@@ -11,7 +11,9 @@ use crate::*;
 enum Dim {
     /// a fixed-size dimension: from `left` to `right`
     Fixed {
+        /// the first index
         left: i64,
+        /// the last index
         right: i64,
     },
     /// a queue or dynamic array (`size`), a string (`len`)
@@ -20,19 +22,15 @@ enum Dim {
     Assoc(rt::KeyKind),
 }
 
-fn num(v: i64) -> Expr {
-    let e: Expr = ExprKind::Num(dec(v.unsigned_abs())).into();
-    if v < 0 {
-        ExprKind::Unary(UnOp::Neg, Box::new(e)).into()
-    } else {
-        e
-    }
-}
+/// A decimal constant (negative ones as `-n`).
+use crate::types::num;
 
+/// A name expression.
 fn ident(n: &str) -> Box<Expr> {
     Box::new(ExprKind::Ident(n.to_string()).into())
 }
 
+/// `a[i]`
 fn index(a: &Expr, i: Expr) -> Expr {
     ExprKind::Index(Box::new(a.clone()), Box::new(i)).into()
 }
@@ -43,11 +41,13 @@ fn var_decl(ty: DataType, n: &str, line: Loc) -> Decl {
     Decl::var(ty, names, true, line)
 }
 
+/// `n = rhs;`
 fn assign(n: &str, rhs: Expr, line: Loc) -> Stmt {
     Stmt::Assign { lhs: ExprKind::Ident(n.to_string()).into(), rhs, nonblocking: false, timing: None, line }
 }
 
 impl<'a> Compiler<'a> {
+    /// Compile `foreach (array[vars]) body`: one loop per named variable.
     pub(crate) fn foreach(&mut self, array: &Expr, vars: &[Option<String>], body: &Stmt, line: Loc, sid: usize) -> R<()> {
         // (`h.p`: a property through a handle the lowering did not know is one)
         let member = self.hier_member(array, sid);

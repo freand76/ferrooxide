@@ -35,8 +35,11 @@ pub(crate) fn may_read_objects(e: &Expr) -> bool {
 
 /// What an identifier-like base expression refers to.
 pub(crate) enum Base {
+    /// a signal
     Sig(u32),
+    /// a constant
     Const(Const),
+    /// a real constant
     Real(f64),
 }
 
@@ -44,6 +47,7 @@ pub(crate) enum Base {
 pub(crate) const SUB_DEPTH: u32 = 4;
 
 impl<'a> Compiler<'a> {
+    /// What a name, hierarchical name or member chain names: a signal or a constant.
     pub(crate) fn resolve_base(&mut self, e: &Expr, sid: usize) -> R<Option<Base>> {
         let sym = match &e.kind {
             ExprKind::Ident(n) => match self.lookup(n, sid) {
@@ -413,6 +417,7 @@ impl<'a> Compiler<'a> {
         }
     }
 
+    /// The array signal `e` names.
     pub(crate) fn array_of(&self, e: &Expr, sid: usize) -> Option<u32> {
         let sym = match &e.kind {
             ExprKind::Ident(n) => self.lookup(n, sid)?,
@@ -425,6 +430,7 @@ impl<'a> Compiler<'a> {
         }
     }
 
+    /// `e` is a constant expression in scope `sid`.
     pub(crate) fn is_const(&self, e: &Expr, sid: usize) -> bool {
         if let Ok(Some((n, s))) = self.class_member_ro(e, sid) {
             return self.is_const(&n, s);
@@ -524,6 +530,7 @@ impl<'a> Compiler<'a> {
         }
     }
 
+    /// The run-time index of expression `e`: `(neg ? -e : e) + k`.
     pub(crate) fn index_of(&mut self, e: &Expr, sid: usize, neg: bool, k: i64) -> R<Index> {
         self.no_real_index(e, sid)?;
         let (slot, w, signed) = self.self_expr(e, sid)?;
@@ -538,6 +545,7 @@ impl<'a> Compiler<'a> {
         Ok(())
     }
 
+    /// An error at the current location.
     pub(crate) fn mkerr(&self, msg: String) -> ferrooxide_front::Error {
         ferrooxide_front::Error::at(msg, self.line, &self.file)
     }
@@ -583,6 +591,7 @@ impl<'a> Compiler<'a> {
         self.stmt(&st, sid)
     }
 
+    /// Compile `e` at its self-determined width and sign: (slot, width, signed).
     pub(crate) fn self_expr(&mut self, e: &Expr, sid: usize) -> R<(u32, u32, bool)> {
         let (w, s) = self.type_of(e, sid)?.ws();
         let slot = self.expr(e, sid, w, s)?;
@@ -636,11 +645,13 @@ impl<'a> Compiler<'a> {
         }))
     }
 
-    /// Compile `e` to a value of width `w`, with expression signedness `s` (IEEE context propagation).
+    /// Compile `e` to a value of width `w`, with expression signedness `s` (IEEE context
+    /// propagation).
     pub(crate) fn expr(&mut self, e: &Expr, sid: usize, w: u32, s: bool) -> R<u32> {
         self.at(e.line, |c| c.expr_here(e, sid, w, s))
     }
 
+    /// (`expr`, at the expression's location)
     fn expr_here(&mut self, e: &Expr, sid: usize, w: u32, s: bool) -> R<u32> {
         if let Some(x) = self.type_cast(e, sid)? {
             return self.expr(&x, sid, w, s);
@@ -1152,6 +1163,8 @@ impl<'a> Compiler<'a> {
         }
     }
 
+    /// For a `[b +: pw]` (`up`) or `[b -: pw]` select of a vector declared `[msb:lsb]`: the `(neg,
+    /// k)` of the `Index` that gives the offset of the lowest bit selected.
     pub(crate) fn index_part_map(msb: i64, lsb: i64, pw: u32, up: bool) -> (bool, i64) {
         let pw = pw as i64;
         if msb >= lsb {
@@ -1167,6 +1180,7 @@ impl<'a> Compiler<'a> {
         }
     }
 
+    /// Compile a binary operation into a `w`-bit value (`s`: signed).
     fn binary(&mut self, op: B, a: &Expr, b: &Expr, sid: usize, w: u32, s: bool) -> R<u32> {
         match op {
             B::Add | B::Sub | B::Mul | B::Div | B::Mod | B::And | B::Or | B::Xor | B::Xnor => {
@@ -1497,6 +1511,7 @@ impl<'a> Compiler<'a> {
         Ok(d)
     }
 
+    /// Compile a system function call into a `w`-bit value.
     fn sys_func(&mut self, name: &str, args: &[Expr], sid: usize, w: u32, s: bool) -> R<u32> {
         match name {
             "$time" | "$stime" | "$__ticks" => {
@@ -2617,10 +2632,6 @@ impl<'a> Compiler<'a> {
         self.emit(Instr::Reset { d: slot, s: src, n });
     }
 
-    /// A call through a subroutine of the process (a recursive or deeply nested one): save the
-    /// temporaries (`whole`: also the function's variables, an automatic one), pass the
-    /// arguments, jump to the subroutine; results come back in fresh temporaries.
-    #[allow(clippy::too_many_arguments)]
     /// The inputs that take their default values (`dflt`), evaluated in the subroutine's
     /// scope `fscope` once its other inputs and `this` are bound.
     fn default_args(&mut self, args: &[Expr], dflt: &[bool], ports: &[(Dir, u32)], fscope: usize) -> R<()> {
@@ -2639,7 +2650,10 @@ impl<'a> Compiler<'a> {
         Ok(())
     }
 
-    /// `unit`: a call of that shared subroutine (`unit.rs`) instead.
+    /// A call through a subroutine of the process (a recursive or deeply nested one): save the
+    /// temporaries (`whole`: also the function's variables, an automatic one), pass the
+    /// arguments, jump to the subroutine; results come back in fresh temporaries. `unit`: a
+    /// call of that shared subroutine (`unit.rs`) instead.
     #[allow(clippy::too_many_arguments)]
     pub(crate) fn sub_call(
         &mut self,
@@ -2869,6 +2883,7 @@ impl<'a> Compiler<'a> {
     }
 
     // ------------------------------------------------------------------ read sets
+    /// Add the signals (and elements: (signal, element or NONE)) `e` reads to `out`.
     pub(crate) fn reads_expr(&self, e: &Expr, sid: usize, out: &mut Vec<(u32, u32)>) {
         if let Some(n) = self.md_norm(e, sid) {
             return self.reads_expr(&n, sid, out);
@@ -3052,6 +3067,7 @@ impl<'a> Compiler<'a> {
         self.at(e.line, |c| c.rexpr_here(e, sid))
     }
 
+    /// (`rexpr`, at the expression's location)
     fn rexpr_here(&mut self, e: &Expr, sid: usize) -> R<u32> {
         if let Some(x) = self.type_cast(e, sid)? {
             return self.rexpr(&x, sid);

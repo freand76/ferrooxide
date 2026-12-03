@@ -106,6 +106,8 @@ impl<'a> Compiler<'a> {
         Ok(())
     }
 
+    /// Elaborate the items of a generate block into a new scope (`name`, or `genblk<n>`) under
+    /// `sid`.
     pub(crate) fn gen_scope(&mut self, items: &'a [Item], name: &Option<String>, n: usize, sid: usize) -> R<()> {
         if items.is_empty() {
             return Ok(());

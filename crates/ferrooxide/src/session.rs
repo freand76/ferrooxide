@@ -9,20 +9,33 @@ use std::time::Instant;
 /// What to load and how.
 #[derive(Clone, Default)]
 pub struct LoadOptions {
+    /// the source files
     pub files: Vec<PathBuf>,
+    /// macros (`+define+`)
     pub defines: Vec<(String, String)>,
+    /// include directories
     pub incdirs: Vec<PathBuf>,
+    /// the top-level modules (empty: those nothing instantiates)
     pub tops: Vec<String>,
+    /// the plusargs
     pub plusargs: Vec<String>,
+    /// SystemVerilog or Verilog-2005 rules
     pub dialect: ferrooxide_compile::Dialect,
+    /// compile processes with the JIT
     pub jit: bool,
+    /// fuse combinational processes
     pub fuse: bool,
 }
 
+/// A loaded design being simulated, with its watches, breakpoints and traces.
 pub struct Session {
+    /// the simulator
     pub sim: Sim,
+    /// the simulation precision (power of ten of seconds)
     precision: i32,
+    /// the simulation has started (time 0 processes ran)
     started: bool,
+    /// `$finish` was called
     finished: bool,
     /// watched signals: (name, signal, radix, last value)
     watches: Vec<(String, u32, char, String)>,
@@ -111,6 +124,7 @@ pub fn lint(o: &LoadOptions) -> Result<String, String> {
     Ok(out)
 }
 
+/// The name of a time unit of `10^p` seconds (`1ns`, `100ps`).
 fn unit_name(p: i32) -> String {
     let base = ["s", "ms", "us", "ns", "ps", "fs"][(-p.div_euclid(3)).clamp(0, 5) as usize];
     format!("{}{base}", ["1", "10", "100"][p.rem_euclid(3) as usize])
@@ -166,10 +180,12 @@ impl Session {
         self.finished
     }
 
+    /// Note that `$finish` was called.
     pub fn mark_finished(&mut self) {
         self.finished = true;
     }
 
+    /// Start the simulation if it has not started.
     fn ensure_started(&mut self) {
         if !self.started {
             self.started = true;
@@ -177,10 +193,12 @@ impl Session {
         }
     }
 
+    /// The simulation time in ticks.
     pub fn time(&self) -> u64 {
         self.sim.now()
     }
 
+    /// A line on the simulation's state.
     pub fn status(&self) -> String {
         format!(
             "time {} ({} units of {}){}; {} watches, {} breakpoints, {} signals traced",
@@ -232,6 +250,8 @@ impl Session {
         Ok(if t.starts_with('+') { self.sim.now() + v } else { v })
     }
 
+    /// Run to `until` (None: until something stops it), stopping at breakpoints and reporting the
+    /// watched signals that change; the run's state.
     fn run_watched(&mut self, until: Option<u64>, report: &mut String) -> RunState {
         let mut first = true;
         loop {
@@ -315,6 +335,7 @@ impl Session {
         Ok(out.join("\n"))
     }
 
+    /// A signal that is not an array, by name: (full name, signal, width).
     fn scalar(&self, name: &str) -> Result<(String, u32, u32), String> {
         let (full, sig) = self.find(name)?;
         let (w, depth) = self.sim.signal_shape(sig);
@@ -338,6 +359,7 @@ impl Session {
         }
     }
 
+    /// Release a forced signal.
     pub fn release(&mut self, name: &str) -> Result<String, String> {
         self.ensure_started();
         let (full, sig, _) = self.scalar(name)?;
@@ -345,6 +367,7 @@ impl Session {
         Ok(format!("{full} released"))
     }
 
+    /// Report the changes of a signal (in `radix`).
     pub fn watch(&mut self, name: &str, radix: char) -> Result<String, String> {
         let (full, sig, _) = self.scalar(name)?;
         self.watches.retain(|w| w.1 != sig);
@@ -353,12 +376,14 @@ impl Session {
         Ok(format!("watching {full} = {v}"))
     }
 
+    /// Stop reporting a signal's changes.
     pub fn unwatch(&mut self, name: &str) -> Result<String, String> {
         let (full, sig, _) = self.scalar(name)?;
         self.watches.retain(|w| w.1 != sig);
         Ok(format!("{full} no longer watched"))
     }
 
+    /// Stop when a signal changes (to `value`, if given).
     pub fn add_break(&mut self, name: &str, value: Option<&str>) -> Result<String, String> {
         let (full, sig, w) = self.scalar(name)?;
         let v = match value {
@@ -374,12 +399,14 @@ impl Session {
         Ok(format!("break {what}"))
     }
 
+    /// Remove all breakpoints.
     pub fn clear_breaks(&mut self) -> String {
         let n = self.breaks.len();
         self.breaks.clear();
         format!("{n} breakpoints removed")
     }
 
+    /// The watches, breakpoints and traces.
     pub fn info(&self) -> String {
         let mut out = Vec::new();
         for (n, _, r, v) in &self.watches {
@@ -420,6 +447,7 @@ impl Session {
         out
     }
 
+    /// Turn VCD dumping on or off.
     pub fn trace_enable(&mut self, on: bool) -> String {
         self.sim.trace_enable(on);
         format!("tracing {}", if on { "resumed" } else { "paused" })

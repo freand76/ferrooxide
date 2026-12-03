@@ -27,32 +27,42 @@ const TRIES: i64 = 1000;
 /// its value lives.
 #[derive(Clone)]
 struct RVar {
+    /// the names constraints use for it
     names: Vec<String>,
+    /// its width
     w: u32,
+    /// signed
     signed: bool,
+    /// where its value lives
     home: Home,
     /// a `randc` variable (IEEE 1800-2017 18.4.2): the key of its cycle's state
     cyc: Option<u32>,
 }
 
+/// Where a random variable's value lives.
 #[derive(Clone)]
 enum Home {
     /// bits at `off` of the object
     Prop {
+        /// its bit offset
         off: u32,
     },
     /// a variable (`std::randomize(x)`) in scope `sid`
     Var {
+        /// the variable
         e: Expr,
+        /// the scope of the call
         sid: usize,
     },
 }
 
 /// A rand dynamic array or queue property.
 struct RDyn {
+    /// its name
     name: String,
     /// the scope of the class that declares it
     sid: usize,
+    /// a queue (else a dynamic array)
     queue: bool,
     /// a bounded queue: its most elements
     max: Option<u32>,
@@ -65,27 +75,37 @@ struct RDyn {
 /// A constraint item with the scope its expressions are compiled in.
 #[derive(Clone)]
 struct Item {
+    /// the constraint item
     it: CItem,
+    /// the scope its expressions are compiled in
     sid: usize,
 }
 
 /// What a constraint says about one variable, under conditions (expression, value).
 struct Rule<'r> {
+    /// the conditions it holds under: (condition, value it must have, scope)
     guards: Vec<(&'r Expr, bool, usize)>,
+    /// what it says
     kind: RuleKind<'r>,
+    /// a `soft` constraint
     soft: bool,
+    /// the scope its expressions are compiled in
     sid: usize,
     /// the other random variables it reads (indexes into the variables)
     deps: Vec<usize>,
 }
 
+/// What a rule says about its variable.
 enum RuleKind<'r> {
     /// `v > e` (strict) / `v >= e`
     Lo(&'r Expr, bool),
     /// `v < e` / `v <= e`
     Hi(&'r Expr, bool),
+    /// `v == e`
     Eq(&'r Expr),
+    /// `v inside {...}`
     Inside(&'r [(Expr, Option<Expr>)]),
+    /// `v dist {...}`
     Dist(&'r [ferrooxide_front::ast::DistItem]),
 }
 
@@ -94,11 +114,9 @@ fn key(e: &Expr) -> String {
     format!("{e:?}")
 }
 
-fn num(v: i64) -> Expr {
-    let n = ExprKind::Num(ferrooxide_front::ast::dec(v.unsigned_abs()));
-    if v < 0 { ExprKind::Unary(UnOp::Neg, Box::new(n.into())).into() } else { n.into() }
-}
+use crate::types::num;
 
+/// `a op b`
 fn bin(op: BinOp, a: Expr, b: Expr) -> Expr {
     ExprKind::Binary(op, Box::new(a), Box::new(b)).into()
 }
@@ -125,6 +143,7 @@ fn subst(e: &Expr, name: &str, v: i64) -> Expr {
     Expr::new(k, e.line)
 }
 
+/// A constraint item with `name` replaced by `v` (see `subst`).
 fn subst_item(it: &CItem, name: &str, v: i64) -> CItem {
     let e = |x: &Expr| subst(x, name, v);
     let items = |x: &[CItem]| x.iter().map(|i| subst_item(i, name, v)).collect::<Vec<_>>();
@@ -873,6 +892,7 @@ impl<'a> Compiler<'a> {
         self.emit(Instr::Jz { c: n, w: 1, to: 0 })
     }
 
+    /// Point the jumps `v` at the next instruction.
     fn patch_all(&mut self, v: Vec<usize>) {
         let h = self.here();
         for j in v {
@@ -891,6 +911,7 @@ impl<'a> Compiler<'a> {
         Ok(())
     }
 
+    /// Load the value of variable `v` (`h`: the slot of the object's handle).
     fn rvar_load(&mut self, v: &RVar, h: Option<u32>) -> R<u32> {
         Ok(match &v.home {
             Home::Prop { off } => {

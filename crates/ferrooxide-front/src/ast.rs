@@ -655,7 +655,7 @@ pub enum Item {
         /// where it is in the source
         line: Loc,
     },
-    /// `strength`: drive strength (strength0, strength1), levels 0 (highz) .. 7 (supply)
+    /// a continuous assignment
     ContAssign {
         /// the delay
         delay: Option<Expr>,
@@ -663,7 +663,7 @@ pub enum Item {
         lhs: Expr,
         /// the value
         rhs: Expr,
-        /// (see above)
+        /// drive strength (strength0, strength1), levels 0 (highz) .. 7 (supply)
         strength: Option<(u8, u8)>,
         /// where it is in the source
         line: Loc,
@@ -715,8 +715,7 @@ pub enum Item {
         /// where it is in the source
         line: Loc,
     },
-    /// `direct`: the whole block of an enclosing conditional (written without begin-end):
-    /// its blocks are in the enclosing conditional's scope (IEEE 1800 27.5)
+    /// a generate `if`
     GenIf {
         /// the condition
         cond: Expr,
@@ -728,7 +727,8 @@ pub enum Item {
         else_items: Vec<Item>,
         /// the name of that block
         else_name: Option<String>,
-        /// (see above)
+        /// the whole block of an enclosing conditional (written without begin-end): its blocks
+        /// are in the enclosing conditional's scope (IEEE 1800 27.5)
         direct: bool,
         /// where it is in the source
         line: Loc,
@@ -1068,15 +1068,13 @@ pub enum Timing {
 pub enum Stmt {
     /// `;`
     Null,
-    /// `fork`: Some(join kind) for fork ... join / join_any / join_none
-    /// `imports`: the block's imports
-    /// `params`: parameters declared in the block (local to it)
+    /// `begin ... end` or `fork ... join`
     Block {
         /// its name
         name: Option<String>,
         /// its declarations
         decls: Vec<Decl>,
-        /// (see above)
+        /// the block's imports
         imports: Vec<Import>,
         /// parameters and enum types declared in the block
         params: Vec<LocalConst>,
@@ -1084,7 +1082,7 @@ pub enum Stmt {
         typedefs: Vec<std::rc::Rc<Typedef>>,
         /// the statements
         stmts: Vec<Stmt>,
-        /// (see above)
+        /// the join kind of a `fork` (None: `begin`)
         fork: Option<Join>,
     },
     /// a blocking or nonblocking assignment
@@ -1772,8 +1770,7 @@ pub enum ExprKind {
     /// properties (variables) to randomize, all `rand` ones if empty; a 32-bit value, 1 on
     /// success
     /// Names in `vars` and `with` are as written (the compiler binds those the object has to
-    /// it, IEEE 1800-2017 18.7; `local::x` is the caller's `x`); `only`: `with (a, b)`, only
-    /// these names are the object's (18.7.1)
+    /// it, IEEE 1800-2017 18.7; `local::x` is the caller's `x`)
     Randomize {
         /// the object
         obj: Option<Box<Expr>>,
@@ -1783,7 +1780,7 @@ pub enum ExprKind {
         with: Option<Vec<CItem>>,
         /// `std::randomize`
         std: bool,
-        /// (see above)
+        /// `with (a, b)`: only these names are the object's (18.7.1)
         only: Option<Vec<String>>,
     },
     /// `$` in an index of a queue: its last index

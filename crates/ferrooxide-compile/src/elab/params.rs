@@ -356,6 +356,7 @@ impl<'a> Compiler<'a> {
         Ok(Sym::Sig(s))
     }
 
+    /// Declare parameter `p` with value `v` in scope `sid` (`en`: the names of its enum type).
     fn insert_param(&mut self, p: &ParamDecl, pt: &crate::resolve::ParamTy, v: Sym, en: Option<&Rc<Vec<String>>>, sid: usize) -> R<()> {
         if !p.unpacked.is_empty() || pt.r.as_ref().is_some_and(|r| !r.unpacked.is_empty()) {
             self.scopes[sid].syms.insert(p.name.clone(), v);
@@ -389,6 +390,7 @@ impl<'a> Compiler<'a> {
         }
     }
 
+    /// Set `found` to the first specparam `e` reads.
     fn find_specparam(&self, e: &Expr, sid: usize, found: &mut Option<String>) {
         let mut sub = |x: &Expr| self.find_specparam(x, sid, found);
         match &e.kind {

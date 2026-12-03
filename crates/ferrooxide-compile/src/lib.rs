@@ -35,6 +35,7 @@ use ferrooxide_rt::{self as rt, Instr, Program, ProcClass, ProcDef, SigKind, Sig
 use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 
+/// The result of a compiler step.
 pub(crate) type R<T> = Result<T, Error>;
 
 /// Parameter values given to a specialization, each with its parameter's name when given
@@ -62,9 +63,12 @@ pub(crate) struct ArrayElems {
 /// Size of the shared scratch region for process temporaries, at the start of memory.
 const SCRATCH_WORDS: u32 = 1 << 16;
 
+/// What a name in a scope stands for.
 #[derive(Clone, Debug)]
 pub(crate) enum Sym {
+    /// a signal (net, variable, port)
     Sig(u32),
+    /// a constant (an integer parameter, an enum constant, a genvar's value)
     Const(Const),
     /// a real parameter
     Real(f64),
@@ -77,35 +81,50 @@ pub(crate) enum Sym {
 /// control (expression, scope, conducts when 1).
 #[derive(Clone, Debug)]
 pub(crate) struct Link {
+    /// the first net
     a: u32,
+    /// the lowest bit of the part linked in `a`
     a_lsb: u32,
+    /// the second net
     b: u32,
+    /// the lowest bit of the part linked in `b`
     b_lsb: u32,
+    /// the width of the linked parts
     w: u32,
+    /// a tranif's control: (expression, scope, conducts when 1)
     ctl: Option<(Expr, usize, bool)>,
 }
 
 /// A parameter value given by an override.
 #[derive(Clone, Debug)]
 pub(crate) enum PVal {
+    /// an integral value
     Int(Const),
     /// the value of a string literal (or a concatenation of them, or a parameter with one)
     Str(Const),
     /// an empty positional override (`#( , 4)`): the parameter keeps its default
     Default,
+    /// a real value
     Real(f64),
+    /// a type (a type parameter's)
     Type(Rc<resolve::Resolved>),
     /// the value of an unpacked array parameter: its memory words
     Array(Rc<Vec<u64>>),
 }
 
+/// A scope: a module instance, generate block, named block, subroutine, class, package.
 pub(crate) struct Scope<'a> {
+    /// its hierarchical path
     pub name: String,
+    /// the enclosing scope
     pub parent: Option<usize>,
+    /// the names declared here
     pub syms: HashMap<String, Sym>,
     /// the typedefs declared here (`Compiler::resolve_dt`)
     pub typedefs: HashMap<String, Rc<ferrooxide_front::ast::Typedef>>,
+    /// the named sub-scopes (instances, blocks)
     pub children: HashMap<String, usize>,
+    /// the functions and tasks declared here
     pub funcs: HashMap<String, &'a SubroutineDecl>,
     /// declared [msb:lsb] of parameters with a range (for bit and part selects)
     pub param_ranges: HashMap<String, (i64, i64)>,
@@ -119,9 +138,11 @@ pub(crate) struct Scope<'a> {
     /// parameters whose value is `$` (unbounded, IEEE 1800-2017 6.20.2): x as a number,
     /// `$` in cycle ranges, true for $isunbounded
     pub unbounded_params: HashSet<String>,
+    /// the preprocessed file of the declaring module
     pub file: String,
     /// time unit and precision of the enclosing module (powers of ten of seconds)
     pub tunit: i32,
+    /// (see `tunit`)
     pub tprec: i32,
     /// `default_nettype of the module (None: wire)
     pub nettype: Option<String>,
@@ -151,59 +172,93 @@ impl Scope<'_> {
     }
 }
 
+/// A unit of code to compile once elaboration is done.
 enum Job<'a> {
+    /// a procedural block
     Proc {
+        /// its kind
         kind: ProcKind,
+        /// its body
         body: &'a Stmt,
+        /// its scope
         scope: usize,
+        /// where it is
         line: Loc,
     },
+    /// a continuous assignment
     Assign {
+        /// the target
         lhs: Expr,
+        /// the value
         rhs: Expr,
+        /// its delay
         delay: Option<Expr>,
+        /// its scope
         scope: usize,
+        /// where it is
         line: Loc,
     },
     /// a concurrent assertion
     Assert {
+        /// the assertion
         a: &'a ConcAssert,
+        /// its scope
         scope: usize,
     },
     /// a variable initializer that is not a constant (a queue's): assigned once at time 0
     Init {
+        /// the variable
         lhs: Expr,
+        /// the value
         rhs: Expr,
+        /// its scope
         scope: usize,
+        /// where it is
         line: Loc,
     },
     /// child input port driven by a parent expression
     PortIn {
+        /// the child's port signal
         child_sig: u32,
+        /// the parent's expression
         expr: Expr,
+        /// the parent's scope
         scope: usize,
+        /// where it is
         line: Loc,
     },
     /// parent lvalue driven by a child output port
     PortOut {
+        /// the parent's target
         lhs: Expr,
+        /// the child's port signal
         child_sig: u32,
+        /// the parent's scope
         scope: usize,
+        /// where it is
         line: Loc,
     },
     /// an instance of a user-defined primitive: output, inputs (in the instantiating scope)
     Udp {
+        /// the primitive
         module: &'a Module,
+        /// its terminals
         terms: Vec<Expr>,
+        /// its delay
         delay: Option<Expr>,
+        /// the instantiating scope
         scope: usize,
+        /// where it is
         line: Loc,
     },
 }
 
+/// A process being compiled.
 #[derive(Default)]
 pub(crate) struct PState {
+    /// its id (`Program::procs`)
     pub proc: u32,
+    /// its code so far
     pub code: Vec<Instr>,
     /// loop stack: (break patches, continue patches)
     pub loops: Vec<(Vec<usize>, Vec<usize>)>,
@@ -220,8 +275,8 @@ pub(crate) struct PState {
     pub loop_autos: Vec<LoopAutos>,
 }
 
-/// A block with automatic variables compiled inside a loop (see `ProcBuild::loop_autos`).
-pub struct LoopAutos {
+/// A block with automatic variables compiled inside a loop (see `PState::loop_autos`).
+pub(crate) struct LoopAutos {
     /// the loop depth where the block is
     pub depth: usize,
     /// the variables' memory (start, length)
@@ -230,8 +285,11 @@ pub struct LoopAutos {
     pub evict: usize,
 }
 
+/// An instance of a function or task: its scope and the signals of its result and ports.
 pub(crate) struct FuncInst {
+    /// its scope
     pub scope: usize,
+    /// the signal of the function's result (None: a task or void function)
     pub ret: Option<u32>,
     /// (dir, signal) in declaration order
     pub ports: Vec<(Dir, u32)>,
@@ -243,6 +301,7 @@ pub(crate) struct FuncInst {
 
 /// A fork block whose branches are being compiled (`Code::forks`).
 pub(crate) struct ForkCtx {
+    /// the block statement (its address: an identity)
     pub st: *const Stmt,
     /// the scope the block is in
     pub sid: usize,
@@ -263,7 +322,9 @@ pub(crate) struct ForkCtx {
 pub(crate) struct SubReq<'a> {
     /// the process nesting level (pb.len()) it belongs to
     pub level: usize,
+    /// the function
     pub f: &'a SubroutineDecl,
+    /// its instance (`Subr::func_inst`)
     pub key: (usize, String),
     /// a call saves the function's variables too (automatic, or a constant function call),
     /// not only the temporaries
@@ -272,26 +333,41 @@ pub(crate) struct SubReq<'a> {
     pub calls: Vec<usize>,
     /// SaveFrame instructions to complete with the ranges
     pub saves: Vec<usize>,
+    /// the index of its first instruction, once placed
     pub entry: Option<usize>,
     /// memory allocated while compiling the body (block variables, temporaries)
     pub alloc: (u32, u32),
 }
 
+/// The compiler: elaborates the design and generates the program.
 pub struct Compiler<'a> {
+    /// the program being built
     pub prog: Program,
+    /// all scopes (index: scope id)
     pub(crate) scopes: Vec<Scope<'a>>,
+    /// the preprocessed file of the construct being compiled
     pub(crate) file: String,
+    /// where the construct being compiled is (for messages)
     pub(crate) line: Loc,
     /// simulation precision (power of ten of seconds): the smallest of all modules
     pub(crate) gprec: i32,
+    /// SystemVerilog or Verilog-2005 rules
     dialect: Dialect,
+    /// the hierarchy
     pub(crate) hier: Hier<'a>,
+    /// warnings and lint findings
     pub(crate) diag: Diag,
+    /// code generation
     pub(crate) code: Code<'a>,
+    /// functions and tasks
     pub(crate) subr: Subr<'a>,
+    /// nets
     pub(crate) nets: Nets,
+    /// facts about signals
     pub(crate) sigs: Sigs,
+    /// classes
     pub(crate) classes: class::Classes<'a>,
+    /// enum types
     pub(crate) enums: enums::Enums,
     /// the typedefs being resolved (scope, name): one that names itself is an error
     pub(crate) typedefs_resolving: Vec<(usize, String)>,
@@ -300,12 +376,14 @@ pub struct Compiler<'a> {
 /// The module hierarchy: modules, instance scopes, packages, defparams.
 #[derive(Default)]
 pub(crate) struct Hier<'a> {
+    /// the modules by name
     pub(crate) mods: HashMap<&'a str, &'a Module>,
     /// arrays of instances and interface port arrays: (scope, name) -> (left, right); the
     /// elements are the children `name[i]` of the scope
     pub(crate) inst_arrays: HashMap<(usize, String), (i64, i64)>,
     /// the module (or interface) of each instance scope
     pub(crate) scope_module: HashMap<usize, &'a Module>,
+    /// the top-level instances: name -> scope
     pub(crate) tops: HashMap<String, usize>,
     /// defparam overrides by full parameter path
     pub(crate) defparams: HashMap<String, PVal>,
@@ -314,8 +392,11 @@ pub(crate) struct Hier<'a> {
     /// parameters already evaluated (full paths), a defparam for one of them came too late,
     /// and whether this is the second elaboration
     pub(crate) params_done: HashSet<String>,
+    /// (see `params_done`)
     pub(crate) late_defparam: bool,
+    /// (see `params_done`)
     pub(crate) restarted: bool,
+    /// the names of the top-level modules (a defparam path may start with one)
     pub(crate) top_names: HashSet<String>,
     /// package (and `$unit`) scopes by name
     pub(crate) pkg_scopes: HashMap<String, usize>,
@@ -326,6 +407,7 @@ pub(crate) struct Hier<'a> {
 /// Warnings and lint findings.
 #[derive(Default)]
 pub(crate) struct Diag {
+    /// warnings, in order
     pub(crate) warnings: Vec<String>,
     /// messages of elaboration system tasks, printed when elaboration is done
     pub(crate) elab_msgs: Vec<String>,
@@ -335,14 +417,18 @@ pub(crate) struct Diag {
     pub(crate) elab_fatal: bool,
     /// lint findings (only collected with `lint_enabled`)
     pub(crate) lint: Vec<String>,
+    /// the lint findings reported (each once)
     pub(crate) lint_seen: HashSet<String>,
+    /// collect lint findings
     pub(crate) lint_enabled: bool,
+    /// warnings given once only, reported already
     pub(crate) warned: HashSet<String>,
 }
 
 /// Code generation: jobs, processes, temporaries, constants, blocks, time-0 events.
 #[derive(Default)]
 pub(crate) struct Code<'a> {
+    /// the jobs to compile
     pub(crate) jobs: Vec<Job<'a>>,
     /// initializers of static properties of parameterized classes: compiled only if the
     /// class (a specialization, or the default one) is used
@@ -359,9 +445,13 @@ pub(crate) struct Code<'a> {
     pub(crate) forks: Vec<ForkCtx>,
     /// the process of static variable initializers (`Job::Init`) is open
     pub(crate) init_open: bool,
+    /// constants in memory: value -> slot
     pub(crate) consts: HashMap<Const, u32>,
+    /// the processes being compiled (nested: a fork's branches, a function's subroutine)
     pub(crate) pb: Vec<PState>,
+    /// the top of the scratch region in use
     pub(crate) scratch_top: u32,
+    /// `scratch_top` saved by the processes being compiled
     pub(crate) scratch_saved: Vec<u32>,
     /// texts interned at compile time -> handle (`Program::strings`)
     pub(crate) str_ids: HashMap<Vec<u8>, u64>,
@@ -390,6 +480,7 @@ pub(crate) struct Code<'a> {
     pub(crate) init_touch_net: Vec<u32>,
     /// the scope of the job being compiled, and per process the scope it was created in
     pub(crate) job_scope: usize,
+    /// (see `job_scope`)
     pub(crate) proc_scope: Vec<usize>,
     /// UDP name -> index of its runtime table
     pub(crate) udp_index: HashMap<String, u32>,
@@ -400,11 +491,13 @@ pub(crate) struct Code<'a> {
 /// Functions and tasks: instances, inlining, recursion.
 #[derive(Default)]
 pub(crate) struct Subr<'a> {
+    /// the instances of functions and tasks: (declaring scope, name) -> instance
     pub(crate) func_inst: HashMap<(usize, String), FuncInst>,
     /// per class: the function its objects' `randomize()` calls (`random.rs`)
     pub(crate) rand_methods: HashMap<u32, &'a SubroutineDecl>,
     /// the scopes of automatic subroutine instances (one per call): their declarations
     pub(crate) auto_scopes: HashMap<usize, &'a SubroutineDecl>,
+    /// the nesting depth of the calls being inlined
     pub(crate) call_depth: u32,
     /// functions being inlined: (definition scope, name, instance key)
     pub(crate) inline_stack: Vec<(usize, String, (usize, String))>,
@@ -471,6 +564,7 @@ pub(crate) struct Nets {
     pub(crate) drivers: HashMap<u32, Vec<u32>>,
     /// while compiling a driver of a multi-driven net: net -> this driver's signal
     pub(crate) redirect: HashMap<u32, u32>,
+    /// bidirectional connections (`tran`, inout ports connected to parts)
     pub(crate) links: Vec<Link>,
     /// drive strength of the continuous assignments being created
     pub(crate) cur_strength: Option<(u8, u8)>,
@@ -498,6 +592,7 @@ pub(crate) struct Sigs {
     pub(crate) automatic: HashSet<u32>,
     /// memory limit (words) and the error raised when a declaration exceeds it
     pub(crate) mem_limit_words: u64,
+    /// (see `mem_limit_words`)
     pub(crate) mem_error: Option<Error>,
     /// multi-dimensional arrays (stored flat): per dimension (lowest index, size, declared
     /// with a descending range)
@@ -563,6 +658,9 @@ pub fn compile_lint(modules: &[Module], tops: &[String], lint: bool) -> Result<(
     compile_dialect(modules, tops, lint, Dialect::default())
 }
 
+/// Compile modules into a program with the rules of `dialect` (`tops`: the top-level modules,
+/// empty: those nothing instantiates; `lint`: collect lint findings): (program, warnings, lint
+/// findings).
 pub fn compile_dialect(
     modules: &[Module],
     tops: &[String],
@@ -733,6 +831,7 @@ pub fn compile_dialect(
 }
 
 impl<'a> Compiler<'a> {
+    /// A compiler for `modules`, with nothing elaborated.
     fn new(modules: &'a [Module]) -> Self {
         let mut mods = HashMap::new();
         for m in modules {
@@ -773,6 +872,7 @@ impl<'a> Compiler<'a> {
     }
 
     // ------------------------------------------------------------------ utilities
+    /// An error at the current location.
     pub(crate) fn err<T>(&self, msg: impl Into<String>) -> R<T> {
         Err(Error::at(msg, self.line, &self.file))
     }
@@ -794,6 +894,7 @@ impl<'a> Compiler<'a> {
         self.line.at(&self.file)
     }
 
+    /// A warning at the current location.
     pub(crate) fn warn(&mut self, msg: impl Into<String>) {
         let m = format!("{}: warning: {}", self.loc(), msg.into());
         if self.diag.warned.insert(m.clone()) {
@@ -837,6 +938,7 @@ impl<'a> Compiler<'a> {
         }
     }
 
+    /// The slot of constant `c` in memory (one per value).
     pub(crate) fn const_slot(&mut self, c: &Const) -> u32 {
         let key = Const { signed: false, ..c.clone() };
         if let Some(&s) = self.code.consts.get(&key) {
@@ -852,6 +954,7 @@ impl<'a> Compiler<'a> {
         s
     }
 
+    /// The constant at `slot` (`w` bits).
     pub(crate) fn read_const(&self, slot: u32, w: u32, signed: bool) -> Const {
         let n = rt::nw(w);
         let s = slot as usize;
@@ -933,6 +1036,7 @@ impl<'a> Compiler<'a> {
         id
     }
 
+    /// A new scope; returns its id.
     pub(crate) fn new_scope(&mut self, name: String, parent: Option<usize>, file: String) -> usize {
         self.scopes.push(Scope {
             name,
@@ -983,6 +1087,7 @@ impl<'a> Compiler<'a> {
         }
     }
 
+    /// Make signal `s` a real (64 bits, f64).
     pub(crate) fn mark_real(&mut self, s: u32) {
         let info = &mut self.prog.signals[s as usize];
         info.real = true;
@@ -1026,6 +1131,7 @@ impl<'a> Compiler<'a> {
         }
     }
 
+    /// What `name` stands for in scope `sid` or the scopes around it (also `P::x`, imports).
     pub(crate) fn lookup(&self, name: &str, mut sid: usize) -> Option<Sym> {
         if let Some((p, n)) = name.split_once("::") {
             // `pkg::name`: in the package's scope only; `$flat:pkg::name` and the like name
@@ -1055,6 +1161,7 @@ impl<'a> Compiler<'a> {
         }
     }
 
+    /// The function or task `name` visible from scope `sid`, and its declaring scope.
     pub(crate) fn lookup_func(&self, name: &str, mut sid: usize) -> Option<(&'a SubroutineDecl, usize)> {
         // `P::f` (called without parentheses): of package P
         if let Some((p, n)) = name.split_once("::") {
@@ -1116,6 +1223,7 @@ impl<'a> Compiler<'a> {
         Some(out)
     }
 
+    /// The scope a hierarchical path names, searched from `sid` upwards.
     pub(crate) fn hier_scope(&self, parts: &[String], sid: usize) -> Option<usize> {
         if parts.is_empty() {
             return Some(sid);
@@ -1180,11 +1288,13 @@ impl<'a> Compiler<'a> {
         s
     }
 
+    /// The facts of signal `id`.
     pub(crate) fn sig(&self, id: u32) -> &SignalInfo {
         &self.prog.signals[id as usize]
     }
 
     // ------------------------------------------------------------------ constant evaluation
+    /// The value of a constant expression.
     pub(crate) fn const_eval(&mut self, e: &Expr, sid: usize) -> R<Const> {
         if let ExprKind::Num(n) = &e.kind {
             return Const::from_number(n).or_else(|m| self.err(m));
@@ -1310,6 +1420,7 @@ impl<'a> Compiler<'a> {
         Ok(self.const_eval(e, sid)?.to_i64())
     }
 
+    /// The value of a constant expression as an integer (an error for x/z bits).
     pub(crate) fn const_int(&mut self, e: &Expr, sid: usize) -> R<i64> {
         let c = self.const_eval(e, sid)?;
         match c.to_i64() {

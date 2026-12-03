@@ -18,16 +18,22 @@ use crate::types::{DynKind, Elem, Leaf, Type};
 use crate::*;
 use ferrooxide_rt::{HeapOp, OrderOp, StoreMode};
 
+/// The array reduction methods.
 pub(crate) const REDUCE: &[&str] = &["sum", "product", "and", "or", "xor"];
+/// The array locator methods.
 pub(crate) const LOCATE: &[&str] =
     &["find", "find_index", "find_first", "find_first_index", "find_last", "find_last_index", "min", "max", "unique", "unique_index"];
+/// The array ordering methods.
 pub(crate) const ORDER: &[&str] = &["sort", "rsort", "reverse", "shuffle"];
 
 /// An array method call: the array, the method and its `with` expression (with the depth
 /// that names its iterator).
 pub(crate) struct ArrMethod<'e> {
+    /// the array
     pub arr: Expr,
+    /// the method
     pub m: String,
+    /// the `with` expression and the depth of its iterator
     pub with: Option<(&'e Expr, usize)>,
 }
 
@@ -35,9 +41,13 @@ pub(crate) struct ArrMethod<'e> {
 /// handles: `n` elements, declared with a descending range (`desc`).
 #[derive(Clone, Copy)]
 pub(crate) struct FixedArr {
+    /// the array
     pub sig: u32,
+    /// the number of elements
     pub n: u32,
+    /// declared with a descending range
     pub desc: bool,
+    /// the element type
     pub elem: Elem,
 }
 
@@ -207,10 +217,12 @@ impl<'a> Compiler<'a> {
         Ok(())
     }
 
+    /// The run-time type of a queue or dynamic array.
     fn heap_ty(&self, a: &DynArr) -> rt::HeapTy {
         Self::heap_ty_of(a.elem, a.kind)
     }
 
+    /// The run-time type of an array of `elem` elements of kind `kind`.
     pub(crate) fn heap_ty_of(elem: Elem, kind: DynKind) -> rt::HeapTy {
         let ek = match elem.leaf {
             Leaf::Bits => rt::ElemKind::Vec,
@@ -232,6 +244,7 @@ impl<'a> Compiler<'a> {
         d
     }
 
+    /// Append the value at slot `v` to queue `q`.
     fn push(&mut self, q: u32, v: u32, elem: Elem) {
         let t = Self::heap_ty_of(elem, DynKind::Queue(0));
         self.emit(Instr::Heap { op: HeapOp::PushBack, d: NONE, a: q, b: NONE, c: v, w: elem.w, t, at: 0 });
@@ -560,6 +573,7 @@ impl<'a> Compiler<'a> {
         }
     }
 
+    /// Free the temporary queue `q`.
     fn free_queue(&mut self, q: u32, elem: Elem) {
         let t = Self::heap_ty_of(elem, DynKind::Queue(0));
         self.emit(Instr::Heap { op: HeapOp::Free, d: NONE, a: q, b: NONE, c: NONE, w: elem.w, t, at: 0 });

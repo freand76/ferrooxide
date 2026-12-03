@@ -18,11 +18,14 @@ const MAX_STATES: usize = 1 << 16;
 /// A sequence being built: its automaton and whether it matches the empty sequence.
 #[derive(Clone)]
 struct Frag {
+    /// its automaton
     nfa: Nfa,
+    /// it matches the empty sequence
     empty: bool,
 }
 
 impl Frag {
+    /// The number of states.
     fn n(&self) -> u32 {
         self.nfa.accept.len() as u32
     }
@@ -206,10 +209,13 @@ fn and_cond(a: &[Lit], b: &[Lit]) -> Option<Vec<Lit>> {
 /// An assertion being compiled: its leaves (on sampled values) and automata.
 #[derive(Default)]
 struct Build {
+    /// the boolean leaves, evaluated at each tick
     leaves: Vec<Expr>,
+    /// the index of each leaf by its text (one leaf per distinct expression)
     keys: HashMap<String, u32>,
     /// `$past` registers shifted at each tick: (value, registers newest first)
     pasts: Vec<(Expr, Vec<String>)>,
+    /// the assertion as the simulator steps it
     def: AssertDef,
     /// the assertion reads `$future` values: each tick evaluates the attempt of the tick
     /// before, signals reading their values of one tick ago (1) and `$future` the current
@@ -375,10 +381,12 @@ impl<'a> Compiler<'a> {
         Ok(b.def.props.len() as u32 - 1)
     }
 
+    /// "`what` is not supported" at the current location.
     pub(crate) fn unsupported<T>(&self, what: &str) -> R<T> {
         self.err(format!("{what} is not supported"))
     }
 
+    /// Add a sequence's automaton to the assertion; its index.
     fn add_nfa(&mut self, f: Frag, b: &mut Build) -> R<u32> {
         let total: usize = b.def.nfas.iter().map(|n| n.states()).sum::<usize>() + f.nfa.states();
         if total > MAX_STATES {
@@ -428,6 +436,7 @@ impl<'a> Compiler<'a> {
         Ok(Frag::concat(&r, &tail).prune())
     }
 
+    /// Fail when an automaton grows past `MAX_STATES`.
     fn check_size(&self, f: &Frag) -> R<()> {
         if f.nfa.states() > MAX_STATES {
             return self.err("this property is too large (its automata have too many states)");
@@ -623,6 +632,7 @@ impl<'a> Compiler<'a> {
         Ok(Some(self.sampled_plain(x, sid)?))
     }
 
+    /// An expression on sampled values: names and selects of signals read their sampled copies.
     fn sampled_plain(&mut self, e: &Expr, sid: usize) -> R<Expr> {
         let sym = match &e.kind {
             ExprKind::Ident(n) => self.lookup(n, sid),

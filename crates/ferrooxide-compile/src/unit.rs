@@ -16,7 +16,8 @@ impl<'a> Compiler<'a> {
     /// A call of `f` (declared in scope `fs_def`) through its shared subroutine, if it gets
     /// one: a method, or a recursive or deeply nested call, of a function whose body cannot
     /// wait or start processes other than join_none fork branches; or a call of a class
-    /// method task whose body can wait and fork but not start other processes. None: the call is compiled as before.
+    /// method task whose body can wait and fork but not start other processes. None: the call is
+    /// compiled as before.
     pub(crate) fn unit_call(
         &mut self,
         f: &'a SubroutineDecl,
@@ -185,6 +186,8 @@ impl<'a> Compiler<'a> {
         Ok(true)
     }
 
+    /// Compile the statements of a shared subroutine's body (`ret`: its result, `this_sig`: its
+    /// `this`).
     fn unit_stmts(&mut self, f: &'a SubroutineDecl, fs_def: usize, fscope: usize, ret: Option<u32>, this_sig: Option<u32>) -> R<()> {
         // an automatic function's queue result starts empty on each call
         if let (true, Some(r)) = (f.automatic, ret) {
@@ -206,7 +209,8 @@ impl<'a> Compiler<'a> {
 }
 
 /// A statement that a shared subroutine can hold: no timing (except in a task), fork
-/// (except in a task, or join_none), `disable` (except `disable fork`), procedural continuous assignment, deferred assertion, or system task that
+/// (except in a task, or join_none), `disable` (except `disable fork`), procedural continuous
+/// assignment, deferred assertion, or system task that
 /// starts a process or stops.
 fn unit_stmt(st: &Stmt, task: bool) -> bool {
     let u = |s: &Stmt| unit_stmt(s, task);

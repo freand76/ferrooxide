@@ -13,8 +13,11 @@ use rt::ObjOp;
 
 /// A class of the design (`Program::classes` has the same index).
 pub(crate) struct ClassInfo<'a> {
+    /// its name (a specialization's has its parameter values)
     pub name: String,
+    /// its declaration
     pub decl: &'a ClassDecl,
+    /// its base class
     pub base: Option<u32>,
     /// the interface classes it implements (of an interface class: extends)
     pub ifaces: Vec<u32>,
@@ -24,12 +27,16 @@ pub(crate) struct ClassInfo<'a> {
     pub props: Vec<Prop>,
     /// property initializers run in this scope, `this` being `init_this`
     pub init_scope: usize,
+    /// (see `init_scope`)
     pub init_this: u32,
 }
 
+/// A property of a class.
 #[derive(Clone)]
 pub(crate) struct Prop {
+    /// its name
     pub name: String,
+    /// its bit offset in the object
     pub off: u32,
     /// the type (of an element, for an array)
     pub ty: Type,
@@ -56,8 +63,10 @@ impl Prop {
     }
 }
 
+/// The classes of the design.
 #[derive(Default)]
 pub(crate) struct Classes<'a> {
+    /// all classes (index: class id)
     pub list: Vec<ClassInfo<'a>>,
     /// (declaring scope, name) -> class
     pub by_name: HashMap<(usize, String), u32>,
@@ -66,6 +75,7 @@ pub(crate) struct Classes<'a> {
     /// specializations of parameterized classes: (class, parameter values) -> class, by
     /// the values as written and as evaluated in the class
     pub specs: HashMap<String, u32>,
+    /// a counter for the names of specializations
     pub spec_count: u32,
     /// the scope declaring each class
     pub decl_scope: HashMap<u32, usize>,
@@ -270,6 +280,7 @@ impl<'a> Compiler<'a> {
         Ok(true)
     }
 
+    /// Declare class `c` with id `id` in scope `sid` (its method scope `scope`).
     fn declare_class_here(&mut self, c: &'a ClassDecl, sid: usize, name: &str, id: u32, scope: usize) -> R<()> {
         self.line = c.line;
         let path = format!("{}.{name}", self.scopes[sid].name);
@@ -896,6 +907,7 @@ impl<'a> Compiler<'a> {
         }
     }
 
+    /// The class `name` visible from scope `sid` (also through imports and `P::C`).
     pub(crate) fn find_class(&self, name: &str, sid: usize) -> Option<u32> {
         let c = self.find_class_here(name, sid)?;
         // (a use of a parameterized class as declared: outside its own body)
@@ -918,6 +930,7 @@ impl<'a> Compiler<'a> {
         Some(self.class_scope(c)).filter(|&s| s != UNDECLARED)
     }
 
+    /// The class `name` declared in scope `sid` or the scopes around it.
     fn find_class_here(&self, name: &str, sid: usize) -> Option<u32> {
         let c = self.find_class_named(name, sid);
         // a typedef naming a class (`typedef C #(..) T;`; not again while looking for one:
@@ -930,6 +943,7 @@ impl<'a> Compiler<'a> {
         c
     }
 
+    /// The class declared as `name` in scope `sid` or the scopes around it (no imports).
     fn find_class_named(&self, name: &str, mut sid: usize) -> Option<u32> {
         if let Some(i) = name.strip_prefix("virtual ") {
             return self.classes.vifs.get(i).copied();
@@ -2352,7 +2366,9 @@ impl<'a> Compiler<'a> {
 /// as an output argument's.
 #[derive(Clone, Copy)]
 pub(crate) enum PropRhs<'e> {
+    /// an expression
     Expr(&'e Expr),
+    /// a computed value: (slot, width)
     Slot(u32, u32),
 }
 

@@ -5,14 +5,19 @@ use std::io::{BufRead, IsTerminal};
 use std::path::PathBuf;
 use std::sync::{Condvar, Mutex};
 
+/// The prompt of the interactive mode.
 const PROMPT: &str = "fx> ";
 
+/// Console input: a line editor on a terminal, plain lines otherwise.
 pub struct Console {
+    /// the line editor (None: not a terminal)
     ed: Option<rustyline::DefaultEditor>,
+    /// the history file
     history: Option<PathBuf>,
 }
 
 impl Console {
+    /// A console reading stdin.
     pub fn new() -> Console {
         if !std::io::stdin().is_terminal() || !std::io::stdout().is_terminal() {
             return Console { ed: None, history: None };
@@ -79,6 +84,7 @@ pub fn wait_ready() {
 /// reads a line, on the console thread; an exit meanwhile would leave the terminal raw).
 static TERMINAL: Mutex<Option<libc::termios>> = Mutex::new(None);
 
+/// Remember the terminal settings (`restore_terminal`).
 fn save_terminal() {
     let mut t: libc::termios = unsafe { std::mem::zeroed() };
     if unsafe { libc::tcgetattr(0, &mut t) } == 0 {

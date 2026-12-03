@@ -19,29 +19,46 @@ use std::net::{TcpListener, TcpStream};
 use std::sync::{mpsc, Mutex, Once};
 use std::time::{Duration, Instant};
 
+/// An input of the server's event loop.
 enum In {
+    /// a client connected (client number)
     Connected(u32, TcpStream),
+    /// a message from a client
     Msg(u32, String),
+    /// a client's connection closed
     Closed(u32),
+    /// a line typed on the console
     Console(String),
+    /// the console input ended
     ConsoleEof,
 }
 
+/// What the simulation is doing.
 #[derive(Clone, Copy, PartialEq)]
 enum Status {
+    /// waiting for a command
     Paused,
+    /// running, to this time (None: to the end)
     Running(Option<u64>),
+    /// `$finish` was called or nothing is left to simulate
     Finished,
 }
 
+/// A signal the client can see (an item).
 struct Item {
+    /// its signal
     sig: u32,
+    /// its width
     width: u32,
+    /// its declared lsb
     lsb: i64,
 }
 
+/// The CDSP server: one client at a time, the simulation and the value history.
 struct Server {
+    /// the simulation
     ses: Session,
+    /// what the simulation is doing
     status: Status,
     /// femtoseconds per tick
     fs_per_tick: u128,
@@ -51,12 +68,15 @@ struct Server {
     items: BTreeMap<String, Item>,
     /// reference name -> designated items
     refs: HashMap<String, Vec<String>>,
+    /// the connected client: (number, connection)
     out: Option<(u32, TcpStream)>,
+    /// the client was told the value history is full
     warned_full: bool,
     /// time steps per `advance_steps` call while running
     chunk: u64,
 }
 
+/// The commands the server handles.
 const COMMANDS: &[&str] = &[
     "list_scopes",
     "list_items",
@@ -74,6 +94,7 @@ fn base64(bytes: &[u8]) -> String {
     s
 }
 
+/// Append the base64 text of `bytes` to `s`.
 fn base64_into(bytes: &[u8], s: &mut String) {
     const T: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
     s.reserve(bytes.len().div_ceil(3) * 4);
@@ -86,6 +107,7 @@ fn base64_into(bytes: &[u8], s: &mut String) {
     }
 }
 
+/// The parent scope of a scope or item id (ids are space-separated paths).
 fn parent(id: &str) -> &str {
     id.rfind(' ').map_or("", |i| &id[..i])
 }
@@ -133,6 +155,7 @@ impl Server {
         self.send(json!({"type": "event", "event": "simulation_paused", "time": t, "cause": "until_time"}));
     }
 
+    /// A server for session `ses` (paused at time 0).
     fn new(ses: Session) -> Server {
         let sim = &ses.sim;
         let fs_per_tick = 10u128.pow((15 + sim.precision()).clamp(0, 30) as u32);
@@ -155,6 +178,7 @@ impl Server {
         Server { ses, status: Status::Paused, fs_per_tick, scopes, items, refs: HashMap::new(), out: None, warned_full: false, chunk: 64 }
     }
 
+    /// A time in ticks as "s.fs" (seconds and femtoseconds).
     fn time_str(&self, ticks: u64) -> String {
         let fs = ticks as u128 * self.fs_per_tick;
         format!("{}.{:015}", fs / 1_000_000_000_000_000, fs % 1_000_000_000_000_000)
@@ -171,10 +195,12 @@ impl Server {
         Some(((s * 1_000_000_000_000_000 + fs) / self.fs_per_tick).min(u64::MAX as u128) as u64)
     }
 
+    /// Send a message to the client.
     fn send(&mut self, v: Value) {
         self.send_text(serde_json::to_string(&v).unwrap());
     }
 
+    /// Send a message text (NUL-terminated) to the client; a failed write drops the client.
     fn send_text(&mut self, mut text: String) {
         if let Some((_, s)) = &mut self.out {
             text.push('\0');
@@ -184,16 +210,19 @@ impl Server {
         }
     }
 
+    /// Send an error message.
     fn error(&mut self, error: &str, message: String) {
         self.send(json!({"type": "error", "error": error, "message": message}));
     }
 
+    /// The description of a scope (a module, without source information).
     fn scope_desc() -> Value {
         json!({"type": "module",
                "definition": {"src": null, "name": null, "attributes": {}},
                "instantiation": {"src": null, "attributes": {}}})
     }
 
+    /// Handle a message from the client.
     fn handle(&mut self, text: &str) {
         let m: Value = match serde_json::from_str(text) {
             Ok(m) => m,
@@ -213,6 +242,7 @@ impl Server {
         }
     }
 
+    /// Handle a command.
     fn command(&mut self, m: &Value) {
         let cmd = m["command"].as_str().unwrap_or("");
         match cmd {
@@ -299,6 +329,7 @@ impl Server {
         }
     }
 
+    /// `query_interval`: the values of the referenced items over a time interval, from the history.
     fn query_interval(&mut self, m: &Value) {
         let (Some(b), Some(e)) = (self.parse_time(&m["interval"][0]), self.parse_time(&m["interval"][1])) else {
             return self.error("invalid_args", format!("bad interval {}", m["interval"]));
@@ -436,6 +467,7 @@ impl Server {
     }
 }
 
+/// Read NUL-terminated messages from a client's connection into the event loop.
 fn reader(mut s: TcpStream, tx: mpsc::Sender<In>, msg: impl Fn(String) -> In, closed: In) {
     let mut buf = Vec::new();
     let mut chunk = [0u8; 1 << 16];
@@ -458,6 +490,7 @@ fn reader(mut s: TcpStream, tx: mpsc::Sender<In>, msg: impl Fn(String) -> In, cl
 
 /// Console lines go to the current server (one stdin reader for all restarts).
 static CONSOLE: Mutex<Option<mpsc::Sender<In>>> = Mutex::new(None);
+/// (see `CONSOLE`)
 static CONSOLE_READER: Once = Once::new();
 
 /// Close the client's connection.
@@ -467,6 +500,7 @@ fn close_client(srv: &mut Server) {
     }
 }
 
+/// Send console lines to the event loop `tx` (one reader thread for all servers).
 fn console_input(tx: mpsc::Sender<In>) {
     *CONSOLE.lock().unwrap() = Some(tx);
     CONSOLE_READER.call_once(|| {

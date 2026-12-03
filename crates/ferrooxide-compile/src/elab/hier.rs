@@ -83,6 +83,7 @@ impl<'a> Compiler<'a> {
         self.prog.start_order = order;
     }
 
+    /// Elaborate an instance of module `m` named `name` under scope `parent`.
     pub(crate) fn instantiate(
         &mut self,
         m: &'a Module,
@@ -389,6 +390,7 @@ impl<'a> Compiler<'a> {
         }
     }
 
+    /// Queue a job for code generation.
     pub(crate) fn push_job(&mut self, j: Job<'a>) {
         if let (Some(st), Job::Assign { .. }) = (self.nets.cur_strength, &j) {
             self.code.job_strength.insert(self.code.jobs.len(), st);

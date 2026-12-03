@@ -26,9 +26,13 @@ const KEY_STEPS: &[&str] = &["first", "last", "next", "prev"];
 /// `Instr::Assoc`: `slot` holds its handle.
 #[derive(Clone, Copy)]
 pub(crate) struct DynArr {
+    /// the slot of its handle
     pub slot: u32,
+    /// its kind
     pub kind: DynKind,
+    /// its element type
     pub elem: Elem,
+    /// where its handle lives
     home: DynHome,
 }
 
@@ -39,13 +43,17 @@ enum DynHome {
     Sig(u32),
     /// the property at bit `off` of the object whose handle is in slot `h`
     Prop {
+        /// the slot of the object's handle
         h: u32,
+        /// the property's bit offset
         off: u32,
     },
     /// a temporary copy of a fixed-size array (`arrmeth.rs`) whose leftmost element has
     /// index `left`, the indexes descending to the right (`desc`)
     Temp {
+        /// the index of the leftmost element
         left: i64,
+        /// the indexes descend to the right
         desc: bool,
     },
     /// an element of another array: `Sigs::outers[i]` (that array and the slot of the
@@ -204,6 +212,7 @@ impl<'a> Compiler<'a> {
     }
 
     #[allow(clippy::too_many_arguments)] // the operands of one instruction
+    /// Emit a heap operation on an array of kind `kind` with `elem` elements.
     fn heap_op_t(&mut self, op: HeapOp, d: u32, a: u32, b: u32, c: u32, elem: Elem, kind: DynKind) {
         let ek = match elem.leaf {
             Leaf::Bits => rt::ElemKind::Vec,
@@ -345,6 +354,7 @@ impl<'a> Compiler<'a> {
     }
 
     #[allow(clippy::too_many_arguments)] // the operands of one instruction
+    /// Emit an operation on an associative array with keys of kind `key`.
     fn assoc_op(&mut self, op: AssocOp, d: u32, a: u32, b: u32, c: u32, elem: Elem, key: KeyKind) {
         self.emit(Instr::Assoc { op, d, a, b, c, w: elem.w, key, x: elem.x() });
     }
@@ -365,6 +375,7 @@ impl<'a> Compiler<'a> {
         }
     }
 
+    /// The width of a key of kind `key` (a string key: its handle).
     fn key_width(key: KeyKind) -> u32 {
         match key {
             KeyKind::Str => 64,
@@ -476,6 +487,7 @@ impl<'a> Compiler<'a> {
         self.at(e.line, |c| c.dyn_value_here(e, sid))
     }
 
+    /// (`dyn_value`, at the expression's location)
     fn dyn_value_here(&mut self, e: &Expr, sid: usize) -> R<Option<(u32, Type)>> {
         if let Some(am) = self.arr_method(e, sid)? {
             if crate::arrmeth::REDUCE.contains(&am.m.as_str()) {

@@ -10,6 +10,7 @@ mod repl;
 mod session;
 mod console;
 
+/// The usage text (`-h`).
 const USAGE: &str = "usage: ferrooxide [options] <files...> [+plusarg...]
 options:
   -s <top>          top-level module (may be repeated; default: all uninstantiated modules)

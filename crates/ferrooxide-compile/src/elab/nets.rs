@@ -92,6 +92,7 @@ impl<'a> Compiler<'a> {
         true
     }
 
+    /// Instantiate a gate primitive.
     pub(crate) fn gate(&mut self, kind: &str, terms: &[Expr], sid: usize, line: Loc) -> R<()> {
         if terms.len() < 2 && !matches!(kind, "pullup" | "pulldown") {
             return self.err("gate needs at least two terminals");

@@ -19,3 +19,10 @@ debug = 1
 inherits = "release"
 lto = "fat"
 codegen-units = 1
+
+# every item carries a doc comment (PLAN.md, documentation step)
+[workspace.lints.rust]
+missing_docs = "warn"
+
+[workspace.lints.clippy]
+missing_docs_in_private_items = "warn"

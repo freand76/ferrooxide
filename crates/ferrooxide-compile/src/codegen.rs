@@ -3,6 +3,7 @@
 use crate::*;
 
 impl<'a> Compiler<'a> {
+    /// Append an instruction to the current process; its index.
     pub(crate) fn emit(&mut self, mut i: Instr) -> usize {
         // a store into a 2-state variable: x/z bits of the value become 0 first
         if let Instr::Store { t, s, mode } = i {
@@ -84,10 +85,12 @@ impl<'a> Compiler<'a> {
         c.len() - 1
     }
 
+    /// The index of the next instruction of the current process.
     pub(crate) fn here(&self) -> u32 {
         self.code.pb.last().unwrap().code.len() as u32
     }
 
+    /// Point the jump at `at` to `to`.
     pub(crate) fn patch(&mut self, at: usize, to: u32) {
         match &mut self.code.pb.last_mut().unwrap().code[at] {
             Instr::Jmp { to: t } | Instr::Jz { to: t, .. } => *t = to,
@@ -174,6 +177,7 @@ impl<'a> Compiler<'a> {
         self.code.pb.pop().unwrap()
     }
 
+    /// Open a new process; its id.
     pub(crate) fn begin_proc(&mut self, name: String, class: ProcClass) -> u32 {
         let id = self.prog.procs.len() as u32;
         self.code.proc_scope.push(self.code.job_scope);
@@ -185,6 +189,7 @@ impl<'a> Compiler<'a> {
         id
     }
 
+    /// Close the current process.
     pub(crate) fn end_proc(&mut self) {
         let (level, saved, bases, forks) = (self.code.pb.len(), self.code.scratch_saved.len(), self.subr.proc_base.len(), self.code.forks.len());
         if let Err(e) = self.finish_subs() {
@@ -233,6 +238,7 @@ impl<'a> Compiler<'a> {
         Some(i)
     }
 
+    /// Close the named block opened by `open_block` (its registry entry `i`).
     pub(crate) fn close_block(&mut self, i: Option<usize>) {
         if let Some(i) = i {
             self.code.block_reg[i].1.end = self.here();
@@ -480,6 +486,8 @@ impl<'a> Compiler<'a> {
         Ok(Some(ExprKind::Ident(n).into()))
     }
 
+    /// The element assignments of an assignment of a whole unpacked array: (target element, value),
+    /// None when `lhs` is no fixed-size array.
     pub(crate) fn array_pairs(&mut self, lhs: &Expr, rhs: &Expr, sid: usize) -> R<Option<Vec<(Expr, Expr)>>> {
         let Some(ArrayElems { sig: ls, width: lw, shape: lshape, elems: li }) = self.any_array_elems(lhs, sid)? else { return Ok(None) };
         if let ExprKind::Pattern(None, items) = &rhs.kind {
@@ -532,6 +540,7 @@ impl<'a> Compiler<'a> {
         Ok(Some(li.into_iter().zip(ri).collect()))
     }
 
+    /// The signal a store to `s` goes to: the current driver's of a net with several drivers.
     pub(crate) fn redir(&mut self, s: u32) -> u32 {
         let c = self.canon(s);
         let Some(&d) = self.nets.redirect.get(&c) else { return s };
@@ -571,6 +580,7 @@ impl<'a> Compiler<'a> {
         }
     }
 
+    /// The signals a job writes.
     pub(crate) fn job_targets(&self, job: &Job) -> Vec<u32> {
         let mut v = Vec::new();
         match job {
@@ -620,6 +630,7 @@ impl<'a> Compiler<'a> {
         }
     }
 
+    /// Compile all jobs into processes.
     pub(crate) fn codegen_jobs(&mut self) -> R<()> {
         let mut jobs = std::mem::take(&mut self.code.jobs);
         for j in &mut jobs {
@@ -921,6 +932,7 @@ impl<'a> Compiler<'a> {
         self.code.init_open = false;
     }
 
+    /// Compile one job.
     pub(crate) fn codegen_job(&mut self, job: &Job<'a>) -> R<()> {
         // (only initial / always blocks start in scope order; continuous assignments and
         // port connections keep theirs)

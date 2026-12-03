@@ -8,3 +8,6 @@ repository.workspace = true
 [dependencies]
 ferrooxide-front = { path = "../ferrooxide-front" }
 ferrooxide-rt = { path = "../ferrooxide-rt" }
+
+[lints]
+workspace = true
