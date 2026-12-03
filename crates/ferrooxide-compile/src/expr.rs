@@ -2348,7 +2348,10 @@ impl<'a> Compiler<'a> {
             };
             return self.sub_call(f, key, this, args, &dflt, sid, fresh, want_array, None);
         }
-        let kname = if f.automatic {
+        // (a constant function call, also of an automatic function, reuses one instance:
+        // its code runs once and every call starts afresh)
+        let elab = self.code.pb.last().is_none_or(|p| p.proc == NONE);
+        let kname = if f.automatic && !elab {
             self.subr.auto_count += 1;
             format!("{}#{}", f.name, self.subr.auto_count)
         } else if fresh {

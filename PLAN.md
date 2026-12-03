@@ -30,8 +30,8 @@ Keep UVM possible: class features per specialization and for classes declared la
 wait machinery must not assume static targets (A3).
 
 1. **sv-tests by tests won**:
-   - tnoc: a virtual interface with parameter values (`virtual X #(..)`) elaborates, then
-     codegen runs out of memory.
+   - tnoc elaborates in ~23 s / 1.5 GB: constant function calls in typedef widths are
+     compiled and run again at every use of the type (cache constant calls).
    - randomization (~15): `rand_mode`, `constraint_mode`, `randomize(null)`, `disable
      soft`, whole-array constraints, constraints on members of rand objects (18.5.9), rand
      struct members.
@@ -44,7 +44,16 @@ wait machinery must not assume static targets (A3).
 2. **Known bugs**: 2-state members of 4-state unpacked structs (also in properties) start
    at 0 and drop x/z; part-select other than `[w-1:0]` of a vector class property member
    (`s.i[3:0] = 'x` keeps x); bit selects of elements of an array property (rejected).
-3. **A3 real calls, dynamic waiters** (gate for UVM): `ref` as a reference,
+3. **A3 real calls, dynamic waiters** (gate for UVM). First, file splits (pure moves, one
+   commit each, suite + clippy): `rt/vm.rs` -> `vm/` (`mod.rs`: `Sim`, run/advance,
+   interactive access, `eval_const`; `sched.rs`: timestep, notify/apply/store, NBA, settle,
+   ranks/edge groups; `exec.rs`: exec/exec_body/exec_gen, fork, disable, process lifetime;
+   `unit.rs`: call_unit, unit_*, unit waiters; `heap.rs`: obj/heap/assoc/str ops;
+   `systask.rs`: system tasks, file I/O, readmem/writemem, scan, plusargs; `dist.rs`:
+   `$dist_*`, urandom); `compile/expr.rs`: functions & tasks -> `call.rs`, real numbers ->
+   `real.rs`; the read sets of `expr.rs` and `stmt.rs` -> `readset.rs`. Then a review of
+   calls, units and the scheduler's waiters, giving a short design note here (not style
+   fixes). Then: `ref` as a reference,
    `process::suspend/resume`, recursion from `join_any/none` with shared variables, waits on
    run-time targets (`vif.clk`), VPI callbacks, MCP conditional breakpoints. Left: module
    tasks shared between processes (and disabling a call by name), module functions with
