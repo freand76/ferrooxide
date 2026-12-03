@@ -34,12 +34,14 @@ pub enum Tok {
     Str(String),
     /// an operator or punctuation (`PUNCTS`)
     Punct(&'static str),
+    /// an attribute instance `(* ... *)`: the tokens between the parentheses
+    Attr(Vec<Token>),
     /// the end of the text
     Eof,
 }
 
 /// A token with where it is.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct Token {
     /// what it is
     pub tok: Tok,
@@ -104,6 +106,7 @@ pub fn lex(text: &str, fname: &str) -> Result<Vec<Token>> {
                 j += 1;
             }
             if j < s.len() && s[j] != b')' {
+                let (st, first) = (i, line);
                 i += 2;
                 while i + 1 < s.len() && !(s[i] == b'*' && s[i + 1] == b')') {
                     if s[i] == b'\n' {
@@ -111,7 +114,17 @@ pub fn lex(text: &str, fname: &str) -> Result<Vec<Token>> {
                     }
                     i += 1;
                 }
-                i += 2;
+                // (the inner tokens placed where they are in the whole text)
+                let inner_end = i.min(s.len());
+                let mut inner = lex(&text[st + 2..inner_end], fname).map_err(|e| err(e.msg, e.line + first - 1))?;
+                inner.pop();
+                for t in &mut inner {
+                    t.line += first - 1;
+                    t.pos += st as u32 + 2;
+                    t.end += st as u32 + 2;
+                }
+                i = (i + 2).min(s.len());
+                toks.push(Token { tok: Tok::Attr(inner), line: first, pos: st as u32, end: i as u32 });
                 continue;
             }
         }

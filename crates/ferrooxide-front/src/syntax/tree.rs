@@ -421,6 +421,17 @@ pub struct NamePart {
 
 // ---------------------------------------------------------------- items
 
+/// An attribute of an attribute instance: `name` or `name = value`.
+#[derive(Clone, Debug)]
+pub struct AttrSpec {
+    /// its name
+    pub name: String,
+    /// its value (a constant expression)
+    pub value: Option<Expr>,
+    /// where it is
+    pub loc: Loc,
+}
+
 /// An item of a module, interface, program, package, class, block or file scope.
 #[derive(Clone, Debug)]
 pub enum Item {
@@ -534,6 +545,8 @@ pub enum Item {
     Directive(Directive, Loc),
     /// a lone `;`
     Empty(Loc),
+    /// the attribute instances `(* ... *)` before the next item (IEEE 1800-2017 5.12)
+    Attributes(Vec<AttrSpec>, Loc),
 }
 
 /// A net type keyword.

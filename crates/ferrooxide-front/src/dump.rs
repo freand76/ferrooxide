@@ -657,6 +657,10 @@ impl Printer {
                 }
             }
             Item::Subroutine(f) => self.subroutine(f),
+            Item::Attributes { attrs, .. } => {
+                let a: Vec<String> = attrs.iter().map(|(n, v)| v.as_ref().map_or(n.clone(), |v| format!("{n} = {}", expr(v)))).collect();
+                self.line(format!("(* {} *)", a.join(", ")))
+            }
             Item::ElabTask { name, args, .. } => {
                 let a: Vec<String> = args.iter().map(|a| a.as_ref().map(expr).unwrap_or_default()).collect();
                 self.line(format!("{name}({});", a.join(", ")))

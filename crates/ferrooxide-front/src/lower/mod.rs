@@ -330,7 +330,8 @@ impl Lower {
         match it {
             t::Item::Import(v, _) => self.import(v, true),
             // (see `module_item`)
-            t::Item::Empty(_) => Ok(()),
+            // (attributes at file scope name nothing that could make them invalid)
+            t::Item::Empty(_) | t::Item::Attributes(..) => Ok(()),
             t::Item::Dpi(d) if !d.import => Ok(()),
             t::Item::Directive(d, _) => {
                 self.directive(d);
@@ -1080,7 +1081,7 @@ pub(crate) fn item_loc(it: &t::Item) -> t::Loc {
         I::GenBlock(b) => b.loc,
         I::Clocking(c) => c.loc,
         I::ClockingRef { loc, .. } | I::Timeunits { loc, .. } | I::ElabTask { loc, .. } | I::Nettype { loc, .. } => *loc,
-        I::DefaultDisable(_, l) | I::Directive(_, l) | I::Empty(l) => *l,
+        I::DefaultDisable(_, l) | I::Directive(_, l) | I::Empty(l) | I::Attributes(_, l) => *l,
         I::Assertion(a) => a.loc,
         I::Property(p) => p.loc,
         I::Sequence(s) => s.loc,
@@ -1132,6 +1133,7 @@ pub(crate) fn item_what(it: &t::Item) -> &'static str {
         I::Nettype { .. } => "a user-defined nettype",
         I::Directive(..) => "a compiler directive",
         I::Empty(_) => "';'",
+        I::Attributes(..) => "an attribute instance",
     }
 }
 

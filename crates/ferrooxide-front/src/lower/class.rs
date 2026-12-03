@@ -469,7 +469,7 @@ impl Lower {
                     self.own_name(&mut own_c, &k.name, k.line, &name)?;
                     constraints.push(k);
                 }
-                t::ClassItem::Item(t::Item::Empty(_) | t::Item::Param(_) | t::Item::Typedef(_) | t::Item::Class(_)) => {}
+                t::ClassItem::Item(t::Item::Empty(_) | t::Item::Attributes(..) | t::Item::Param(_) | t::Item::Typedef(_) | t::Item::Class(_)) => {}
                 t::ClassItem::Item(i) => return self.unsupported(super::item_loc(i), &format!("{} in a class", super::item_what(i))),
             }
         }

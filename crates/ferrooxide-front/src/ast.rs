@@ -785,6 +785,14 @@ pub enum Item {
     },
     /// a typedef
     Typedef(std::rc::Rc<Typedef>),
+    /// attribute instances `(* name = value *)` (IEEE 1800-2017 5.12): no meaning, but a
+    /// value must be a constant expression of the scope
+    Attributes {
+        /// the attributes: names and values
+        attrs: Vec<(String, Option<Expr>)>,
+        /// where they are in the source
+        line: Loc,
+    },
 }
 
 /// A concurrent assertion (IEEE 1800-2017 16.14): `assert property`, `assume property`,

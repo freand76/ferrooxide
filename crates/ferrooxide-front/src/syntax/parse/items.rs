@@ -3,7 +3,7 @@
 use super::types::is_type_kw;
 use super::Parser;
 use crate::syntax::kw::Kw;
-use crate::syntax::token::T;
+use crate::syntax::token::{Token, T};
 use crate::syntax::tree::*;
 use crate::Result;
 
@@ -92,9 +92,53 @@ pub(crate) fn dir_kw(k: Kw) -> Option<Dir> {
 }
 
 impl Parser {
+    /// The attribute specs of the attribute instance whose tokens are `toks` (IEEE 1800-2017
+    /// A.9.1: `attr_spec { , attr_spec }`), parsed in place of the file's tokens.
+    fn attr_instance(&mut self, toks: Vec<Token>, out: &mut Vec<AttrSpec>) -> Result<()> {
+        let saved = (std::mem::replace(&mut self.toks, toks), self.pos);
+        self.pos = 0;
+        let r = (|| {
+            loop {
+                let loc = self.loc();
+                // (tools name attributes freely: a keyword is a name here)
+                let name = match self.peek().clone() {
+                    T::Kw(k) => {
+                        self.bump();
+                        k.as_str().to_string()
+                    }
+                    _ => self.ident()?,
+                };
+                let value = if self.is_p("=") {
+                    self.bump();
+                    Some(self.expr()?)
+                } else {
+                    None
+                };
+                out.push(AttrSpec { name, value, loc });
+                if !self.is_p(",") {
+                    break;
+                }
+                self.bump();
+            }
+            if !matches!(self.peek(), T::Eof) {
+                return self.err(format!("unexpected {} in an attribute instance", self.describe()));
+            }
+            Ok(())
+        })();
+        (self.toks, self.pos) = saved;
+        r
+    }
+
     /// One module/interface/program/package/generate item (several items may be added).
     pub(crate) fn module_item(&mut self, out: &mut Vec<Item>) -> Result<()> {
         let loc = self.loc();
+        if let Some(v) = self.attrs.remove(&self.pos) {
+            let mut specs = Vec::new();
+            for toks in v {
+                self.attr_instance(toks, &mut specs)?;
+            }
+            out.push(Item::Attributes(specs, loc));
+        }
         // `label: assert property ...` / `label: begin ... end`
         if self.is_ident() && self.is_p_at(1, ":") && !self.soft_name_here() {
             let label = self.ident()?;

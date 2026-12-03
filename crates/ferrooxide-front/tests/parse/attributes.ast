@@ -1,0 +1,16 @@
+module m ();
+  // file scope imports $unit::*
+  parameter P = 3;
+  (* keep, weight = (P * 2), src = "attributes.v:5", full_case *)
+  var reg[3:0] r;
+  (* dont_touch = 1 *)
+  wire w = 1'b1;
+  initial begin
+    r = P;
+    #(1)
+      if (((r == 3) && w))
+        $display("PASSED");
+      else
+        $display("FAILED");
+  end
+endmodule

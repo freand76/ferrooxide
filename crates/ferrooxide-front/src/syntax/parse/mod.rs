@@ -13,7 +13,7 @@ mod stmt;
 mod types;
 
 use super::kw::Kw;
-use super::token::{Token, T};
+use super::token::{Attrs, Token, T};
 use super::tree::*;
 use crate::{Error, Result};
 use std::collections::{HashMap, HashSet};
@@ -25,6 +25,8 @@ pub struct Parser {
     toks: Vec<Token>,
     /// the current token
     pos: usize,
+    /// the attribute instances before tokens (see `Attrs`)
+    attrs: Attrs,
     /// the preprocessed file (for messages)
     file: String,
     /// `crate::file_index` of `file`
@@ -69,7 +71,7 @@ impl Parser {
             classes.entry(t.to_string()).or_default();
         }
         let file_idx = crate::file_index(&file);
-        Parser { toks, pos: 0, file, file_idx, scopes: vec![unit], packages, classes, in_constraint: false, in_generate: 0, block_label: None, in_package: None }
+        Parser { toks, pos: 0, attrs: Attrs::new(), file, file_idx, scopes: vec![unit], packages, classes, in_constraint: false, in_generate: 0, block_label: None, in_package: None }
     }
 
     /// What the next file of the compilation unit carries on.
@@ -336,13 +338,12 @@ pub(crate) fn describe(t: &T) -> String {
     }
 }
 
-/// Parse one preprocessed file.
-pub fn parse_file(text: &str, name: &str, state: UnitState) -> Result<(SourceFile, UnitState)> {
-    let mut toks = super::token::lex(text, name)?;
-    // columns: the offset from the start of the token's line
+/// Give tokens (in text order) of preprocessed `text` their columns: the offset from the
+/// start of their line.
+fn columns(text: &str, toks: &mut [Token]) {
     let b = text.as_bytes();
     let (mut at, mut line_start) = (0usize, 0usize);
-    for t in &mut toks {
+    for t in toks {
         let pos = (t.pos as usize).min(b.len());
         while at < pos {
             if b[at] == b'\n' {
@@ -352,7 +353,17 @@ pub fn parse_file(text: &str, name: &str, state: UnitState) -> Result<(SourceFil
         }
         t.col = (pos - line_start) as u32 + 1;
     }
+}
+
+/// Parse one preprocessed file.
+pub fn parse_file(text: &str, name: &str, state: UnitState) -> Result<(SourceFile, UnitState)> {
+    let (mut toks, mut attrs) = super::token::lex(text, name)?;
+    columns(text, &mut toks);
+    for v in attrs.values_mut().flatten() {
+        columns(text, v);
+    }
     let mut p = Parser::new(toks, name.to_string(), state);
+    p.attrs = attrs;
     let items = p.source_text()?;
     Ok((SourceFile { name: name.to_string(), items }, p.into_state()))
 }

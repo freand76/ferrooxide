@@ -5,6 +5,7 @@
 use super::kw::Kw;
 use crate::lexer::{self, Number, Tok};
 use crate::Result;
+use std::collections::HashMap;
 
 /// A token of the parser.
 #[derive(Clone, Debug, PartialEq)]
@@ -69,17 +70,32 @@ const JOINS: &[(&[&str], &str)] = &[
     (&["*", ">"], "*>"),
 ];
 
-/// Lex preprocessed text into the parser's tokens.
-pub fn lex(text: &str, fname: &str) -> Result<Vec<Token>> {
-    Ok(convert(lexer::lex(text, fname)?))
+/// The attribute instances `(* ... *)` of a text, which are not tokens of the grammar: by
+/// the index of the token after them, the tokens of each (each ending with `T::Eof`).
+pub type Attrs = HashMap<usize, Vec<Vec<Token>>>;
+
+/// Lex preprocessed text into the parser's tokens and the attribute instances between them.
+pub fn lex(text: &str, fname: &str) -> Result<(Vec<Token>, Attrs)> {
+    let mut attrs = Attrs::new();
+    let toks = convert(lexer::lex(text, fname)?, &mut attrs);
+    Ok((toks, attrs))
 }
 
-/// The parser's tokens of the lexer's: keywords classified, split operators joined.
-pub fn convert(toks: Vec<lexer::Token>) -> Vec<Token> {
+/// The parser's tokens of the lexer's: keywords classified, split operators joined. The
+/// attribute instances go to `attrs` (by the index of the token after them).
+pub fn convert(toks: Vec<lexer::Token>, attrs: &mut Attrs) -> Vec<Token> {
     let mut out: Vec<Token> = Vec::with_capacity(toks.len());
     let mut i = 0;
     'next: while i < toks.len() {
         let tk = &toks[i];
+        if let Tok::Attr(inner) = &tk.tok {
+            let end = inner.last().map_or(tk.end, |t| t.end);
+            let mut v = convert(inner.clone(), &mut Attrs::new());
+            v.push(Token { t: T::Eof, line: tk.line, col: 0, pos: end, end });
+            attrs.entry(out.len()).or_default().push(v);
+            i += 1;
+            continue;
+        }
         if let Tok::Punct(_) = tk.tok {
             for (parts, joined) in JOINS {
                 if i + parts.len() <= toks.len()
@@ -117,6 +133,7 @@ pub fn convert(toks: Vec<lexer::Token>) -> Vec<Token> {
             Tok::Time(v, e) => T::Time(*v, *e),
             Tok::Str(s) => T::Str(s.clone()),
             Tok::Punct(p) => T::Punct(p),
+            Tok::Attr(_) => unreachable!("attributes are taken above"),
             Tok::Eof => T::Eof,
         };
         out.push(Token { t, line: tk.line, col: 0, pos: tk.pos, end: tk.end });

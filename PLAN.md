@@ -13,7 +13,7 @@
   (milliseconds) and simulates.
 
 ## Status (2026-12-03)
-- sv-tests: 5029 of 5112 (98.4%); all of chapters 5, 6, 11 and 20 outside UVM. Baseline in
+- sv-tests: 5031 of 5112 (98.4%); all of chapters 5, 6, 11 and 20 outside UVM. Baseline in
   `target/svtests-baseline.res`.
 - Speed: 13x (cpuish) and 19x (mixed) fewer cycles than Icarus; the real-design benchmark
   10-13x.
@@ -104,20 +104,21 @@ first, time-0 processes by scope, `always_comb` after all others at time 0 (9.2.
   default clippy lints pass; tuples became named types, dead code and duplicated enums and
   helpers went, and the lowering's pseudo calls are AST nodes (`ExprKind::SizeCast`,
   `ExprKind::DelayList`, `Stmt::NoMatch`).
+- sv-tests invalid code (2026-12-03): none accepted any more. Subroutines never called are
+  compiled once for their errors and dropped (block variables of an automatic one are
+  automatic there too); attribute instances before module items are parsed
+  (`Item::Attributes`) and their values checked to be constant.
 - Process: own test suite in three modes (no other simulator needed), parser snapshots,
   sv-tests runner with baseline, regenerated sv-tests (`make generate-tests`, Python
   requirements in a scratch venv).
 
 ## Next (in priority order)
-UVM must run eventually (item 5): new work keeps it possible. In particular, class
+UVM must run eventually (item 4): new work keeps it possible. In particular, class
 features must work per specialization and for classes declared later, and the event/wait
 machinery must not assume static targets only (A3).
 
-1. **sv-tests features, by tests won**, in this order (83 left; about 11 are not to be
+1. **sv-tests features, by tests won**, in this order (81 left; about 11 are not to be
    won: they need what the standard forbids or their files are missing):
-   - invalid code accepted (2): an automatic variable in an NBA's event control in a
-     subroutine never called (item 3), a non-constant attribute value (attributes are
-     dropped by the lexer).
    - data types: queues, dynamic and associative arrays as members of unpacked structs
      (4; they need a deep copy on every struct copy), a name of a block variable used
      before its process (`sub.i`).
@@ -129,23 +130,20 @@ machinery must not assume static targets only (A3).
    - assertions (~16): sequence local variables (the automata cannot hold them: an
      engine with attempt threads), `expect`, clocks inside sequences, `until`, assertions
      in procedures, `bind`, `@seq`.
-   - real subroutine calls (item 4): `ref` of waiting tasks, `process::suspend`.
+   - real subroutine calls (item 3): `ref` of waiting tasks, `process::suspend`.
    - checkers, covergroups, `extern forkjoin`.
    - DPI (7) needs a C interface: last.
    `let` works in modules only (not in packages or blocks).
 2. **Known bugs**: a part-select of a vector member with a range other than `[w-1:0]` of
    a class property (`s.i[3:0] = 'x` keeps x); bit selects of the elements of an array
    property (rejected).
-3. **sv-tests invalid code** (3 accepted that must fail, see item 1): errors in
-   subroutines and class methods that are never called (they are never compiled: check
-   them without emitting code, or compile and drop).
-4. **Real subroutine calls and dynamic waiters** (A3): needed for `ref` as a real
+3. **Real subroutine calls and dynamic waiters** (A3): needed for `ref` as a real
    reference, `process::suspend`/`resume`, recursion from `join_any`/`join_none` branches
    with shared variables (see Unsupported), waits on run-time
    targets other than event properties (`vif.clk`), VPI callbacks and MCP conditional
    breakpoints. The gate for UVM. (Event properties wait through per-object waiter lists,
    `EvOp::Arm`.)
-5. **UVM** (157 sv-tests, run with `-DUVM_NO_DPI`). The package compiles in about 2 s
+4. **UVM** (157 sv-tests, run with `-DUVM_NO_DPI`). The package compiles in about 2 s
    (calls deeper than 4 go through subroutines, static initializers share a process).
    The whole library compiles; the first UVM tests pass (a run compiles for about 12 s:
    large processes, see A3). A fork that a recursive call reaches again (`start` forks
@@ -164,16 +162,16 @@ machinery must not assume static targets only (A3).
    in the test file are reported far past its end (line numbers after the library's
    includes). Fix the blockers one at a time, each with a test. Reproduce with the command `tests/svtests.py` builds for a `uvm` test (e.g.
    chapter-16/16.10--property-local-var-uvm.sv).
-6. **Deviations copied from Icarus** (`DEVIATIONS.md`): switch to the standard where a test
+5. **Deviations copied from Icarus** (`DEVIATIONS.md`): switch to the standard where a test
    needs it.
-7. **Debug front ends**: report the Surfer bugs upstream; MCP over HTTP, MCP history queries,
+6. **Debug front ends**: report the Surfer bugs upstream; MCP over HTTP, MCP history queries,
    CDSP arrays, port directions and diagnostics; interactive watch/conditional breakpoints.
-8. **Performance** (one instructions check after runtime changes; deeper work when speed
+7. **Performance** (one instructions check after runtime changes; deeper work when speed
    matters again): `notify` (largest item), a timing wheel for `Sim::future`, wide ops that
    leave the JIT, inline resolution of multi-driver nets, the A3 instance checks.
-9. **Outputs and Verilog-2005 rest**: FST, VCD of arrays, `$dumpvars` arguments; VPI (A4),
+8. **Outputs and Verilog-2005 rest**: FST, VCD of arrays, `$dumpvars` arguments; VPI (A4),
     configurations and libraries, timing checks, SDF.
-10. **Code quality leftovers** (when the code around them changes):
+9. **Code quality leftovers** (when the code around them changes):
     - compiler-internal pseudo calls the compiler makes and reads itself: `$__ticks`,
       `$__str`, `$__strbits`, `$__toreal`, `$__tostring`, `$__tag_check`, `$__pattern`
       (`$__process_*` stay: the `std` package's interface to the simulator);
@@ -188,7 +186,7 @@ machinery must not assume static targets only (A3).
     - `#[allow(clippy::too_many_arguments)]` on functions whose arguments are the operands
       of one instruction (VM stores, heap and associative-array ops, `new_signal`,
       `sub_call`, `scan`).
-11. **Multi-threading** (A5): last; pays off only on large designs.
+10. **Multi-threading** (A5): last; pays off only on large designs.
 
 ## Architecture changes ahead
 - **A3. Real calls, dynamic waiters.** NEXT (decided 2026-11-27), in this order:
