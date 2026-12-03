@@ -34,7 +34,7 @@ module test ();
       $display("FAILED D::new(2) %0d", b.x);
       fails = (fails + 1);
     end
-    d = D::new();
+    d = DT::new();
     if (((d.x != 15) || (d.y != 5))) begin
       $display("FAILED DT::new %0d %0d", d.x, d.y);
       fails = (fails + 1);

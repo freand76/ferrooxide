@@ -335,15 +335,8 @@ impl Lower {
                 if !class.scopes.is_empty() {
                     return self.unsupported(loc, "a constructor call of this class type");
                 }
-                let c = if self.classes.contains_key(&class.name) {
-                    class.name.clone()
-                } else {
-                    match self.types.get(&class.name).and_then(|t| t.class.clone()) {
-                        Some(c) => c,
-                        None => return self.err(loc, format!("'{}' is not a class", class.name)),
-                    }
-                };
-                ExprKind::NewTyped(ClassRef::named(c), args_).into()
+                // (a class or a typedef of one: the compiler's)
+                ExprKind::NewTyped(ClassRef::named(class.name.clone()), args_).into()
             }
             t::ExprKind::Prop(_) => return self.unsupported(loc, "a property expression"),
         })

@@ -21,9 +21,6 @@ pub(crate) struct ClassNames {
     pub types: HashMap<String, Rc<TypeName>>,
     /// type parameters of the class and its base classes (types in a derived class too)
     pub type_params: HashMap<String, Rc<TypeName>>,
-    /// a class declared later (`typedef class C;`) or a specialization of one: its names
-    /// are not known yet
-    pub later: bool,
 }
 
 impl Lower {
@@ -136,9 +133,9 @@ impl Lower {
         let (full, names) = match pkg {
             None => match self.classes.get(name) {
                 Some(c) => (name.to_string(), c.clone()),
-                // a class declared later (`typedef class C;`): its names come with it
-                None if self.types.get(name).is_some_and(|t| t.class.is_some()) => (name.to_string(), Rc::new(ClassNames { later: true, ..Default::default() })),
-                None => return self.err(loc, format!("'{name}' is not a class")),
+                // a class declared later (`typedef class C;`; the compiler reports a name
+                // that is none): its names come with it
+                None => (name.to_string(), Rc::new(ClassNames::default())),
             },
             Some(p) => match self.packages.get(p).and_then(|k| k.classes.get(name)).cloned() {
                 Some(c) => {
@@ -607,21 +604,9 @@ impl Lower {
                 Ok((b, format!("{}::{}", s.name, n.name)))
             }
             None => {
-                let Some(b) = self.classes.get(&n.name).cloned().filter(|b| !(b.later && what == "interface class")) else {
-                    // `extends T`, T a type parameter (IEEE 1800-2017 8.25): the class it
-                    // names is known per specialization (in the compiler); names of its
-                    // members need `this.` or `super.` here
-                    if what == "base class" && n.params.is_none() && self.types.get(&n.name).is_some_and(|t| t.param) {
-                        return Ok((Rc::new(ClassNames { later: true, ..Default::default() }), n.name.clone()));
-                    }
-                    if self.types.get(&n.name).is_some_and(|t| t.class.is_some()) {
-                        if what == "interface class" {
-                            return self.err(loc, format!("interface class '{}' is used before its declaration", n.name));
-                        }
-                        return self.unsupported(loc, "a base class declared after the class");
-                    }
-                    return self.err(loc, format!("unknown {what} '{}'", n.name));
-                };
+                // (`extends T`, T a type parameter (IEEE 1800-2017 8.25), or a class
+                // declared later: the compiler's)
+                let b = self.classes.get(&n.name).cloned().unwrap_or_else(|| Rc::new(ClassNames::default()));
                 Ok((b, n.name.clone()))
             }
         }
