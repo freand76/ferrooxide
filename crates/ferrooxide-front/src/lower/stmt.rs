@@ -117,7 +117,7 @@ impl Lower {
         })
     }
 
-    /// `import P::*;` / `import P::x;` in a block: the package's types and variables become
+    /// `import P::*;` / `import P::x;` in a block: the package's types become
     /// visible here (over those of enclosing scopes); returns the block's imports for the
     /// compiler (`P`: all names of P, `P::x`: one name).
     fn block_import(&mut self, v: &[t::Import]) -> Result<Vec<String>> {
@@ -134,18 +134,14 @@ impl Lower {
                     for (k, t) in &p.types {
                         self.types.insert(k.clone(), t.clone());
                     }
-                    self.vars.extend(p.vars.iter().cloned());
                     out.push(im.package.clone());
                 }
                 Some(n) => {
-                    if !(p.names.contains(n) || p.types.contains_key(n) || p.vars.contains(n) || p.funcs.contains(n)) {
+                    if !(p.names.contains(n) || p.types.contains_key(n)) {
                         return self.err(im.loc, format!("'{n}' is not declared in package '{}'", im.package));
                     }
                     if let Some(t) = p.types.get(n) {
                         self.types.insert(n.clone(), t.clone());
-                    }
-                    if p.vars.contains(n) {
-                        self.vars.insert(n.clone());
                     }
                     out.push(format!("{}::{n}", im.package));
                 }
@@ -605,15 +601,10 @@ impl Lower {
         if let t::ExprKind::Scoped(n) = &f.kind {
             if n.scopes.len() == 1 && n.params.is_none() && n.scopes[0].params.is_none() {
                 let p = &n.scopes[0].name;
-                if let Some(pk) = self.packages.get(p).cloned() {
-                    if pk.funcs.contains(&n.name) {
-                        return Ok(format!("{p}.{}", n.name));
-                    }
-                    // (a task the package exports: of the package that declares it)
-                    if let Some(o) = pk.exports.get(&n.name) {
-                        return Ok(format!("{o}.{}", n.name));
-                    }
-                    return self.unsupported(loc, "this scoped task name");
+                // (a task the package exports: of the package that declares it)
+                if let Some(pk) = self.packages.get(p) {
+                    let o = pk.exports.get(&n.name).unwrap_or(p);
+                    return Ok(format!("{o}.{}", n.name));
                 }
                 // `P::t` inside package P: its own t
                 if self.pkg_ctx.as_ref().is_some_and(|c| c.name == *p) {
@@ -631,8 +622,9 @@ impl Lower {
         }
         if let t::ExprKind::Scoped(n) = &base.kind {
             if let ([p], false, None) = (n.scopes.as_slice(), members.is_empty(), &n.params) {
-                if p.params.is_none() && self.packages.get(&p.name).is_some_and(|pk| pk.vars.contains(&n.name)) {
-                    let mut path = vec![p.name.clone(), n.name.clone()];
+                if let Some(pk) = self.packages.get(&p.name).filter(|_| p.params.is_none()) {
+                    let o = pk.exports.get(&n.name).unwrap_or(&p.name);
+                    let mut path = vec![o.clone(), n.name.clone()];
                     path.extend(members.into_iter().rev());
                     return Ok(path.join("."));
                 }

@@ -60,8 +60,19 @@ impl<'a> Compiler<'a> {
             ExprKind::Call(n, _) => self.var_call(n, sid).is_some(),
             ExprKind::Member(b, m) => self.enum_member(b, m, sid),
             ExprKind::Type(dt) => self.spec_member_value(dt, sid).is_some(),
+            ExprKind::Ident(n) => self.pkg_func_name(n, sid).is_some(),
             _ => false,
         }
+    }
+
+    /// `P::f` naming a function of package P (called without parentheses): its call name.
+    fn pkg_func_name(&self, n: &str, sid: usize) -> Option<String> {
+        let (p, f) = n.split_once("::")?;
+        if p.starts_with('$') || self.lookup(n, sid).is_some() {
+            return None;
+        }
+        self.lookup_func(n, sid)?;
+        Some(format!("{p}.{f}"))
     }
 
     /// `C #(..)::T` / `C::T` the parser took for an expression (`$bits(C #(4)::T)`): the type
@@ -137,6 +148,7 @@ impl<'a> Compiler<'a> {
             // `v.next` of an enum variable named by a path (`P::e.next`): a method call
             ExprKind::Member(b, m) if self.enum_member(b, m, sid) => Some(ExprKind::MethodCall(b.clone(), m.clone(), vec![]).into()),
             ExprKind::Type(dt) => self.spec_member_value(dt, sid),
+            ExprKind::Ident(n) => self.pkg_func_name(n, sid).map(|f| ExprKind::Call(f, vec![]).into()),
             _ => None,
         };
         if let Some(mut n) = new {

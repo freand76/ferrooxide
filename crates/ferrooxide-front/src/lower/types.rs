@@ -49,10 +49,6 @@ fn range_written(ty: &t::DataType) -> bool {
 /// A package: its items (with those of the packages it imports) and its typedefs.
 #[derive(Debug, Default)]
 pub struct Package {
-    /// its variables (in the package's own module) and their types
-    pub vars: std::collections::HashSet<String>,
-    /// its functions and tasks (in the package's own module)
-    pub funcs: std::collections::HashSet<String>,
     pub types: std::collections::HashMap<String, Rc<TypeName>>,
     /// the names it declares (parameters, enum constants, variables, subroutines, types)
     pub names: std::collections::HashSet<String>,

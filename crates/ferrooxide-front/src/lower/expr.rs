@@ -779,45 +779,22 @@ impl Lower {
                 if own_pkg {
                     return self.chain(Base::Name(&n.name, e.loc), ops, lvalue);
                 }
-                // `P::v = x`, `P::v[i] = x`, `P::s.m = x`: a variable of package P
-                if lvalue {
-                    let Some(mut pk) = self.packages.get(&p).cloned() else {
-                        return self.err(e.loc, format!("unknown package '{p}'"));
-                    };
-                    if let Some(o) = pk.exports.get(&n.name) {
-                        p = o.clone();
-                        pk = self.packages[&p].clone();
-                    }
-                    if !pk.vars.contains(&n.name) {
-                        return self.unsupported(e.loc, "this scoped name as an assignment target");
-                    }
-                    let base: Expr = ExprKind::Hier(vec![p, n.name.clone()]).into();
-                    return if ops.iter().any(|o| matches!(o, Op::Member(..))) { self.members(base, ops) } else { self.selects(base, ops) };
-                }
-                let Some(mut pk) = self.packages.get(&p).cloned() else {
+                let Some(pk) = self.packages.get(&p) else {
                     return self.err(e.loc, format!("unknown package '{p}'"));
                 };
                 // a name the package exports: the package that declares it
                 if let Some(o) = pk.exports.get(&n.name) {
                     p = o.clone();
-                    pk = self.packages[&p].clone();
                 }
-                let call = matches!(ops.first(), Some(Op::Call(..)));
-                // `P::v`, `P::v[i]`, `P::v.m`, `P::q.size()`: a variable of the package, its
-                // members and methods (as the compiler finds them)
-                if pk.vars.contains(&n.name) && !call {
-                    let base: Expr = ExprKind::Hier(vec![p, n.name.clone()]).into();
-                    return if ops.iter().any(|o| matches!(o, Op::Member(..))) { self.members(base, ops) } else { self.selects(base, ops) };
-                }
-                if pk.funcs.contains(&n.name) {
-                    let (args, rest) = match ops.split_first() {
-                        Some((Op::Call(a, _), rest)) => (self.call_args(a)?, rest),
-                        _ => (vec![], ops),
-                    };
+                // `P::f(..)`: a function of the package (or a method of what `P::x` is, which
+                // the compiler finds)
+                if let Some((Op::Call(a, _), rest)) = ops.split_first() {
+                    let args = self.call_args(a)?;
                     return self.call_rest(ExprKind::Call(format!("{p}.{}", n.name), args).into(), rest, lvalue, e.loc);
                 }
-                // a parameter, enum constant or type of the package: looked up in its scope,
-                // not through the imports (another package may have the same name)
+                // a variable, parameter, enum constant, type or function of the package (`P::v`,
+                // `P::v[i]`, `P::s.m`, `P::q.size()`): looked up in its scope, not through the
+                // imports (another package may have the same name)
                 (format!("{p}::{}", n.name), e.loc)
             }
             Base::Name(_, loc) if iter.is_some() => (iter.unwrap(), loc),

@@ -964,25 +964,14 @@ impl Lower {
                 items.push(it);
             }
         }
-        let funcs = var_items.iter().filter_map(|it| if let Item::Subroutine(f) = it { Some(f.name.clone()) } else { None }).collect();
-        let mut vars = HashSet::new();
-        let declared = std::mem::replace(&mut self.vars, saved_vars);
-        for it in &var_items {
-            if let Item::Decl(d) = it {
-                for n in &d.names {
-                    if declared.contains(&n.name) {
-                        vars.insert(n.name.clone());
-                    }
-                }
-            }
-        }
+        self.vars = saved_vars;
         let mut all = items;
         all.extend(var_items);
         let m = self.package_module(name.clone(), all, used);
         self.pkg_modules.push(m);
         self.local_tu = saved_tu;
         self.types = saved_types;
-        self.packages.insert(name, Rc::new(Package { types, vars, funcs, names, exports, classes }));
+        self.packages.insert(name, Rc::new(Package { types, names, exports, classes }));
         Ok(())
     }
 
@@ -1058,7 +1047,7 @@ impl Lower {
             let mut pkg = via.clone();
             let mut p = vp.clone();
             if let Some(n) = &im.name {
-                let known = vp.names.contains(n) || vp.exports.contains_key(n) || vp.types.contains_key(n) || vp.vars.contains(n) || vp.funcs.contains(n);
+                let known = vp.names.contains(n) || vp.exports.contains_key(n) || vp.types.contains_key(n);
                 if !known {
                     return self.err(im.loc, format!("'{n}' is not declared in or exported by package '{via}'"));
                 }
@@ -1095,22 +1084,10 @@ impl Lower {
                     for (k, v) in &p.types {
                         self.types.insert(k.clone(), v.clone());
                     }
-                    for k in &p.vars {
-                        self.vars.insert(k.clone());
-                        if file_scope {
-                            self.unit_var_types.insert(k.clone());
-                        }
-                    }
                 }
                 Some(n) => {
                     if let Some(t) = p.types.get(n) {
                         self.types.insert(n.clone(), t.clone());
-                    }
-                    if p.vars.contains(n) {
-                        self.vars.insert(n.clone());
-                        if file_scope {
-                            self.unit_var_types.insert(n.clone());
-                        }
                     }
                 }
             }

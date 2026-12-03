@@ -976,6 +976,11 @@ impl<'a> Compiler<'a> {
     }
 
     pub(crate) fn lookup_func(&self, name: &str, mut sid: usize) -> Option<(&'a SubroutineDecl, usize)> {
+        // `P::f` (called without parentheses): of package P
+        if let Some((p, n)) = name.split_once("::") {
+            let ps = *self.hier.pkg_scopes.get(p)?;
+            return self.scopes[ps].funcs.get(n).map(|f| (*f, ps));
+        }
         if name.contains('.') {
             // hierarchical: inst.inst.task
             let parts: Vec<String> = name.split('.').map(String::from).collect();

@@ -328,6 +328,10 @@ machinery must not assume static targets only (A3).
       declares it), as a block's do (`scope_imports`); `import p::a;` no longer makes p's
       other names visible, and `p::x` no longer imports p (the compiler finds it in p's
       scope; a package typedef's key type is the package's). `use_package` is gone.
+      `P::x` DONE 2026-12-03: the lowering writes `P::x` as written (a call `P.f(..)`), of
+      the package that declares x when P exports it; the compiler finds what it is in P's
+      scope (`P::f` without parentheses is a call: `pkg_func_name`). `Package::vars` and
+      `funcs` are gone; a method of a variable another package exports now works.
    10. **The rest and cleanup.** Whatever name table is left in `Lower` (genvar checks,
       modports, nettypes, interface port types: a typedef of an interface port's type,
       sv-test tnoc) moves to the compiler. `lower/mod.rs` doc and CLAUDE.md (Layout,
