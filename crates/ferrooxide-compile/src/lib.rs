@@ -549,6 +549,10 @@ pub(crate) struct Subr<'a> {
     pub(crate) default_images: HashMap<Vec<u64>, u32>,
     /// a call whose unpacked array result is used as an array
     pub(crate) want_array: bool,
+    /// results of constant function calls: (function, declaring scope, argument values)
+    pub(crate) const_calls: HashMap<(*const SubroutineDecl, usize, Vec<Const>), Const>,
+    /// a constant call is being evaluated for `const_calls` (no lookup of the same call)
+    pub(crate) const_call_eval: bool,
 }
 
 /// Nets: aliases and views, several drivers, pulls, bidirectional links, strengths.

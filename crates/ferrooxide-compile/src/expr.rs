@@ -2217,6 +2217,72 @@ impl<'a> Compiler<'a> {
         self.call_resolved(f, fs_def, name, None, args, sid)
     }
 
+    /// The result of a constant function call (at elaboration) whose arguments are literals
+    /// or parameters and whose result is a packed value: computed at its first call, then
+    /// taken from `Subr::const_calls`. None: not such a call.
+    #[allow(clippy::too_many_arguments)]
+    fn const_call(
+        &mut self,
+        f: &'a SubroutineDecl,
+        fs_def: usize,
+        name: &str,
+        this: Option<u32>,
+        args: &[Expr],
+        dflt: &[bool],
+        want_array: bool,
+        sid: usize,
+    ) -> R<Option<(Option<u32>, u32, bool)>> {
+        if std::mem::take(&mut self.subr.const_call_eval)
+            || f.is_task
+            || this.is_some()
+            || want_array
+            || dflt.contains(&true)
+            || !self.code.pb.last().is_none_or(|p| p.proc == NONE)
+            || f.decls.iter().any(|d| d.dir.is_some_and(|x| x != Dir::Input))
+        {
+            return Ok(None);
+        }
+        // (a literal is self-determined; a parameter has its own width and sign: either
+        // converts to the port's type alone, as no operator around it widens it first)
+        let mut vals = Vec::new();
+        for a in args {
+            match &a.kind {
+                ExprKind::Num(n) => vals.push(Const::from_number(n).or_else(|m| self.err(m))?),
+                ExprKind::Ident(n) => match self.lookup(n, sid) {
+                    Some(Sym::Const(c)) => vals.push(c),
+                    _ => return Ok(None),
+                },
+                _ => return Ok(None),
+            }
+        }
+        let Some(t) = self.ret_ty(f, fs_def)? else { return Ok(None) };
+        if !t.r.heap.is_empty() || !t.r.unpacked.is_empty() || !matches!(t.r.ty, Type::Vec { .. }) {
+            return Ok(None);
+        }
+        let key = (f as *const SubroutineDecl, fs_def, vals);
+        let c = match self.subr.const_calls.get(&key) {
+            Some(c) => c.clone(),
+            None => {
+                self.code.pb.push(PState { proc: NONE, ..Default::default() });
+                self.subr.const_call_eval = true;
+                let r = self.call_resolved(f, fs_def, name, None, args, sid);
+                self.subr.const_call_eval = false;
+                let r = r.and_then(|x| self.finish_subs().map(|_| x));
+                let st = self.pop_pb();
+                let (Some(slot), w, s) = r? else { return Ok(None) };
+                if !st.code.is_empty() {
+                    if let Err(m) = rt::vm::eval_const(&st.code, &mut self.prog.mem, &self.prog.signals) {
+                        return self.err(m);
+                    }
+                }
+                let c = self.read_const(slot, w, s);
+                self.subr.const_calls.insert(key, c.clone());
+                c
+            }
+        };
+        Ok(Some((Some(self.const_slot(&c)), c.w, c.signed)))
+    }
+
     /// Inline a call of `f` (declared in scope `fs_def`); `this`: the slot of the object's
     /// handle for a method.
     pub(crate) fn call_resolved(
@@ -2304,6 +2370,11 @@ impl<'a> Compiler<'a> {
                     }
                 }
             }
+        }
+        // a constant function call with literal or parameter arguments: its result, computed
+        // once (typedef widths call the same functions at every use of the type)
+        if let Some(r) = self.const_call(f, fs_def, name, this, args, &dflt, want_array, sid)? {
+            return Ok(r);
         }
         // a method, a recursive or deeply nested call of a function that cannot wait: through
         // its shared subroutine

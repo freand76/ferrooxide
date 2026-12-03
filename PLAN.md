@@ -30,8 +30,6 @@ Keep UVM possible: class features per specialization and for classes declared la
 wait machinery must not assume static targets (A3).
 
 1. **sv-tests by tests won**:
-   - tnoc elaborates in ~23 s / 1.5 GB: constant function calls in typedef widths are
-     compiled and run again at every use of the type (cache constant calls).
    - randomization (~15): `rand_mode`, `constraint_mode`, `randomize(null)`, `disable
      soft`, whole-array constraints, constraints on members of rand objects (18.5.9), rand
      struct members.
