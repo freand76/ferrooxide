@@ -637,7 +637,8 @@ pub(crate) struct Sigs {
     pub(crate) has_structs: bool,
     /// some struct has real or string members
     pub(crate) has_struct_values: bool,
-    /// some queue or dynamic array exists (`q.size` needs the rewrite in `md_norm`)
+    /// some queue, dynamic array or fixed-size unpacked array (also a property) exists
+    /// (`q.size` needs the rewrite in `md_norm`)
     pub(crate) has_dyn: bool,
     /// associative array variables with a struct, enum or class key: the key type as
     /// written and the scope it is resolved in

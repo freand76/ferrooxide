@@ -565,6 +565,8 @@ impl<'a> Compiler<'a> {
             }
             dy.size = Some(hs);
         }
+        // (`a.sum()` and the other reductions of fixed-size arrays: their elements)
+        let items = self.expand_reductions(items, &rv)?;
         // pre_randomize(), then the values, then post_randomize() after a success
         let at = if matches!(vars, [Expr { kind: ExprKind::Null, .. }]) { String::new() } else { self.loc() };
         if let Some((f, owner)) = self.find_method(d, "pre_randomize") {
@@ -750,8 +752,7 @@ impl<'a> Compiler<'a> {
             }
         }
         if let Some(f) = self.fixed_arr(arr, sid)? {
-            let lo = self.sig(f.sig).arr_lo;
-            return Ok((lo, f.n));
+            return Ok((f.lo, f.n));
         }
         self.err("foreach in a constraint over something that is not a one-dimensional fixed-size array is not supported")
     }
@@ -768,6 +769,8 @@ impl<'a> Compiler<'a> {
                 let m = format!("Index({k}");
                 rv.iter().any(|v| v.names.iter().any(|n| n.starts_with(&m))) || Self::reads_rand(a, rv)
             }
+            // (an element of a rand array at a constant index: that element, matched above)
+            ExprKind::Index(a, b) if matches!((&a.kind, &b.kind), (ExprKind::Member(..), ExprKind::Num(_))) => false,
             ExprKind::Index(a, b) | ExprKind::Binary(_, a, b) => Self::reads_rand(a, rv) || Self::reads_rand(b, rv),
             ExprKind::Range(a, b, c) | ExprKind::IndexedRange(a, b, c, _) | ExprKind::Cond(a, b, c) => Self::reads_rand(a, rv) || Self::reads_rand(b, rv) || Self::reads_rand(c, rv),
             ExprKind::Unary(_, a) | ExprKind::Cast(_, a) | ExprKind::SizeCast { e: a, .. } => Self::reads_rand(a, rv),
@@ -978,8 +981,14 @@ impl<'a> Compiler<'a> {
         Ok(Some(self.emit(Instr::Jz { c, w: 1, to: 0 })))
     }
 
-    /// A 64-bit value of `e` as a bound of variable `v` (sign-extended for a signed one).
+    /// A 64-bit value of `e` as a bound of variable `v` (sign-extended for a signed one):
+    /// computed as wide as `v` when `e` is no wider, as the comparison with `v` does (a sum
+    /// wraps around there).
     fn bound64(&mut self, e: &Expr, sid: usize, v: &RVar) -> R<u32> {
+        if v.w < 64 && self.type_of(e, sid).is_ok_and(|t| t.width() <= v.w) {
+            let s = self.expr(e, sid, v.w, v.signed)?;
+            return Ok(self.resize(s, v.w, 64, v.signed));
+        }
         self.expr(e, sid, 64, v.signed)
     }
 
@@ -1329,6 +1338,113 @@ impl<'a> Compiler<'a> {
         }
         self.patch_all(out);
         Ok(())
+    }
+
+    /// The items with the reduction methods (`sum`, `product`, `and`, `or`, `xor`, without
+    /// `with`) of one-dimensional fixed-size arrays of vectors written out over their
+    /// elements, as wide as an element (IEEE 1800-2017 18.5.8.2, 7.12.3). `s == e` of a sum
+    /// becomes, per element `a[i]`, `a[i] == e - (the others)` (when `e` is no wider than an
+    /// element): a rule for the random element that gets its value last.
+    fn expand_reductions(&mut self, items: Vec<Item>, rv: &[RVar]) -> R<Vec<Item>> {
+        // the calls: (call, its operator, the elements, their width and sign)
+        let mut calls: Vec<(Expr, BinOp, Vec<Expr>, u32, bool)> = Vec::new();
+        let mut eqs: Vec<(Expr, usize)> = Vec::new();
+        for i in &items {
+            let mut found: Vec<Expr> = Vec::new();
+            let mut cands: Vec<Expr> = Vec::new();
+            {
+                let mut collect = |e: &Expr| {
+                    if matches!(e.kind, ExprKind::MethodCall(..) | ExprKind::Call(..) | ExprKind::Hier(_)) {
+                        cands.push(e.clone());
+                    }
+                    if let ExprKind::Binary(BinOp::Eq, ..) = e.kind {
+                        found.push(e.clone());
+                    }
+                };
+                Self::visit(&i.it, &mut |it| {
+                    if let CItem::Expr { e, .. } | CItem::Inside { e, .. } | CItem::Dist { e, .. } = it {
+                        Self::walk_expr(e, &mut collect);
+                    }
+                });
+            }
+            for c in cands {
+                let (op, arr) = match &c.kind {
+                    ExprKind::MethodCall(o, m, a) if a.iter().all(|x| matches!(x.kind, ExprKind::EmptyArg)) => (m.clone(), (**o).clone()),
+                    ExprKind::Call(n, a) if a.iter().all(|x| matches!(x.kind, ExprKind::EmptyArg)) => match n.rsplit_once('.') {
+                        Some((b, m)) => {
+                            let p: Vec<String> = b.split('.').map(String::from).collect();
+                            (m.to_string(), Expr::from(if p.len() == 1 { ExprKind::Ident(b.to_string()) } else { ExprKind::Hier(p) }))
+                        }
+                        None => continue,
+                    },
+                    ExprKind::Hier(p) if p.len() >= 2 => {
+                        let b = &p[..p.len() - 1];
+                        (p[p.len() - 1].clone(), Expr::from(if b.len() == 1 { ExprKind::Ident(b[0].clone()) } else { ExprKind::Hier(b.to_vec()) }))
+                    }
+                    _ => continue,
+                };
+                let op = match op.as_str() {
+                    "sum" => BinOp::Add,
+                    "product" => BinOp::Mul,
+                    "and" => BinOp::And,
+                    "or" => BinOp::Or,
+                    "xor" => BinOp::Xor,
+                    _ => continue,
+                };
+                let Some(f) = self.fixed_arr(&arr, i.sid)? else { continue };
+                if f.elem.leaf != crate::types::Leaf::Bits || f.elem.class != NONE {
+                    continue;
+                }
+                let elems: Vec<Expr> = (0..f.n).map(|k| Self::fixed_elem_at(&f, &arr, k)).collect();
+                calls.push((c, op, elems, f.elem.w, f.elem.signed));
+            }
+            for e in found {
+                eqs.push((e, i.sid));
+            }
+        }
+        if calls.is_empty() {
+            return Ok(items);
+        }
+        let join = |op: BinOp, v: &[Expr]| v.iter().cloned().reduce(|a, b| bin(op, a, b)).unwrap_or(num(0));
+        let cast = |w: u32, signed: bool, e: Expr| -> Expr {
+            let sign = if signed { CastSign::Signed } else { CastSign::Unsigned };
+            ExprKind::SizeCast { width: Box::new(num(w as i64)), sign, e: Box::new(e) }.into()
+        };
+        // `sum == e` and `e == sum`: each random element on its own
+        let mut whole: Vec<(String, Expr)> = Vec::new();
+        for (eq, sid) in &eqs {
+            let ExprKind::Binary(BinOp::Eq, l, r) = &eq.kind else { continue };
+            for (s, other) in [(l, r), (r, l)] {
+                let Some((_, _, elems, w, signed)) = calls.iter().find(|c| c.1 == BinOp::Add && key(&c.0) == key(s)) else { continue };
+                if Self::reads_rand(other, rv) || self.type_of(other, *sid).map_or(true, |t| t.width() > *w) {
+                    continue;
+                }
+                let parts: Vec<Expr> = (0..elems.len())
+                    .map(|k| {
+                        let others: Vec<Expr> = elems.iter().enumerate().filter(|(j, _)| *j != k).map(|(_, x)| x.clone()).collect();
+                        let rest = if others.is_empty() { (**other).clone() } else { bin(BinOp::Sub, (**other).clone(), join(BinOp::Add, &others)) };
+                        bin(BinOp::Eq, elems[k].clone(), cast(*w, *signed, rest))
+                    })
+                    .collect();
+                whole.push((key(eq), join(BinOp::LAnd, &parts)));
+                break;
+            }
+        }
+        let calls: Vec<(String, Expr)> = calls.into_iter().map(|(c, op, elems, w, signed)| (key(&c), cast(w, signed, join(op, &elems)))).collect();
+        let f = |e: &Expr| {
+            let mut x = e.clone();
+            for (k, to) in whole.iter().chain(calls.iter()) {
+                x = replace(&x, std::slice::from_ref(k), to);
+            }
+            x
+        };
+        Ok(items.into_iter().map(|i| Item { it: map_item(&i.it, &f), sid: i.sid }).collect())
+    }
+
+    /// Call `f` on `e` and on each expression inside it.
+    fn walk_expr(e: &Expr, f: &mut dyn FnMut(&Expr)) {
+        f(e);
+        e.for_each_child(&mut |c| Self::walk_expr(c, f));
     }
 
     /// The items without the soft constraints a `disable soft v` discards (IEEE 1800-2017

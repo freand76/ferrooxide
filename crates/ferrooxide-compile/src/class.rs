@@ -439,6 +439,8 @@ impl<'a> Compiler<'a> {
                     let (a, b) = (self.const_int(a, scope)?, self.const_int(b, scope)?);
                     dims.push((a.min(b), ((a - b).abs() + 1) as u32));
                     desc.push(a > b);
+                    // (its array methods and assignments with queues take the paths of those)
+                    self.sigs.has_dyn = true;
                 }
                 // (a queue, dynamic or associative array of structs, also of arrays of
                 // them: `layout` is that of its elements)
@@ -1427,6 +1429,14 @@ impl<'a> Compiler<'a> {
         if !matches!(&e.kind, ExprKind::Ident(_) | ExprKind::Hier(_) | ExprKind::Member(..) | ExprKind::MethodCall(..) | ExprKind::Index(..) | ExprKind::Call(..) | ExprKind::StaticCall(..) | ExprKind::Cond(..)) {
             return Ok(None);
         }
+        // (a whole array property is no handle)
+        if let ExprKind::Member(b, m) = &e.kind {
+            if let Ok(Some(c)) = self.handle_class(b, sid) {
+                if self.classes.list[c as usize].props.iter().rev().find(|p| p.name == *m).is_some_and(|p| !p.dims.is_empty()) {
+                    return Ok(None);
+                }
+            }
+        }
         Ok(match self.type_of(e, sid)? {
             Type::Class(c) => Some(c),
             _ => None,
@@ -1485,7 +1495,10 @@ impl<'a> Compiler<'a> {
             ExprKind::MethodCall(_, m, _) if m == "rand_mode" || m == "constraint_mode" => Ok(Some(Type::vec(32, true))),
             ExprKind::MethodCall(o, m, _) => {
                 let Some(c) = self.handle_class(o, sid)? else {
-                    // (a method of an array property: `heap.rs`)
+                    // (a method of an array property: `heap.rs`, `arrmeth.rs`)
+                    if matches!(o.kind, ExprKind::Member(..)) && self.fixed_arr(o, sid)?.is_some() {
+                        return Ok(None);
+                    }
                     if let Some(x) = self.enum_value_method(o, m, &[], sid)? {
                         return if m == "name" { Ok(Some(Type::Str)) } else { self.type_of(&x, sid).map(Some) };
                     }
@@ -1917,6 +1930,15 @@ impl<'a> Compiler<'a> {
                                 let dims: Vec<UnpackedDim> = p.dims.iter().zip(&p.desc).map(|(&(lo, k), &d)| (lo, k, d)).collect();
                                 let mut pairs = Vec::new();
                                 self.pattern_pairs(&lhs, &dims, items, init_scope, &mut pairs)?;
+                                for (l, r) in &pairs {
+                                    self.prop_assign(l, r, init_scope)?;
+                                }
+                                continue;
+                            }
+                        }
+                        // (and with an unpacked array concatenation)
+                        if matches!(init.kind, ExprKind::Concat(_)) && !self.prop(c, &n.name)?.dims.is_empty() {
+                            if let Some(pairs) = self.array_pairs(&lhs, init, init_scope)? {
                                 for (l, r) in &pairs {
                                     self.prop_assign(l, r, init_scope)?;
                                 }

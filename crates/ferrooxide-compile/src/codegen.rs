@@ -507,6 +507,22 @@ impl<'a> Compiler<'a> {
             }
             return Ok(Some(out));
         }
+        // an unpacked array concatenation (IEEE 1800-2017 10.10.1) of a one-dimensional
+        // array: elements and the elements of arrays, from left to right
+        if let (ExprKind::Concat(items), [n]) = (&rhs.kind, lshape.as_slice()) {
+            let mut vals = Vec::new();
+            for it in items {
+                match self.any_array_elems(it, sid)? {
+                    Some(a) if a.shape.len() == 1 && a.width == lw => vals.extend(a.elems),
+                    Some(_) => return self.err("an array of another element type or shape in an unpacked array concatenation"),
+                    None => vals.push(it.clone()),
+                }
+            }
+            if vals.len() != *n as usize {
+                return self.err(format!("an unpacked array concatenation of {} elements assigned to an array of {n}", vals.len()));
+            }
+            return Ok(Some(li.into_iter().zip(vals).collect()));
+        }
         let name = |c: &Self, s: Option<u32>, e: &Expr| match s {
             Some(s) => c.sig(s).name.clone(),
             None => match &e.kind {

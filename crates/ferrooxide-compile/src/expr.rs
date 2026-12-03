@@ -616,7 +616,30 @@ impl<'a> Compiler<'a> {
     pub(crate) fn array_equality(&mut self, e: &Expr, sid: usize) -> R<Option<Expr>> {
         let ExprKind::Binary(op @ (BinOp::Eq | BinOp::Ne | BinOp::CaseEq | BinOp::CaseNe), a, b) = &e.kind else { return Ok(None) };
         let arrayish = |x: &Expr| matches!(x.kind, ExprKind::Ident(_) | ExprKind::Hier(_) | ExprKind::Index(..) | ExprKind::Range(..) | ExprKind::IndexedRange(..));
-        if !self.sigs.has_dyn || !arrayish(a) || !arrayish(b) {
+        if !self.sigs.has_dyn {
+            return Ok(None);
+        }
+        // an array property (`obj.p`) with another one or an array variable
+        let member = |x: &Expr| matches!(x.kind, ExprKind::Member(..) | ExprKind::Hier(_));
+        if !self.classes.list.is_empty() && member(a) && member(b) {
+            if let (Some(fa), Some(fb)) = (self.fixed_arr(a, sid)?, self.fixed_arr(b, sid)?) {
+                if fa.prop.is_some() || fb.prop.is_some() {
+                    if fa.n != fb.n || fa.elem.w != fb.elem.w || fa.elem.leaf != fb.elem.leaf {
+                        return self.err("arrays of different shapes or element types are compared");
+                    }
+                    let eq = if matches!(op, BinOp::Eq | BinOp::Ne) { BinOp::Eq } else { BinOp::CaseEq };
+                    let all = (0..fa.n)
+                        .map(|k| Expr::new(ExprKind::Binary(eq, Box::new(Self::fixed_elem_at(&fa, a, k)), Box::new(Self::fixed_elem_at(&fb, b, k))), e.line))
+                        .reduce(|acc, c| Expr::new(ExprKind::Binary(BinOp::LAnd, Box::new(acc), Box::new(c)), e.line))
+                        .unwrap();
+                    return Ok(Some(match op {
+                        BinOp::Ne | BinOp::CaseNe => Expr::new(ExprKind::Unary(UnOp::LNot, Box::new(all)), e.line),
+                        _ => all,
+                    }));
+                }
+            }
+        }
+        if !arrayish(a) || !arrayish(b) {
             return Ok(None);
         }
         // (an operand that is no fixed-size array is left to the other paths, also to report

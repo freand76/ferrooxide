@@ -37,12 +37,16 @@ pub(crate) struct ArrMethod<'e> {
     pub with: Option<(&'e Expr, usize)>,
 }
 
-/// A whole one-dimensional fixed-size array (`sig`) of vectors, reals, strings or class
-/// handles: `n` elements, declared with a descending range (`desc`).
-#[derive(Clone, Copy)]
+/// A whole one-dimensional fixed-size array (`sig`, or a property `prop`) of vectors, reals,
+/// strings or class handles: `n` elements, declared with a descending range (`desc`).
+#[derive(Clone)]
 pub(crate) struct FixedArr {
-    /// the array
+    /// the array (NONE: a property)
     pub sig: u32,
+    /// an array property: `obj.p` and the scope it is compiled in
+    pub prop: Option<(Expr, usize)>,
+    /// the lowest index
+    pub lo: i64,
     /// the number of elements
     pub n: u32,
     /// declared with a descending range
@@ -502,8 +506,16 @@ impl<'a> Compiler<'a> {
         let sym = match &e.kind {
             ExprKind::Ident(n) => self.lookup(n, sid),
             ExprKind::Hier(p) => self.lookup_hier(p, sid),
+            ExprKind::Member(b, m) if !self.classes.list.is_empty() => return Ok(self.fixed_prop(e, b, m, sid)),
             _ => return Ok(None),
         };
+        // (`h.p` written as a hierarchical name: a property through a handle)
+        if let (None, ExprKind::Hier(p), false) = (&sym, &e.kind, self.classes.list.is_empty()) {
+            let n = p.len();
+            let b: Expr = if n == 2 { ExprKind::Ident(p[0].clone()).into() } else { ExprKind::Hier(p[..n - 1].to_vec()).into() };
+            let m: Expr = ExprKind::Member(Box::new(b.clone()), p[n - 1].clone()).into();
+            return Ok(self.fixed_prop(&m, &b, &p[n - 1], sid));
+        }
         let Some(Sym::Sig(s)) = sym else { return Ok(None) };
         let i = self.sig(s);
         if i.depth == 0 || self.sigs.md_dims.contains_key(&s) || self.sigs.layout.get(&s).is_some_and(|l| l.fields.is_some()) {
@@ -522,7 +534,36 @@ impl<'a> Compiler<'a> {
         };
         let two_state = self.sigs.two_state.contains(&self.canon(s));
         let elem = Elem { w: i.width, signed: i.signed, leaf, two_state, class, nested: NONE };
-        Ok(Some(FixedArr { sig: s, n: i.depth, desc: self.sigs.desc_arrays.contains(&s), elem }))
+        Ok(Some(FixedArr { sig: s, prop: None, lo: i.arr_lo, n: i.depth, desc: self.sigs.desc_arrays.contains(&s), elem }))
+    }
+
+    /// `fixed_arr` of `e` = `b.m`: a one-dimensional fixed-size array property, not of
+    /// structs.
+    fn fixed_prop(&mut self, e: &Expr, b: &Expr, m: &str, sid: usize) -> Option<FixedArr> {
+        let c = self.handle_class(b, sid).ok()??;
+        let p = self.classes.list[c as usize].props.iter().rev().find(|p| p.name == m)?.clone();
+        let ([(lo, n)], None) = (p.dims.as_slice(), &p.layout) else { return None };
+        let (w, signed, leaf, class) = match p.ty {
+            Type::Vec { w, signed } => (w, signed, Leaf::Bits, NONE),
+            Type::Real => (64, false, Leaf::Real, NONE),
+            Type::Str => (64, false, Leaf::Str, NONE),
+            Type::Class(k) => (64, false, Leaf::Bits, k),
+            _ => return None,
+        };
+        let elem = Elem { w, signed, leaf, two_state: false, class, nested: NONE };
+        Some(FixedArr { sig: NONE, prop: Some((e.clone(), sid)), lo: *lo, n: *n, desc: p.desc[0], elem })
+    }
+
+    /// The element of array property `f` at index `k` from the left: `obj.p[i]`.
+    fn prop_elem_at(f: &FixedArr, k: u32) -> Expr {
+        Self::fixed_elem_at(f, &f.prop.as_ref().unwrap().0, k)
+    }
+
+    /// The element of `f` (named by `e`, or its property) at index `k` from the left: `e[i]`.
+    pub(crate) fn fixed_elem_at(f: &FixedArr, e: &Expr, k: u32) -> Expr {
+        let i = if f.desc { f.lo + (f.n - 1 - k) as i64 } else { f.lo + k as i64 };
+        let base = f.prop.as_ref().map_or(e, |p| &p.0);
+        ExprKind::Index(Box::new(base.clone()), Box::new(crate::types::num(i))).into()
     }
 
     /// `base.m` / `base.m(args)` where `base` is a fixed-size array and `m` an array
@@ -602,14 +643,29 @@ impl<'a> Compiler<'a> {
 
     /// The index of the leftmost element of `f`.
     fn fixed_left(&self, f: &FixedArr) -> i64 {
-        let lo = self.sig(f.sig).arr_lo;
-        if f.desc { lo + f.n as i64 - 1 } else { lo }
+        if f.desc { f.lo + f.n as i64 - 1 } else { f.lo }
     }
 
     /// A new queue with the elements of `f` from left to right: the slot of its handle.
     pub(crate) fn fixed_to_queue(&mut self, f: &FixedArr) -> u32 {
         let q = self.empty_queue();
         let (sig, elem) = (f.sig, f.elem);
+        // (a property: element by element)
+        if let Some((_, sid)) = f.prop {
+            for k in 0..f.n {
+                let x = Self::prop_elem_at(f, k);
+                let v = match elem.leaf {
+                    Leaf::Real => self.rexpr(&x, sid),
+                    Leaf::Str => self.str_expr(&x, sid),
+                    Leaf::Bits if elem.class != NONE => self.handle_value(&x, sid),
+                    Leaf::Bits => self.expr(&x, sid, elem.w, elem.signed),
+                };
+                // (an error was reported when the property was found)
+                let Ok(v) = v else { break };
+                self.push(q, v, elem);
+            }
+            return q;
+        }
         let el = self.tmp(elem.w);
         self.fixed_loop(f, |c, ix, _| {
             c.emit(Instr::ArrRead { d: el, sig, ix });
@@ -633,12 +689,24 @@ impl<'a> Compiler<'a> {
         let j = self.emit(Instr::Jz { c: ok, w: 1, to: 0 });
         let sig = f.sig;
         let v = self.tmp(elem.w);
+        if let Some((_, sid)) = f.prop {
+            for k in 0..f.n {
+                let i = self.const_slot(&Const::from_i64(k as i64, 32, true));
+                self.emit(Instr::Heap { op: HeapOp::Get, d: v, a: q, b: i, c: NONE, w: elem.w, t, at: 0 });
+                let x = Self::prop_elem_at(f, k);
+                let st = if mode == StoreMode::Nba { rt::StoreMode::Nba } else { rt::StoreMode::Blocking };
+                if self.store_value(&crate::stmt::Lhs::Expr(&x, sid), v, elem.w, st).is_err() {
+                    break;
+                }
+            }
+        } else {
         self.fixed_loop(f, |c, ix, i| {
             c.emit(Instr::Heap { op: HeapOp::Get, d: v, a: q, b: i, c: NONE, w: elem.w, t, at: 0 });
             c.emit(Instr::Store { t: rt::Target::Elem { sig, ix }, s: v, mode });
             Ok(())
         })
         .unwrap();
+        }
         let h = self.here();
         self.patch(j, h);
         if free {
@@ -716,6 +784,12 @@ impl<'a> Compiler<'a> {
         if let Some(f) = self.fixed_arr(e, sid)? {
             if f.elem.class != NONE {
                 return self.err("printing an array of class handles is not supported");
+            }
+            // (a property: its elements as a queue)
+            if f.prop.is_some() {
+                let q = self.fixed_to_queue(&f);
+                let t = Self::heap_ty_of(f.elem, DynKind::Queue(0));
+                return Ok(Some(rt::FmtArg::Agg { s: q, w: f.elem.w, t, signed: f.elem.signed }));
             }
             return Ok(Some(rt::FmtArg::ArrAgg { sig: f.sig, desc: f.desc, signed: f.elem.signed, elem: kind_of(f.elem) }));
         }

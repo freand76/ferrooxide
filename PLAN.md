@@ -1,8 +1,8 @@
 # ferrooxide — plan
 
 ## Status (2026-12-03)
-- sv-tests 5051/5112 (98.8%), baseline `target/svtests-baseline.res`; chapters 5, 6, 11, 20
-  complete outside UVM. 61 left, ~11 unwinnable (need what the standard forbids, or files
+- sv-tests 5054/5112 (98.9%), baseline `target/svtests-baseline.res`; chapters 5, 6, 11, 20
+  complete outside UVM. 58 left, ~11 unwinnable (need what the standard forbids, or files
   missing).
 - Speed vs Icarus (cycles, `speed` profile): cpuish 13x, mixed 19x, real design 10-13x.
 - Debug: `-i`, `--mcp` (JSON-RPC stdio), `--cdsp` (CXXRTL protocol, value history in
@@ -30,8 +30,8 @@ Keep UVM possible: class features per specialization and for classes declared la
 wait machinery must not assume static targets (A3).
 
 1. **sv-tests by tests won**:
-   - randomization (~4): whole-array constraints, constraints on
-     members of rand objects (18.5.9), rand struct members.
+   - randomization (1): constraints on members of rand objects (18.5.9); rand struct
+     members.
    - assertions (~16): sequence/property local variables (needs an engine with attempt
      threads), `expect`, clocks inside sequences, `until`, assertions in procedures,
      `bind`, `@seq`.
@@ -127,7 +127,7 @@ Data / testbench:
   handle keys (key is a vector); queue element writes with `<=` (immediate).
 - Classes: `->>` of event properties; events of subroutines/modules assigned to event
   properties; queues/darrays of events; `C::get().v = 1`; untyped `mailbox`; members of
-  `P::f().p`; whole array properties (except initializer pattern); class handle ports; NBAs
+  `P::f().p`; whole array properties as subroutine arguments or of more than one dimension; class handle ports; NBAs
   to properties; constraints on elements of rand darrays/queues; real/string rand
   properties; rand arrays of handles; plus the randomization items in Next 1. A class
   declared in a class.

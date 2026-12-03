@@ -1056,6 +1056,10 @@ impl<'a> Compiler<'a> {
                         let st = Stmt::Assign { lhs: lhs.clone(), rhs: r, nonblocking: false, timing: None, line: *line };
                         return self.stmt(&st, sid);
                     }
+                    // (from a queue or dynamic array)
+                    if self.fixed_from_dyn(lhs, rhs, false, sid)? {
+                        return Ok(());
+                    }
                     if let Some(pairs) = self.array_pairs(lhs, rhs, sid)? {
                         for (l, r) in pairs {
                             self.stmt(&Stmt::Assign { lhs: l, rhs: r, nonblocking: false, timing: None, line: *line }, sid)?;

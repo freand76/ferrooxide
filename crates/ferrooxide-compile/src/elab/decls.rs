@@ -735,6 +735,10 @@ impl<'a> Compiler<'a> {
             self.prog.mem[slot + 1] = 0;
             self.code.init_touch.push(s);
         } else {
+            // (an unpacked array concatenation: element by element, at time 0)
+            if depth > 0 && matches!(init.kind, ExprKind::Concat(_)) {
+                return self.err("an unpacked array concatenation is assigned at time 0");
+            }
             if depth == 0 {
                 self.code.init_touch.push(s);
             }
