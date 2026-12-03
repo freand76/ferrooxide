@@ -1,6 +1,6 @@
 # ferrooxide
 
-A fast, 4-state, event-driven Verilog simulator written in Rust, with a Cranelift JIT.
+A fast, 4-state, event-driven Verilog simulator written in Rust, with a JIT compiler.
 
 The name is made up: a play on *ferric oxide*, better known as rust, the language it is
 written in.
@@ -275,7 +275,7 @@ one-shot code generation:
 |-------|----------|
 | `ferrooxide-front` | preprocessor, lexer, IEEE 1800 parser (syntax tree), lowering to the AST |
 | `ferrooxide-compile` | elaboration (parameters, hierarchy, generate, port collapsing, types), code generation |
-| `ferrooxide-rt` | 4-state ops, scheduler, interpreter, Cranelift JIT, process fusion, VCD, value history |
+| `ferrooxide-rt` | 4-state ops, scheduler, interpreter, JIT (code generation with [Cranelift](https://cranelift.dev)), process fusion, VCD, value history |
 | `ferrooxide` | command-line tool, interactive mode, MCP and CXXRTL debug servers |
 
 ## License
