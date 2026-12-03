@@ -215,6 +215,8 @@ pub struct Compiler<'a> {
     pub(crate) enums: enums::Enums,
     /// `FX_R4CHECK`: the compiler's type resolution compared with the lowering's
     pub(crate) r4: resolve::R4Check,
+    /// the typedefs being resolved (scope, name): one that names itself is an error
+    pub(crate) typedefs_resolving: Vec<(usize, String)>,
 }
 
 /// The module hierarchy: modules, instance scopes, packages, defparams.
@@ -667,6 +669,7 @@ impl<'a> Compiler<'a> {
                 ..Default::default()
             },
             diag: Diag::default(),
+            typedefs_resolving: Vec::new(),
             r4: resolve::R4Check { check: std::env::var_os("FX_R4CHECK").is_some_and(|v| v != "0"), ..Default::default() },
             code: Code {
                 job_scope: usize::MAX,

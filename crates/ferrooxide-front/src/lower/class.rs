@@ -69,8 +69,6 @@ impl Lower {
         let saved_cbodies = std::mem::replace(&mut self.extern_cbodies, cbodies);
         // (the bodies are lowered here: classes declared before the last of them are known)
         let is_body = |it: &&t::Item| matches!(it, t::Item::Subroutine(s) if matches!(s.name.scopes.as_slice(), [sc] if sc.name == c.name && sc.params.is_none()));
-        // (and the typedefs before it, when a body names them)
-        let mut later = HashMap::new();
         if let Some(last) = rest.iter().rposition(is_body) {
             for it in &rest[..last] {
                 if let t::Item::Class(x) = it {
@@ -78,18 +76,11 @@ impl Lower {
                         self.types.insert(x.name.clone(), Self::class_type(&x.name));
                     }
                 }
-                if let t::Item::Typedef(td @ t::Typedef::Type { name, .. }) = it {
-                    if !self.types.contains_key(name) {
-                        later.entry(name.clone()).or_insert_with(|| td.clone());
-                    }
-                }
             }
         }
-        let saved_later = std::mem::replace(&mut self.later_typedefs, later);
         let saved_bodies = std::mem::replace(&mut self.extern_bodies, bodies);
         let r = self.class_decl_body(c);
         self.extern_bodies = saved_bodies;
-        self.later_typedefs = saved_later;
         self.extern_cbodies = saved_cbodies;
         let specs = std::mem::replace(&mut self.specs, saved_specs);
         r.map(|mut d| {

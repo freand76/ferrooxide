@@ -300,7 +300,15 @@ impl<'a> Compiler<'a> {
                 }
                 let mut r = match self.find_type_name(scope.as_deref(), name, sid) {
                     Some(Named::Typedef(td, ts)) => {
-                        let mut r = self.resolve_dt(&td.ty, ts)?;
+                        // (IEEE 1800-2017 6.18: a type defined through itself)
+                        let key = (ts, td.name.clone());
+                        if self.typedefs_resolving.contains(&key) {
+                            return self.err(format!("typedef '{}' is defined through itself", td.name));
+                        }
+                        self.typedefs_resolving.push(key);
+                        let r = self.resolve_dt(&td.ty, ts);
+                        self.typedefs_resolving.pop();
+                        let mut r = r?;
                         // (an array of elements of the named type: its own dimensions are
                         // outer, IEEE 1800-2017 7.4.5)
                         let mut own = self.eval_dims(&td.dims, ts)?;

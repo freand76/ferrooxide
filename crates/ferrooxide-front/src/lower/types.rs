@@ -412,8 +412,9 @@ impl Lower {
                     // `pkg::T`: the package's type becomes visible here (inside `pkg` itself, its
                     // own type, found below)
                     if !self.pkg_ctx.as_ref().is_some_and(|c| c.name == s.name) {
-                        let Some(p) = self.packages.get(&s.name).cloned() else { return Ok(None) };
-                        let Some(t) = p.types.get(&n.name) else { return Ok(None) };
+                        // (an unknown package or type: the compiler reports it)
+                        let Some(p) = self.packages.get(&s.name).cloned() else { return Ok(Some((named(vec![]), TypeName::default()))) };
+                        let Some(t) = p.types.get(&n.name) else { return Ok(Some((named(vec![]), TypeName::default()))) };
                         self.use_package(&s.name);
                         // a class of the package: named `P::C` for the compiler (visible
                         // where `P` is, e.g. as a type parameter's value in another package)
@@ -427,17 +428,8 @@ impl Lower {
                 if n.scopes.is_empty() {
                     self.wild_ref(&n.name, ty.loc)?;
                 }
-                // a typedef after the class whose method body this is: lowered here too
-                // (again at its place)
-                if n.scopes.is_empty() && !self.types.contains_key(&n.name) {
-                    if let Some(td) = self.later_typedefs.get(&n.name).cloned() {
-                        let k = self.new_typedefs.len();
-                        self.typedef(&td, &[])?;
-                        // (its item comes at its place)
-                        self.new_typedefs.truncate(k);
-                    }
-                }
-                let Some(mut t) = self.types.get(&n.name).map(|t| (**t).clone()) else { return Ok(None) };
+                // (a name the lowering does not know: the compiler's)
+                let mut t = self.types.get(&n.name).map(|t| (**t).clone()).unwrap_or_default();
                 // dimensions after a type name are outer to the type's own
                 let outer = self.packed_dims(&ty.packed, ty.loc)?;
                 t.ranged |= !outer.is_empty();

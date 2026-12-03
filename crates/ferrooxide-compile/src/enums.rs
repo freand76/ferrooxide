@@ -52,7 +52,11 @@ impl<'a> Compiler<'a> {
         // the base type: its range and signing (none: `int`)
         let int: DataType = DataType::int(ferrooxide_front::ast::IntKw::Int, None, vec![], e.items.first().map_or(line, |i| i.line));
         let base = e.base.as_ref().unwrap_or(&int);
+        if base.line != Loc::NONE {
+            self.line = base.line;
+        }
         let r = self.resolve_dt(base, sid)?;
+        self.line = line;
         let p = &r.packed;
         let signed = p.signed;
         let range = p.dims.first().copied().filter(|_| p.dims.len() == 1);

@@ -54,9 +54,6 @@ pub(crate) struct Lower {
     pub(crate) spec_of: Vec<(String, String)>,
     /// typedefs lowered ahead of their place for a forward declaration (node addresses)
     early: HashSet<usize>,
-    /// while a class with extern methods is lowered: the typedefs between it and the last
-    /// method body, by name, lowered where a body names them
-    later_typedefs: HashMap<String, crate::syntax::tree::Typedef>,
     /// the typedefs `typedef` lowered, for its caller to put in the scope's items
     new_typedefs: Vec<Rc<Typedef>>,
     /// items at file scope ($unit): added to every module that follows
@@ -211,7 +208,6 @@ impl Lower {
             spec_count: 0,
             spec_of: Vec::new(),
             early: HashSet::new(),
-            later_typedefs: HashMap::new(),
             new_typedefs: Vec::new(),
             unit_items: Vec::new(),
             unit_vars: Vec::new(),

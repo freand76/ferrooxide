@@ -197,7 +197,9 @@ machinery must not assume static targets only (A3).
       The checks that need a resolved type (packed struct members, enum base types, keys,
       nets of class type, arrays of queue typedefs) are the compiler's; `TypeKind::
       Resolved`, `Written` and the compiler's bridges (`resolve_type`, `sv_of`) are gone.
-      Left: typedef_test_25.
+      typedef_test_25 DONE 2026-12-03: the compiler resolves every typedef of a module,
+      package or generate scope after its declarations (an unused one is checked too),
+      and reports a typedef defined through itself.
    5. **Enums in the compiler.** The constants are declared by the compiler when the
       typedef or declaration with the enum type is elaborated (in that scope; `p::C`,
       inherited ones in classes); the lowering's generated `localparam`s and `pending`
@@ -314,6 +316,8 @@ machinery must not assume static targets only (A3).
       (`WildCheck`) are checked in the compiler; the lowering's `Package` table and
       `mod_pkgs`, `unit_*`, `type_scope`, `pkg_ctx` go. `let` and named
       sequences/properties declared in packages then work (lookup in the package scope).
+      Started 2026-12-03: the lowering writes a type name it does not know as written (the
+      compiler reports unknown types); `later_typedefs` is gone.
    10. **The rest and cleanup.** Whatever name table is left in `Lower` (genvar checks,
       modports, nettypes, interface port types: a typedef of an interface port's type,
       sv-test tnoc) moves to the compiler. `lower/mod.rs` doc and CLAUDE.md (Layout,

@@ -89,6 +89,13 @@ impl<'a> Compiler<'a> {
     ) -> R<()> {
         self.scope_defs(items, sid, module_level)?;
         let port_dirs = self.declarations(items, sid, module_level, port_conns, parent_scope)?;
+        // (a typedef nothing uses is checked too: its names are defined, IEEE 1800-2017 6.18)
+        for it in items {
+            if let Item::Typedef(td) = it {
+                self.line = td.line;
+                self.resolve_dt(&DataType::of(TypeKind::Named { scope: None, name: td.name.clone() }, td.line), sid)?;
+            }
+        }
         // function and task ports declared without a range that get one later: warned about
         // (as the reference does) by subroutine name
         let mut subs: Vec<&SubroutineDecl> = items.iter().filter_map(|it| if let Item::Subroutine(f) = it { Some(f) } else { None }).collect();
