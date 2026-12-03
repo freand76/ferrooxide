@@ -226,8 +226,6 @@ pub struct Compiler<'a> {
     pub(crate) sigs: Sigs,
     pub(crate) classes: class::Classes<'a>,
     pub(crate) enums: enums::Enums,
-    /// `FX_R4CHECK`: the compiler's type resolution compared with the lowering's
-    pub(crate) r4: resolve::R4Check,
     /// the typedefs being resolved (scope, name): one that names itself is an error
     pub(crate) typedefs_resolving: Vec<(usize, String)>,
 }
@@ -631,9 +629,6 @@ pub fn compile_dialect(
     if let Some(e) = c.sigs.mem_error.take() {
         return Err(e);
     }
-    if c.r4.check {
-        eprintln!("R4CHECK: {} types compared, {} differ", c.r4.compared, c.r4.differ);
-    }
     c.prog.scratch_words = SCRATCH_WORDS;
     c.prog.precision = c.gprec;
     if lint {
@@ -686,7 +681,6 @@ impl<'a> Compiler<'a> {
             },
             diag: Diag::default(),
             typedefs_resolving: Vec::new(),
-            r4: resolve::R4Check { check: std::env::var_os("FX_R4CHECK").is_some_and(|v| v != "0"), ..Default::default() },
             code: Code {
                 job_scope: usize::MAX,
                 ..Default::default()

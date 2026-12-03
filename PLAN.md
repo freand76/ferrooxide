@@ -25,11 +25,12 @@
 ```
  .v/.sv files
      │  ferrooxide-front    preprocessor → lexer → syntax/: IEEE 1800 parser (syntax tree, only
-     │                      type names resolved) → lower/: tables, enums, packages, classes,
-     ▼                      expansions; "X is not supported" at its line
-   AST  (declarations keep their data type; `Expr::Member`, `Expr::Pattern`)
-     │  ferrooxide-compile  elaboration: params, hierarchy flattening, port collapsing, a `Type`
-     │                      per signal and `type_of(expr)`, packed layouts, IEEE width/sign
+     │                      type names resolved) → lower/: desugaring, names and types as
+     ▼                      written; "X is not supported" at its line
+   AST  (types, scoped names, imports and exports as written)
+     │  ferrooxide-compile  elaboration: params, hierarchy flattening, port collapsing; names,
+     │                      types, classes and packages resolved in scopes; a `Type` per
+     │                      signal and `type_of(expr)`, packed layouts, IEEE width/sign
      ▼                      rules, codegen to bytecode (subroutines inlined)
   Program  (flat memory image + per-process bytecode + static fan-out tables + classes)
      │  ferrooxide-rt       event scheduler + bytecode VM, lowering to fast ops, fusion,
@@ -349,6 +350,9 @@ machinery must not assume static targets only (A3).
       sv-test tnoc) moves to the compiler. `lower/mod.rs` doc and CLAUDE.md (Layout,
       Rules: "the lowering resolves no names") are rewritten for the new split; dead AST
       fields deleted. PLAN's Architecture picture updated.
+      Docs DONE 2026-12-03: the lowering's module doc, CLAUDE.md and the Architecture
+      picture describe the new split; `FX_R4CHECK` and `tests/r4check.py` are gone (they
+      compared nothing any more); no AST field is unused. Left: the tables named above.
 
 2. **sv-tests features, by tests won**, in this order (84 left; about 11 are not to be
    won: they need what the standard forbids or their files are missing):

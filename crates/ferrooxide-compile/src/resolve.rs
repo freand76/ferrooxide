@@ -2,10 +2,6 @@
 //! packed dimensions, signing, structs and unions, enums, type names (typedefs in the
 //! compiler's scopes, type parameters, classes), virtual interfaces and `type(e)`; and from
 //! them the types of declarations (`decl_ty`: kind, sign, packed ranges, layout).
-//!
-//! `FX_R4CHECK=1` (`R4Check`) is the switch for comparing a computation the lowering still
-//! does with the compiler's before a slice of R4 moves it (`tests/r4check.py`). At the
-//! moment it compares nothing: the lowering resolves no types.
 
 use crate::types::{Fields, Leaf, Packed, Type};
 use crate::{Compiler, Sym, R};
@@ -435,15 +431,6 @@ impl<'a> Compiler<'a> {
             TypeKind::TypeOf(e) => self.typeof_resolved(e, sid)?,
         })
     }
-}
-
-/// The state of `FX_R4CHECK`.
-#[derive(Default)]
-pub(crate) struct R4Check {
-    pub(crate) check: bool,
-    /// declarations compared, and those that differed
-    pub(crate) compared: u32,
-    pub(crate) differ: u32,
 }
 
 /// A declaration's type resolved (R4 slice 3): what declarations of signals, variables,

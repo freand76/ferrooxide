@@ -9,8 +9,9 @@ behaviour). Plan and status: `PLAN.md`.
 ## Layout
 - `crates/ferrooxide-front`: preprocessor, lexer, parser, AST (UDP tables are lexed as raw text).
   `syntax/`: the IEEE 1800 parser (keywords, tokens, syntax tree; it knows nothing but type
-  names); `lower/`: syntax tree -> AST (type tables, enums, packages, expansions), reporting
-  what it cannot do at its line.
+  names); `lower/`: syntax tree -> AST, names and types as written (it desugars: expansions,
+  time literals, out-of-class bodies merged into their classes), reporting what it cannot
+  do at its line.
 - `crates/ferrooxide-compile`: `lib.rs` (compiler state in sub-structs, scopes, name lookup,
   constant evaluation), `types.rs` (`Type` per signal, `type_of(expr)`, packed layouts,
   struct member chains, assignment patterns), `elab/` (hierarchy, params, declarations, the
@@ -33,8 +34,6 @@ tests/parsecheck.py [--baseline]     # parser (--parse-only) over sv-tests, the 
                                      # suite, tests/ and real designs; changes vs the baseline
 tests/svtests.py [--baseline] [--tags]  # sv-tests as its ferrooxide runner runs them (all
                                      # modes, :assert: checks); changes vs the baseline
-tests/r4check.py [--suite|--svtests]  # FX_R4CHECK=1 over the suite and sv-tests: the
-                                     # compiler's type resolution vs the lowering's (R4)
 cargo build --profile speed          # with LTO, for speed measurements only (target/speed/)
 perf stat -e cycles target/speed/ferrooxide bench/cpuish.v   # perf works on this machine
 ```
@@ -52,8 +51,10 @@ memory limit, default 2048), `FX_MEM_LIMIT_MB` (address-space cap of the process
   New syntax also gets a parser snapshot in `crates/ferrooxide-front/tests/parse/` (a file,
   or a directory for a multi-file unit, with its `.ast`); review the `.ast` diff when blessing.
 - Front end: the parser (`syntax/`) builds what the source says and resolves no names except
-  type names (needed to parse `T x;`, `T'(e)`, `$bits(T)`); everything else (types, members,
-  packages, expansions) belongs in the lowering (`lower/`) or the compiler. New syntax gets
+  type names (needed to parse `T x;`, `T'(e)`, `$bits(T)`); the lowering (`lower/`) desugars
+  and resolves no names either: it writes names, types and scoped names (`P::x`,
+  `C #(..)::y`) as written, and the compiler gives them their meaning (types, members,
+  classes, packages, imports and exports). New syntax gets
   its own tree node (`syntax/tree.rs`), never a `$__` pseudo call or a reuse of an unrelated
   node. The lowering reports what it cannot handle as "X is not supported" at its line; it
   never drops or approximates a construct silently. `--parse-only` / `tests/parsecheck.py`

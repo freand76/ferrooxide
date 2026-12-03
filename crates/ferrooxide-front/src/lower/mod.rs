@@ -1,10 +1,13 @@
 //! Lowering: the syntax tree (`crate::syntax::tree`) to the AST the compiler reads
-//! (`crate::ast`). It does what the old parser does besides parsing, walking the tree in
-//! source order: type and variable tables, struct member chains, assignment patterns,
-//! enum names (the compiler declares the constants), array queries, packages and `$unit`,
-//! time literals, the expansions of foreach, case-inside, unique/priority, `iff`, `++`,
-//! hierarchical-name segments and unnamed instances. What has nothing behind it fails with "... is not supported" at its
-//! line.
+//! (`crate::ast`), walking the tree in source order. It desugars and resolves no names:
+//! names, types, scoped names, imports and exports stay as written (the compiler gives
+//! them their meaning); it expands case-inside, unique/priority, `iff`, `++`, time
+//! literals, hierarchical-name segments and unnamed instances, merges out-of-class bodies
+//! into their classes, and lists what the compiler needs in order (the specializations
+//! a scope names, the names a package uses, the names a module uses before declaring
+//! them). Its tables hold only what source order decides: the kinds of type names
+//! (forward typedefs), the classes and packages declared so far. What has nothing behind
+//! it fails with "... is not supported" at its line.
 
 mod assert;
 mod class;
