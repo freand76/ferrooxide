@@ -37,6 +37,8 @@ pub struct Session {
     started: bool,
     /// `$finish` was called
     finished: bool,
+    /// the final blocks have run (`finish`)
+    ended: bool,
     /// watched signals: (name, signal, radix, last value)
     watches: Vec<(String, u32, char, String)>,
     /// breakpoints: (name, signal, value to stop at (None: any change), last value)
@@ -98,6 +100,7 @@ pub fn load(o: &LoadOptions) -> Result<Session, String> {
         precision,
         started: false,
         finished: false,
+        ended: false,
         watches: Vec::new(),
         breaks: Vec::new(),
         load_report: report,
@@ -133,7 +136,7 @@ fn unit_name(p: i32) -> String {
 impl Session {
     /// A session for a simulator prepared elsewhere (signals made forceable by the caller).
     pub fn from_sim(sim: Sim, precision: i32, load_report: String) -> Session {
-        Session { sim, precision, started: false, finished: false, watches: Vec::new(), breaks: Vec::new(), load_report, reload: None, traces: Vec::new() }
+        Session { sim, precision, started: false, finished: false, ended: false, watches: Vec::new(), breaks: Vec::new(), load_report, reload: None, traces: Vec::new() }
     }
 
     /// Load the design again (sources and data files as they are now) and start over at time
@@ -345,11 +348,24 @@ impl Session {
         Ok((full, sig, w))
     }
 
+    /// The planes of a value typed for `sig`: a real number for a `real`, else a Verilog
+    /// number of `w` bits.
+    fn value_for(&self, sig: u32, value: &str, w: u32) -> Result<Vec<u64>, String> {
+        let bad = || format!("bad value '{value}'");
+        if self.sim.signal_is_real(sig) {
+            let r: f64 = value.replace('_', "").parse().map_err(|_| bad())?;
+            let mut planes = vec![0u64; 2 * w.div_ceil(64) as usize];
+            planes[0] = r.to_bits();
+            return Ok(planes);
+        }
+        parse_value(value, w).ok_or_else(bad)
+    }
+
     /// Assign (`force` false) or force a value given as a Verilog number.
     pub fn set(&mut self, name: &str, value: &str, force: bool) -> Result<String, String> {
         self.ensure_started();
         let (full, sig, w) = self.scalar(name)?;
-        let planes = parse_value(value, w).ok_or_else(|| format!("bad value '{value}'"))?;
+        let planes = self.value_for(sig, value, w)?;
         if force {
             self.sim.force(sig, &planes);
             Ok(format!("{full} forced to {}", self.sim.format_signal(sig, 'h')))
@@ -387,7 +403,7 @@ impl Session {
     pub fn add_break(&mut self, name: &str, value: Option<&str>) -> Result<String, String> {
         let (full, sig, w) = self.scalar(name)?;
         let v = match value {
-            Some(v) => Some(parse_value(v, w).ok_or_else(|| format!("bad value '{v}'"))?),
+            Some(v) => Some(self.value_for(sig, v, w)?),
             None => None,
         };
         let now = self.sim.format_signal(sig, 'b');
@@ -453,8 +469,12 @@ impl Session {
         format!("tracing {}", if on { "resumed" } else { "paused" })
     }
 
-    /// Run the final blocks and flush the outputs.
+    /// Run the final blocks and flush the outputs, once: later calls do nothing.
     pub fn finish(&mut self) {
+        if self.ended {
+            return;
+        }
+        self.ended = true;
         self.ensure_started();
         self.sim.finish();
     }
@@ -472,29 +492,45 @@ pub fn parse_time(t: &str, precision: i32) -> Option<u64> {
     t.parse().ok()
 }
 
-/// A Verilog number as value and unknown planes of `w` bits.
+/// A Verilog number as value and unknown planes of `w` bits. A sized number has its size
+/// (IEEE 1800-2017 5.7.1: x/z in the leftmost digit extend to the size, then zero extension);
+/// an unsized one fills the width. A leading `-` negates the value at `w` bits.
 pub fn parse_value(s: &str, w: u32) -> Option<Vec<u64>> {
     let n = w.div_ceil(64) as usize;
     let mut out = vec![0u64; 2 * n];
     let s = s.replace('_', "");
-    let (base, digits) = match s.find('\'') {
+    let (neg, s) = match s.strip_prefix('-') {
+        Some(r) => (true, r.to_string()),
+        None => (false, s),
+    };
+    let (size, base, digits) = match s.find('\'') {
         Some(i) => {
+            let size = match s[..i].trim() {
+                "" => None,
+                d => Some(d.parse::<u32>().ok().filter(|&k| k > 0)?),
+            };
             let rest = &s[i + 1..];
             let rest = rest.strip_prefix(['s', 'S']).unwrap_or(rest);
             let b = rest.chars().next()?;
             match b.to_ascii_lowercase() {
-                'b' => (1, rest[1..].to_string()),
-                'o' => (3, rest[1..].to_string()),
-                'h' => (4, rest[1..].to_string()),
-                'd' => (0, rest[1..].to_string()),
+                'b' => (size, 1, rest[1..].to_string()),
+                'o' => (size, 3, rest[1..].to_string()),
+                'h' => (size, 4, rest[1..].to_string()),
+                'd' => (size, 0, rest[1..].to_string()),
                 // '0 '1 'x 'z: fill
-                _ => (5, rest.to_string()),
+                _ if size.is_none() && rest.len() == 1 => (None, 5, rest.to_string()),
+                _ => return None,
             }
         }
-        None => (0, s.clone()),
+        None => (None, 0, s.clone()),
     };
+    if digits.is_empty() {
+        return None;
+    }
+    // the bits the number has: its size, at most the width
+    let lim = size.map_or(w, |k| k.min(w));
     let set = |out: &mut Vec<u64>, bit: u32, a: u64, b: u64| {
-        if bit < w {
+        if bit < lim {
             let (k, sh) = ((bit / 64) as usize, bit % 64);
             out[k] |= a << sh;
             out[n + k] |= b << sh;
@@ -518,24 +554,20 @@ pub fn parse_value(s: &str, w: u32) -> Option<Vec<u64>> {
         }
         0 => {
             if let Some(c) = digits.chars().next().filter(|c| matches!(c.to_ascii_lowercase(), 'x' | 'z' | '?')) {
+                if digits.len() != 1 {
+                    return None;
+                }
                 let (a, b) = bitval(c)?;
                 for bit in 0..w {
                     set(&mut out, bit, a, b);
                 }
             } else {
-                let (neg, d) = match digits.strip_prefix('-') {
-                    Some(d) => (true, d),
-                    None => (false, digits.as_str()),
-                };
-                let v: u128 = d.parse().ok()?;
-                let v = if neg { (v as i128).wrapping_neg() as u128 } else { v };
+                if !digits.bytes().all(|c| c.is_ascii_digit()) {
+                    return None;
+                }
+                let v: u128 = digits.parse().ok()?;
                 for bit in 0..w.min(128) {
                     set(&mut out, bit, ((v >> bit) & 1) as u64, 0);
-                }
-                if neg {
-                    for bit in 128..w {
-                        set(&mut out, bit, 1, 0);
-                    }
                 }
             }
         }
@@ -554,7 +586,7 @@ pub fn parse_value(s: &str, w: u32) -> Option<Vec<u64>> {
                 last = ((a >> (bits - 1)) & 1, (b >> (bits - 1)) & 1);
                 pos += bits;
             }
-            // an x or z in the leftmost digit extends to the full width
+            // an x or z in the leftmost digit extends to the size (unsized: the width)
             if last.1 == 1 {
                 for bit in pos..w {
                     set(&mut out, bit, last.0, 1);
@@ -562,5 +594,75 @@ pub fn parse_value(s: &str, w: u32) -> Option<Vec<u64>> {
             }
         }
     }
+    if neg {
+        if out[n..].iter().any(|&b| b != 0) {
+            // an unknown bit makes the whole result x
+            out.iter_mut().for_each(|x| *x = u64::MAX);
+        } else {
+            // two's complement at the width
+            let mut carry = 1u64;
+            for x in out[..n].iter_mut() {
+                let (v, c) = (!*x).overflowing_add(carry);
+                *x = v;
+                carry = c as u64;
+            }
+        }
+        if !w.is_multiple_of(64) {
+            let m = (1u64 << (w % 64)) - 1;
+            out[n - 1] &= m;
+            out[2 * n - 1] &= m;
+        }
+    }
     Some(out)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::parse_value;
+
+    /// Values and unknown planes as binary strings, most significant bit first.
+    fn bits(s: &str, w: u32) -> Option<String> {
+        let p = parse_value(s, w)?;
+        let n = p.len() / 2;
+        Some(
+            (0..w)
+                .rev()
+                .map(|i| {
+                    let (k, sh) = ((i / 64) as usize, i % 64);
+                    match ((p[k] >> sh) & 1, (p[n + k] >> sh) & 1) {
+                        (0, 0) => '0',
+                        (1, 0) => '1',
+                        (0, 1) => 'z',
+                        _ => 'x',
+                    }
+                })
+                .collect(),
+        )
+    }
+
+    #[test]
+    fn sized_numbers_extend_to_their_size() {
+        assert_eq!(bits("4'bx", 8).as_deref(), Some("0000xxxx"));
+        assert_eq!(bits("4'hz", 8).as_deref(), Some("0000zzzz"));
+        assert_eq!(bits("'bx", 8).as_deref(), Some("xxxxxxxx"));
+        assert_eq!(bits("'z", 4).as_deref(), Some("zzzz"));
+        assert_eq!(bits("8'hfff", 12).as_deref(), Some("000011111111"));
+        assert_eq!(bits("4'd9", 8).as_deref(), Some("00001001"));
+        assert_eq!(bits("4'd29", 8).as_deref(), Some("00001101"));
+        assert_eq!(bits("12", 8).as_deref(), Some("00001100"));
+    }
+
+    #[test]
+    fn negative_numbers() {
+        assert_eq!(bits("-8'd5", 16).as_deref(), Some("1111111111111011"));
+        assert_eq!(bits("-1", 4).as_deref(), Some("1111"));
+        assert_eq!(bits("-4'bx", 4).as_deref(), Some("xxxx"));
+    }
+
+    #[test]
+    fn malformed_numbers() {
+        for s in ["8'h", "8'", "'", "", "0'h5", "4'x", "8'd1x", "12a", "8'hg"] {
+            assert_eq!(bits(s, 8), None, "{s}");
+        }
+    }
 }

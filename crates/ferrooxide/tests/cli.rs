@@ -263,6 +263,27 @@ fn cdsp_console() {
     assert!(out.contains("break: tb.x = 9 at time 22000") && out.contains("stopped at time 100000"), "{out}");
 }
 
+/// `-i --cdsp`: `$finish` reached from the console, then `quit`, still runs the final blocks;
+/// `set` on a real takes a real number.
+#[test]
+fn cdsp_console_finish() {
+    use std::io::Write;
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let st = std::process::Command::new("cargo").args(["build", "--release", "-q"]).current_dir(&root).status().unwrap();
+    assert!(st.success());
+    let mut child = std::process::Command::new(root.join("target/release/ferrooxide"))
+        .args(["-q", "-i", "--cdsp", "0", "tests/cdsp/final.v"])
+        .current_dir(&root)
+        .stdin(std::process::Stdio::piped())
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::null())
+        .spawn()
+        .unwrap();
+    child.stdin.take().unwrap().write_all(b"set r 2.25\nrun\nquit\n").unwrap();
+    let out = String::from_utf8(child.wait_with_output().unwrap().stdout).unwrap();
+    assert!(out.contains("r=2.25") && out.contains("final block ran"), "{out}");
+}
+
 /// Our own suite (tests/suite.sh): self-checking tests and tests with expected outputs, in
 /// all three modes; needs no other simulator.
 #[test]

@@ -937,6 +937,11 @@ impl Sim {
         (r.width, r.depth)
     }
 
+    /// Whether a signal holds a `real` (its value word is the bit pattern of an f64).
+    pub fn signal_is_real(&self, sig: u32) -> bool {
+        self.prog.signals[sig as usize].real
+    }
+
     /// The value of a (non-array) signal formatted in `radix` ('b', 'h', 'o', 'd').
     pub fn format_signal(&self, sig: u32, radix: char) -> String {
         let r = self.sigs[sig as usize];

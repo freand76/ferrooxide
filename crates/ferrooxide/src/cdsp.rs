@@ -126,7 +126,7 @@ impl Server {
         let mut srv = Server::new(ses);
         if st != RunState::Paused {
             srv.status = Status::Finished;
-            srv.ses.sim.finish();
+            srv.ses.finish();
             srv.ses.mark_finished();
         }
         srv.ses.sim.flush();
@@ -434,7 +434,7 @@ impl Server {
         }
         if st != RunState::Paused {
             self.status = Status::Finished;
-            self.ses.sim.finish();
+            self.ses.finish();
             self.ses.mark_finished();
             let t = self.time_str(self.ses.sim.now());
             self.send(json!({"type": "event", "event": "simulation_finished", "time": t}));
@@ -581,9 +581,7 @@ pub fn serve(
             Some(In::Msg(id, text)) if srv.out.as_ref().is_some_and(|o| o.0 == id) => srv.handle(&text),
             Some(In::Closed(id)) if srv.out.as_ref().is_some_and(|o| o.0 == id) => srv.out = None,
             Some(In::ConsoleEof) => {
-                if srv.status != Status::Finished {
-                    srv.ses.finish();
-                }
+                srv.ses.finish();
                 return Ok(());
             }
             Some(In::Console(line)) if line.trim() == "restart" => {
@@ -600,9 +598,7 @@ pub fn serve(
             }
             Some(In::Console(line)) => {
                 if !srv.console(&line) {
-                    if srv.status != Status::Finished {
-                        srv.ses.finish();
-                    }
+                    srv.ses.finish();
                     close_client(&mut srv);
                     return Ok(());
                 }
