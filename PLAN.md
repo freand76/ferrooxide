@@ -38,13 +38,8 @@ wait machinery must not assume static targets (A3).
    - DPI (7, needs a C interface): last.
 2. **Known bugs**: none listed.
 3. **A3 real calls, dynamic waiters** (gate for UVM). First, file splits (pure moves, one
-   commit each, suite + clippy): `rt/vm.rs` -> `vm/` (`mod.rs`: `Sim`, run/advance,
-   interactive access, `eval_const`; `sched.rs`: timestep, notify/apply/store, NBA, settle,
-   ranks/edge groups; `exec.rs`: exec/exec_body/exec_gen, fork, disable, process lifetime;
-   `unit.rs`: call_unit, unit_*, unit waiters; `heap.rs`: obj/heap/assoc/str ops;
-   `systask.rs`: system tasks, file I/O, readmem/writemem, scan, plusargs; `dist.rs`:
-   `$dist_*`, urandom); `compile/expr.rs`: functions & tasks -> `call.rs`, real numbers ->
-   `real.rs`; the read sets of `expr.rs` and `stmt.rs` -> `readset.rs`. Then a review of
+   commit each, suite + clippy): `rt/vm.rs` -> `vm/` done; `compile/expr.rs`: functions &
+   tasks -> `call.rs`, real numbers -> `real.rs`; the read sets of `expr.rs` and `stmt.rs` -> `readset.rs`. Then a review of
    calls, units and the scheduler's waiters, giving a short design note here (not style
    fixes). Then: `ref` as a reference,
    `process::suspend/resume`, recursion from `join_any/none` with shared variables, waits on
