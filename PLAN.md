@@ -36,9 +36,7 @@ wait machinery must not assume static targets (A3).
    - `ref` of waiting tasks, `process::suspend` (need item 3).
    - checkers, covergroups, `extern forkjoin`; `let` outside modules.
    - DPI (7, needs a C interface): last.
-2. **Known bugs**: 2-state members of 4-state unpacked structs (also in properties) start
-   at 0 and drop x/z; part-select other than `[w-1:0]` of a vector class property member
-   (`s.i[3:0] = 'x` keeps x); bit selects of elements of an array property (rejected).
+2. **Known bugs**: none listed.
 3. **A3 real calls, dynamic waiters** (gate for UVM). First, file splits (pure moves, one
    commit each, suite + clippy): `rt/vm.rs` -> `vm/` (`mod.rs`: `Sim`, run/advance,
    interactive access, `eval_const`; `sched.rs`: timestep, notify/apply/store, NBA, settle,

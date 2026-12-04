@@ -991,7 +991,18 @@ impl<'a> Compiler<'a> {
             let Sel::Member(m) = op else { return None };
             let p = self.classes.list.get(c as usize)?.props.iter().rev().find(|p| p.name == m)?;
             if !p.dims.is_empty() {
-                return None;
+                // (selects of an element of an array of vectors of a declared range:
+                // `obj.a[i][8]`)
+                let l = p.layout.as_ref().filter(|l| l.fields.is_none() && matches!(p.ty, Type::Vec { .. }))?;
+                let n = p.dims.len();
+                if ops.len() <= k + 1 + n || !ops[k + 1..k + 1 + n].iter().all(|o| matches!(o, Sel::Index(_))) {
+                    return None;
+                }
+                cur = apply(cur, op);
+                for &ix in &ops[k + 1..k + 1 + n] {
+                    cur = apply(cur, ix);
+                }
+                return Some(((**l).clone(), cur, k + 1 + n));
             }
             cur = apply(cur, op);
             match (&p.layout, p.ty) {

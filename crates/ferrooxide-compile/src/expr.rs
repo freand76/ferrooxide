@@ -697,6 +697,9 @@ impl<'a> Compiler<'a> {
             if let Some((v, t)) = self.obj_value(e, sid)? {
                 return self.dyn_to_vec(v, t, w, s);
             }
+            if let Some(x) = self.prop_elem_select(e, sid)? {
+                return self.expr(&x, sid, w, s);
+            }
         }
         // a string member of a struct where a vector is needed: its characters
         if !self.code.str_raw && self.member_type(e, sid) == Some(Type::Str) {

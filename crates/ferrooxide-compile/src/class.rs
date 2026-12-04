@@ -1364,6 +1364,10 @@ impl<'a> Compiler<'a> {
         if p.dims.is_empty() {
             return Ok(None);
         }
+        // (`obj.a[i][b]`: a select of the element `obj.a[i]`)
+        if idx.len() > p.dims.len() {
+            return Ok(None);
+        }
         if idx.len() != p.dims.len() {
             return self.err(format!("'{m}' has {} dimensions: a select of an element or a part of the array is not supported", p.dims.len()));
         }

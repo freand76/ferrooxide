@@ -1651,29 +1651,51 @@ impl<'a> Compiler<'a> {
         }
     }
 
-    /// `obj.p[i] = v`, `obj.p[a:b] = v` of a vector property: through a hidden variable
-    /// with the property's value (nothing runs in between that could see it). False if
-    /// `lhs` is no such select.
+    /// `obj.p[i] = v`, `obj.p[a:b] = v` of a vector property (or of an element of an array
+    /// property, `obj.a[k][i] = v`): through a hidden variable with its value (nothing runs
+    /// in between that could see it). False if `lhs` is no such select.
     fn prop_part_assign(&mut self, lhs: &Expr, rhs: &Expr, sid: usize, line: Loc) -> R<bool> {
+        // the property, or the element of an array property, the selects are of
         let mut base = lhs;
-        while let ExprKind::Index(a, _) | ExprKind::Range(a, ..) | ExprKind::IndexedRange(a, ..) = &base.kind {
-            base = a;
+        let mut elem = false;
+        loop {
+            if !std::ptr::eq(base, lhs) && self.prop_elem(base, sid)?.is_some() {
+                elem = true;
+                break;
+            }
+            match &base.kind {
+                ExprKind::Index(a, _) | ExprKind::Range(a, ..) | ExprKind::IndexedRange(a, ..) => base = a,
+                _ => break,
+            }
         }
-        let ExprKind::Member(b, m) = &base.kind else { return Ok(false) };
+        let mut root = base;
+        while let ExprKind::Index(a, _) = &root.kind {
+            root = a;
+        }
+        let ExprKind::Member(b, m) = &root.kind else { return Ok(false) };
         if std::ptr::eq(base, lhs) {
             return Ok(false);
         }
         let Some(c) = self.handle_class(b, sid)? else { return Ok(false) };
         let p = self.prop(c, m)?;
         let Type::Vec { w, signed } = p.ty else { return Ok(false) };
-        if !p.dims.is_empty() || p.layout.as_ref().is_some_and(|l| l.fields.is_some()) {
+        if p.dims.is_empty() == elem || p.layout.as_ref().is_some_and(|l| l.fields.is_some()) {
             return Ok(false);
         }
-        // (a range other than [w-1:0]: its selects are not mapped, see PLAN.md)
-        if self.prop_range(c, m)?.is_some_and(|r| r != (w as i64 - 1, 0)) {
+        // (the hidden variable has the property's range: the selects map as on it)
+        let (msb, lsb) = self.prop_range(c, m)?.unwrap_or((w as i64 - 1, 0));
+        if (msb - lsb).unsigned_abs() + 1 != w as u64 {
             return Ok(false);
         }
-        let (msb, lsb) = (w as i64 - 1, 0);
+        let name = self.prop_part_var(base, &p, w, signed, (msb, lsb), sid)?;
+        let st = Stmt::Assign { lhs: part_swap(lhs, base, &name), rhs: rhs.clone(), nonblocking: false, timing: None, line };
+        self.stmt(&st, sid)?;
+        self.prop_assign(base, &ExprKind::Ident(name).into(), sid)
+    }
+
+    /// A hidden variable of range `msb:lsb` holding the value of `base` (a property or an
+    /// element of one, `p`), for selects of it: its name.
+    fn prop_part_var(&mut self, base: &Expr, p: &crate::class::Prop, w: u32, signed: bool, (msb, lsb): (i64, i64), sid: usize) -> R<String> {
         let key = base as *const Expr;
         let t = match self.code.part_vars.get(&key) {
             Some(&t) => t,
@@ -1691,20 +1713,35 @@ impl<'a> Compiler<'a> {
         self.scopes[sid].syms.insert(name.clone(), Sym::Sig(t));
         let v = self.expr(base, sid, w, signed)?;
         self.emit(Instr::Store { t: Target::Whole { sig: t }, s: v, mode: StoreMode::Blocking });
-        fn swap(e: &Expr, base: *const Expr, name: &str) -> Expr {
-            let b = |x: &Expr| Box::new(swap(x, base, name));
-            let kind = match &e.kind {
-                _ if std::ptr::eq(e, base) => ExprKind::Ident(name.to_string()),
-                ExprKind::Index(a, i) => ExprKind::Index(b(a), i.clone()),
-                ExprKind::Range(a, l, r) => ExprKind::Range(b(a), l.clone(), r.clone()),
-                ExprKind::IndexedRange(a, l, r, up) => ExprKind::IndexedRange(b(a), l.clone(), r.clone(), *up),
-                k => k.clone(),
-            };
-            Expr::new(kind, e.line)
+        Ok(name)
+    }
+
+    /// A select of an element of an array property whose elements have a declared range
+    /// other than `[w-1:0]` (`obj.a[k][8]` of `bit [8:1] a[2]`): the select of a hidden
+    /// variable of that range holding the element. None for any other expression.
+    pub(crate) fn prop_elem_select(&mut self, e: &Expr, sid: usize) -> R<Option<Expr>> {
+        let mut base = match &e.kind {
+            ExprKind::Index(a, _) | ExprKind::Range(a, ..) | ExprKind::IndexedRange(a, ..) => &**a,
+            _ => return Ok(None),
+        };
+        loop {
+            if let Some((_, p, _)) = self.prop_elem(base, sid)? {
+                let Type::Vec { w, signed } = p.ty else { return Ok(None) };
+                let mut root = base;
+                while let ExprKind::Index(a, _) = &root.kind {
+                    root = a;
+                }
+                let ExprKind::Member(b, m) = &root.kind else { return Ok(None) };
+                let Some(c) = self.handle_class(b, sid)? else { return Ok(None) };
+                let Some(r) = self.prop_range(c, m)?.filter(|&r| r != (w as i64 - 1, 0)) else { return Ok(None) };
+                let name = self.prop_part_var(base, &p, w, signed, r, sid)?;
+                return Ok(Some(part_swap(e, base, &name)));
+            }
+            match &base.kind {
+                ExprKind::Index(a, _) | ExprKind::Range(a, ..) | ExprKind::IndexedRange(a, ..) => base = a,
+                _ => return Ok(None),
+            }
         }
-        let st = Stmt::Assign { lhs: swap(lhs, key, &name), rhs: rhs.clone(), nonblocking: false, timing: None, line };
-        self.stmt(&st, sid)?;
-        self.prop_assign(base, &ExprKind::Ident(name).into(), sid)
     }
 
     /// The arguments of a formatting system task.
@@ -2461,4 +2498,17 @@ impl<'a> Compiler<'a> {
             }
         }
     }
+}
+
+/// `e` (a chain of selects) with node `base` in it replaced by the name `name`.
+fn part_swap(e: &Expr, base: &Expr, name: &str) -> Expr {
+    let b = |x: &Expr| Box::new(part_swap(x, base, name));
+    let kind = match &e.kind {
+        _ if std::ptr::eq(e, base) => ExprKind::Ident(name.to_string()),
+        ExprKind::Index(a, i) => ExprKind::Index(b(a), i.clone()),
+        ExprKind::Range(a, l, r) => ExprKind::Range(b(a), l.clone(), r.clone()),
+        ExprKind::IndexedRange(a, l, r, up) => ExprKind::IndexedRange(b(a), l.clone(), r.clone(), *up),
+        k => k.clone(),
+    };
+    Expr::new(kind, e.line)
 }
