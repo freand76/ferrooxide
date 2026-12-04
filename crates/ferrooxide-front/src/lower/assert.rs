@@ -22,6 +22,8 @@ pub(crate) struct SvaDecl {
     /// the declarations of its local variables (the body is rewritten at each expansion,
     /// `svalocal.rs`)
     locals: Vec<t::Item>,
+    /// its body has match items (rewritten as with local variables)
+    match_items: bool,
     /// where it is declared
     loc: t::Loc,
 }
@@ -56,6 +58,8 @@ pub(crate) struct Sva {
     /// the clock of the procedure being lowered, for its assertions (IEEE 1800-2017
     /// 16.14.6)
     pub(crate) proc_clock: Option<t::EventCtl>,
+    /// expanding named properties only to look at them (`sva_is_seq`)
+    pub(crate) probing: u32,
 }
 
 /// A concurrent assertion's clock and `disable iff`, as found while lowering its property.
@@ -90,11 +94,11 @@ impl Lower {
     pub(crate) fn sva_item(&mut self, it: &t::Item) -> Result<bool> {
         match it {
             t::Item::Property(d) => {
-                let decl = SvaDecl { ports: d.ports.clone(), body: d.prop.clone(), property: true, locals: d.decls.clone(), loc: d.loc };
+                let decl = SvaDecl { ports: d.ports.clone(), body: d.prop.clone(), property: true, locals: d.decls.clone(), match_items: format!("{:?}", d.prop).contains("MatchItems("), loc: d.loc };
                 self.sva_decl(&d.name, decl);
             }
             t::Item::Sequence(d) => {
-                let decl = SvaDecl { ports: d.ports.clone(), body: d.seq.clone(), property: false, locals: d.decls.clone(), loc: d.loc };
+                let decl = SvaDecl { ports: d.ports.clone(), body: d.seq.clone(), property: false, locals: d.decls.clone(), match_items: format!("{:?}", d.seq).contains("MatchItems("), loc: d.loc };
                 self.sva_decl(&d.name, decl);
             }
             t::Item::Clocking(c) => {
@@ -485,7 +489,7 @@ impl Lower {
             return self.err(d.loc, "named sequences or properties nested too deeply (a recursive one?)");
         }
         self.sva.env.push(env);
-        let r = if d.locals.is_empty() { f(self, &d.body) } else { self.sva_locals(&d.locals, &d.body).and_then(|b| f(self, &b)) };
+        let r = if d.locals.is_empty() && !d.match_items { f(self, &d.body) } else { self.sva_locals(&d.locals, &d.body).and_then(|b| f(self, &b)) };
         self.sva.env.pop();
         r
     }
@@ -523,7 +527,10 @@ impl Lower {
                 match self.sva_ref(e) {
                     Ok(Some((d, env))) => {
                         let d2 = d.clone();
-                        !d.property || self.sva_expand(&d2, env, |l, b| Ok(l.sva_is_seq(b))).unwrap_or(false)
+                        self.sva.probing += 1;
+                        let r = !d.property || self.sva_expand(&d2, env, |l, b| Ok(l.sva_is_seq(b))).unwrap_or(false);
+                        self.sva.probing -= 1;
+                        r
                     }
                     _ => true,
                 }

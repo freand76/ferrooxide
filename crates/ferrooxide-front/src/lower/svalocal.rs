@@ -4,6 +4,10 @@
 //! (`$past(T'(e), n)`, or `T'(e)` at the tick of the assignment), and the assignments go.
 //! Any other use (a read after a range or repetition, an assignment in a repeated part,
 //! an assignment other than `v = e`) is reported as not supported.
+//!
+//! A subroutine call in a match item (16.11) runs where the sequence up to it matches: from
+//! a hidden `cover sequence` of that part (the delays before it in the attempt), once per
+//! attempt that gets there.
 
 use super::Lower;
 use crate::syntax::tree as t;
@@ -26,6 +30,13 @@ struct Locals {
     types: HashMap<String, t::DataType>,
     /// the assignments that reach the part being rewritten
     assigned: HashMap<String, Assigned>,
+    /// the parts before the one being rewritten, innermost last: `a ##n` (`##n` without a)
+    before: Vec<(Option<t::Prop>, t::CycleRange)>,
+    /// the part being rewritten matches from the attempt's start as `before` says (not in
+    /// a consequent, a condition's branches, a negation)
+    chain: bool,
+    /// the clock of the sequence or property
+    clock: Option<t::EventCtl>,
 }
 
 /// An unsized decimal constant.
@@ -50,7 +61,7 @@ impl Lower {
     /// The body of a named sequence or property with local variables `decls`, rewritten (see
     /// the module).
     pub(crate) fn sva_locals(&mut self, decls: &[t::Item], body: &t::Prop) -> Result<t::Prop> {
-        let mut l = Locals { types: HashMap::new(), assigned: HashMap::new() };
+        let mut l = Locals { types: HashMap::new(), assigned: HashMap::new(), before: Vec::new(), chain: true, clock: None };
         let mut inits = Vec::new();
         for it in decls {
             let t::Item::Var(v) = it else { return self.unsupported(super::item_loc(it), "this declaration in a sequence or property") };
@@ -99,9 +110,14 @@ impl Lower {
             }
             t::Prop::MatchItems(s, items) => {
                 let (s, end) = self.local_prop(l, s, start)?;
+                let mut calls = Vec::new();
                 for it in items {
+                    if matches!(it.kind, t::ExprKind::SysCall { .. } | t::ExprKind::Call { .. }) {
+                        calls.push(self.local_reads(l, it, end)?);
+                        continue;
+                    }
                     let t::ExprKind::Assign(t::AssignOp::Eq, lhs, rhs) = &it.kind else {
-                        return self.unsupported(it.loc, "a match item other than an assignment to a local variable");
+                        return self.unsupported(it.loc, "a match item other than an assignment to a local variable or a subroutine call");
                     };
                     let t::ExprKind::Ident(n) = &lhs.kind else { return self.unsupported(it.loc, "a match item assigning to something that is not a local variable") };
                     if !l.types.contains_key(n) {
@@ -113,6 +129,9 @@ impl Lower {
                     let rhs = self.local_reads(l, rhs, end)?;
                     let value = self.local_cast(l, n, rhs);
                     l.assigned.insert(n.clone(), Assigned { value, at });
+                }
+                if !calls.is_empty() {
+                    self.match_calls(l, &s, calls)?;
                 }
                 (s, end)
             }
@@ -130,31 +149,35 @@ impl Lower {
                     t::CycleRange::Range(..) => None,
                 };
                 let next = end.zip(n).map(|(e, n)| e + n);
-                let (rhs, end) = self.local_prop(l, rhs, next)?;
+                l.before.push((lhs.as_deref().cloned(), range.clone()));
+                let r = self.local_prop(l, rhs, next);
+                l.before.pop();
+                let (rhs, end) = r?;
                 (t::Prop::Delay(lhs, range.clone(), b(rhs)), end)
             }
             t::Prop::Binary(op @ (t::PropOp::ImplOverlap | t::PropOp::ImplNext), a, c) => {
                 let (a, end) = self.local_prop(l, a, start)?;
                 let next = end.map(|e| e + i64::from(*op == t::PropOp::ImplNext));
-                let (c, _) = self.local_prop(l, c, next)?;
+                let c = self.local_off_chain(l, |me, l| me.local_prop(l, c, next))?.0;
                 (t::Prop::Binary(*op, b(a), b(c)), None)
             }
-            t::Prop::Not(a) => (t::Prop::Not(b(self.local_prop(l, a, start)?.0)), None),
+            t::Prop::Not(a) => (t::Prop::Not(b(self.local_off_chain(l, |me, l| me.local_prop(l, a, start))?.0)), None),
             t::Prop::Strength(s, a) => {
                 let (a, end) = self.local_prop(l, a, start)?;
                 (t::Prop::Strength(*s, b(a)), end)
             }
             t::Prop::Clocked(ev, a) => {
+                l.clock = Some(ev.clone());
                 let (a, end) = self.local_prop(l, a, start)?;
                 (t::Prop::Clocked(ev.clone(), b(a)), end)
             }
             t::Prop::If(c, x, y) => {
                 let c = self.local_reads(l, c, start)?;
                 let saved = l.assigned.clone();
-                let (x, _) = self.local_prop(l, x, start)?;
+                let (x, _) = self.local_off_chain(l, |me, l| me.local_prop(l, x, start))?;
                 l.assigned = saved.clone();
                 let y = match y {
-                    Some(y) => Some(b(self.local_prop(l, y, start)?.0)),
+                    Some(y) => Some(b(self.local_off_chain(l, |me, l| me.local_prop(l, y, start))?.0)),
                     None => None,
                 };
                 l.assigned = saved;
@@ -168,6 +191,41 @@ impl Lower {
                 (other.clone(), None)
             }
         })
+    }
+
+    /// `f` on a part that does not match from the attempt's start as `before` says.
+    fn local_off_chain<X>(&mut self, l: &mut Locals, f: impl FnOnce(&mut Self, &mut Locals) -> Result<X>) -> Result<X> {
+        let chain = std::mem::replace(&mut l.chain, false);
+        let r = f(self, l);
+        l.chain = chain;
+        r
+    }
+
+    /// Subroutine calls of a match item after sequence `s` (rewritten): a hidden `cover
+    /// sequence` of the attempt's sequence up to the end of `s` runs them at each match.
+    fn match_calls(&mut self, l: &Locals, s: &t::Prop, calls: Vec<t::Expr>) -> Result<()> {
+        let loc = calls[0].loc;
+        if !l.chain {
+            return self.unsupported(loc, "a subroutine call in a match item of a consequent, a negation or a condition's branch");
+        }
+        // (`sva_is_seq` expanding a property to look at it: nothing to add)
+        if self.sva.probing > 0 {
+            return Ok(());
+        }
+        let mut seq = s.clone();
+        for (lhs, range) in l.before.iter().rev() {
+            seq = t::Prop::Delay(lhs.clone().map(Box::new), range.clone(), Box::new(seq));
+        }
+        if let Some(ev) = &l.clock {
+            seq = t::Prop::Clocked(ev.clone(), Box::new(seq));
+        }
+        let stmts: Vec<t::Stmt> = calls.into_iter().map(|e| t::Stmt { loc: e.loc, kind: t::StmtKind::Expr(e), label: None }).collect();
+        let pass = t::Stmt { kind: t::StmtKind::Block { fork: None, name: None, decls: vec![], stmts }, label: None, loc };
+        let a = t::Assertion { label: None, kind: t::AssertKind::Cover, body: t::AssertBody::Sequence(seq), action: t::ActionBlock { pass: Some(pass), fail: None }, loc };
+        if let Some(c) = self.conc_assert(&a)? {
+            self.sva.seq_items.push(crate::ast::Item::Assert(Box::new(c)));
+        }
+        Ok(())
     }
 
     /// The value of delay count `e`: a decimal number, or a formal argument whose actual

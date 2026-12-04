@@ -1,8 +1,8 @@
 # ferrooxide — plan
 
 ## Status (2026-12-03)
-- sv-tests 5067/5112 (99.1%), baseline `target/svtests-baseline.res`; chapters 5, 6, 11, 20
-  complete outside UVM. 45 left, ~11 unwinnable (need what the standard forbids, or files
+- sv-tests 5068/5112 (99.1%), baseline `target/svtests-baseline.res`; chapters 5, 6, 11, 20
+  complete outside UVM. 44 left, ~11 unwinnable (need what the standard forbids, or files
   missing).
 - Speed vs Icarus (cycles, `speed` profile): cpuish 13x, mixed 19x, real design 10-13x.
 - Debug: `-i`, `--mcp` (JSON-RPC stdio), `--cdsp` (CXXRTL protocol, value history in
@@ -152,7 +152,10 @@ Data / testbench:
 - Assertions: in procedures, one attempt per tick however often the procedure reaches
   it, automatic variables of the procedure not frozen (16.14.6.1), no flush when the
   procedure runs again in the time step; local variables read after a part of variable
-  length (a range, a repetition, a sequence instance) or assigned other than by `v = e`, match items, `first_match`,
+  length (a range, a repetition, a sequence instance) or assigned other than by `v = e`;
+  subroutine calls of match items in a consequent, a negation or a condition's branch, or
+  in a sequence written in the assertion (not a named one); `$past` in action blocks
+  other than in call arguments; match items, `first_match`,
   `nexttime`/`always`/`eventually`/`accept_on` & co., `until` of
   non-boolean operands, `s_until`, `#-#`/`#=#`, `case` properties,
   strong sequences, several clocks, `.triggered`/`.matched` of sequences; `expect` run by two

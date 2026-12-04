@@ -308,6 +308,15 @@ impl<'a> Compiler<'a> {
             let here = self.here();
             self.patch(j, here);
         }
+        // `$past` in the action blocks (the arguments of subroutine calls of match items,
+        // `svalocal.rs`): the tick's values, before the registers shift
+        let (mut pass, mut fail) = (a.pass.clone(), a.fail.clone());
+        let mut caps = Vec::new();
+        self.action_pasts(&mut pass, &mut b, sid, id, &mut caps)?;
+        self.action_pasts(&mut fail, &mut b, sid, id, &mut caps)?;
+        for (name, v) in caps {
+            self.stmt(&Stmt::Assign { lhs: ExprKind::Ident(name).into(), rhs: v, nonblocking: false, timing: None, line: a.line }, sid)?;
+        }
         // `$past` registers: oldest first, those of later entries (which may read the
         // registers of earlier ones) first
         for (v, regs) in b.pasts.iter().rev() {
@@ -320,11 +329,11 @@ impl<'a> Compiler<'a> {
         // the action blocks, in the Reactive region: one run per failure and per success
         let mut actions = Vec::new();
         let count = |n: &str| -> Expr { ExprKind::Ident(n.to_string()).into() };
-        if !matches!(a.fail, Stmt::Null) {
-            actions.push(Stmt::Repeat { count: count(&fail_n), body: Box::new(a.fail.clone()), line: a.line });
+        if !matches!(fail, Stmt::Null) {
+            actions.push(Stmt::Repeat { count: count(&fail_n), body: Box::new(fail), line: a.line });
         }
-        if !matches!(a.pass, Stmt::Null) {
-            actions.push(Stmt::Repeat { count: count(&pass_n), body: Box::new(a.pass.clone()), line: a.line });
+        if !matches!(pass, Stmt::Null) {
+            actions.push(Stmt::Repeat { count: count(&pass_n), body: Box::new(pass), line: a.line });
         }
         if !actions.is_empty() {
             let any: Expr = ExprKind::Binary(BinOp::Or, Box::new(count(&pass_n)), Box::new(count(&fail_n))).into();
@@ -359,6 +368,60 @@ impl<'a> Compiler<'a> {
             self.end_proc();
         }
         Ok(())
+    }
+
+    /// Each `$past` call in action statement `s` replaced by a hidden variable of the
+    /// assertion, with the expression giving its value at the tick added to `caps`; calls
+    /// and blocks only (`$past` elsewhere in an action is not supported).
+    fn action_pasts(&mut self, s: &mut Stmt, b: &mut Build, sid: usize, id: u32, caps: &mut Vec<(String, Expr)>) -> R<()> {
+        if !format!("{s:?}").contains("\"$past\"") {
+            return Ok(());
+        }
+        let mut exprs: Vec<&mut Expr> = Vec::new();
+        match s {
+            Stmt::Block { stmts, .. } => {
+                for x in stmts {
+                    self.action_pasts(x, b, sid, id, caps)?;
+                }
+                return Ok(());
+            }
+            Stmt::SysTask { args, .. } => exprs.extend(args.iter_mut().flatten()),
+            Stmt::TaskCall { args, .. } => exprs.extend(args.iter_mut()),
+            Stmt::Discard { e, .. } => exprs.push(e),
+            _ => return self.unsupported("$past in an action block"),
+        }
+        for e in exprs {
+            self.replace_pasts(e, b, sid, id, caps)?;
+        }
+        Ok(())
+    }
+
+    /// `e` with its `$past` calls replaced (see `action_pasts`).
+    fn replace_pasts(&mut self, e: &mut Expr, b: &mut Build, sid: usize, id: u32, caps: &mut Vec<(String, Expr)>) -> R<()> {
+        if matches!(&e.kind, ExprKind::SysCall(f, _) if f == "$past") {
+            let v = self.sampled(e, b, sid)?;
+            let (w, signed) = match self.type_of(&v, sid)? {
+                types::Type::Vec { w, signed } => (w, signed),
+                _ => return self.unsupported("$past of this type in an action block"),
+            };
+            let name = format!("$assert{id}past{}", caps.len());
+            let full = format!("{}.{name}", self.scopes[sid].name);
+            let sg = self.new_var(full, w, signed);
+            self.prog.names.pop();
+            self.scopes[sid].syms.insert(name.clone(), Sym::Sig(sg));
+            caps.push((name.clone(), v));
+            *e = Expr::new(ExprKind::Ident(name), e.line);
+            return Ok(());
+        }
+        let mut err = None;
+        e.for_each_child_mut(&mut |c| {
+            if err.is_none() {
+                if let Err(x) = self.replace_pasts(c, b, sid, id, caps) {
+                    err = Some(x);
+                }
+            }
+        });
+        err.map_or(Ok(()), Err)
     }
 
     /// Property `p` as `PropDef`s; returns the index of its top.
