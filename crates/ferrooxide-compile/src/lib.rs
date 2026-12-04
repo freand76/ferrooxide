@@ -20,6 +20,7 @@ mod names;
 mod packages;
 mod query;
 mod random;
+mod readset;
 mod resolve;
 mod stmt;
 mod strings;
