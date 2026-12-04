@@ -136,3 +136,73 @@ invariants do).
   (`fuse.rs`), combinational ranks and edge groups.
 - VCD output, including events triggered repeatedly (checked).
 - Queue operations: out-of-range reads give the default, bounded queues, slices.
+
+## crates/ferrooxide-compile (elaboration and code generation)
+
+26,000 lines: not read in full. Read: `lint.rs`, `konst.rs`, the defparam and elaboration
+driver (`lib.rs:758-815`, `elab/params.rs:98-165`), casts and typed patterns
+(`resolve.rs:807-845`, `types.rs:1270-1300`), block declarations (`stmt.rs:637-860`). The
+rest was exercised with small programs written against the standard (about 200 checks):
+expression width and sign rules, operators with x/z, reals, parameters and overrides,
+generate, hierarchical names, functions and tasks, `case`/`casez`/`casex`, loops,
+`disable`, part-selects, nets and strengths, delays, NBAs, fork/join, events, structs,
+unions, enums, queues, dynamic and associative arrays, strings, classes, randomization,
+interfaces, packages, `bind`, assertions with local variables. All of those passed in every
+mode except the cases below.
+
+### Bugs
+
+1. **An unpacked array declared in a `begin ... end` block gets a wrong initial value**
+   (reproduced, silent). `initial begin int arr[3] = '{1,2,3}; ... end` gives
+   `arr = 5, 0, 0`: the low bits of the elements (1, 0, 1) packed into element 0. The same
+   with `automatic` and with `byte`. `stmt.rs:805` stores the initializer as one vector
+   into `Target::Whole` of an array signal; the static path (`decl_init`) handles arrays.
+   In an automatic task body the same declaration is right.
+
+2. **Unpacked arrays declared in a procedural block cannot be used as a whole**
+   (reproduced). For `begin : nb int arr[3]; arr = '{1,2,3}; ... end`, `$display("%p",
+   arr)` fails with "array 't.nb.arr' used without index", `arr.sum()` with "unknown
+   function 'arr.sum'", and `arr.sum() with (...)` with "not supported for this array".
+   The same declarations at module level work. A 2-D one with an initializer
+   (`automatic int a[2][2] = '{'{1,2},'{3,4}};`) fails with "an assignment pattern needs a
+   known target type here". None of this is in PLAN.md "Unsupported (known)".
+
+3. **Typed assignment patterns of unpacked array types are wrong** (reproduced).
+   `typedef int qi_t[$]; a = qi_t'{5,6};` gives `'{1, 0}` (each element cut to one bit);
+   the same for a dynamic array type and a `byte` queue type; `typedef int fa_t[3];
+   c = fa_t'{5,6,7};` is rejected ("assigned from something that is not an array of the
+   same shape"). An untyped `a = '{5,6}` is right. Cause: `type_cast` (`resolve.rs:818`)
+   turns every cast other than to string or real into a `SizeCast` to the element's packed
+   width, also for types with unpacked or queue dimensions.
+
+4. **A typed pattern as an operand is rejected** (reproduced). `if (q == qi_t'{1,2})`
+   fails with "expected a queue or dynamic array value"; comparing with a variable of the
+   same type works. Probably the same root as 3.
+
+5. **A `defparam` in a top-level module breaks its constant functions** (reproduced).
+   With `defparam u3.W = 3;` in module `t` (a top), `localparam integer P = fact(5);`
+   fails with "unknown function 'fact'". The early pass for defparams of top modules
+   (`lib.rs:775`) calls `eval_params` in a scratch scope where the module's functions are
+   not declared yet. The same module below the top works.
+
+### Smaller issues
+
+- `$unit::name` is rejected ("this scoped name is not supported", IEEE 1800-2017 3.12.1),
+  correctly reported but missing from PLAN.md "Unsupported (known)".
+- Lint: a variable the block writes is never counted as an input, also when it is read
+  before it is written (`always @(a) begin y = b; b = a; end` gives no finding for `b`)
+  (`lint.rs:36-41`).
+- `Const::to_i64` (`konst.rs:76`) says it saturates at the bounds of i64; it takes the
+  low word (a 65-bit `2**64` gives 0, a 64-bit value ≥ 2**63 a negative number). Wide
+  constants in generate conditions and comparisons are right (checked), so the callers
+  seem to avoid it there.
+
+### Looked at, fine
+
+`Const` parsing and extension of based, decimal and x/z literals (IEEE 1800-2017 5.7.1);
+lint output; defparam registration below the top; everything listed in the first
+paragraph. The only failures in those programs not listed here were errors in my
+expectations (checked against the standard: `?:` of a signed and an unsigned operand,
+`'sb1`, shift precedence, a parameter without a range taking the override's width, plain
+names not searching up the instance tree, the time-0 order of `always_comb` against an
+initial block's `#0`, which IEEE leaves open).
