@@ -344,6 +344,16 @@ impl Parser {
             Kw::Interface | Kw::Program | Kw::Checker if self.nested_decl_ends(k) => {
                 out.push(Item::Module(Box::new(self.module_decl(false)?)))
             }
+            // `extern [forkjoin] task t(...);` in an interface: a task its modports export
+            // (IEEE 1800-2017 25.7.4)
+            Kw::Extern if matches!(self.peek_at(1), T::Kw(Kw::Function | Kw::Task | Kw::Forkjoin)) => {
+                self.bump();
+                let mut quals = vec![Kw::Extern];
+                if self.eat_kw(Kw::Forkjoin) {
+                    quals.push(Kw::Forkjoin);
+                }
+                out.push(Item::Subroutine(Box::new(self.subroutine(quals)?)));
+            }
             Kw::Extern if matches!(self.peek_at(1), T::Kw(Kw::Module | Kw::Macromodule | Kw::Interface | Kw::Program)) => {
                 self.bump();
                 out.push(Item::Module(Box::new(self.module_decl(true)?)))
@@ -837,6 +847,7 @@ impl Parser {
                 lifetime: None,
                 ret: None,
                 name: Name { scopes: vec![], name: n, params: None, loc: sloc },
+                iface: None,
                 ports: None,
                 body: None,
                 loc: sloc,
@@ -867,10 +878,21 @@ impl Parser {
             None
         };
         let mut ret = None;
+        // `a.t`: of interface port a
+        let port_name = |p: &mut Self| -> Result<Option<String>> {
+            if p.is_ident() && p.is_p_at(1, ".") && p.is_ident_at(2) {
+                let n = p.ident()?;
+                p.bump();
+                return Ok(Some(n));
+            }
+            Ok(None)
+        };
+        let mut iface = None;
         let name = if self.is_kw(Kw::New) {
             self.bump();
             Name { scopes: vec![], name: "new".into(), params: None, loc }
         } else if is_task {
+            iface = port_name(self)?;
             self.subroutine_name()?
         } else {
             // a return type, or the name directly (implicit type)
@@ -891,9 +913,12 @@ impl Parser {
             if !implicit_only {
                 ret = Some(t);
             }
+            iface = port_name(self)?;
             self.subroutine_name()?
         };
-        self.subroutine_rest(is_task, quals, lifetime, ret, name, loc)
+        let mut r = self.subroutine_rest(is_task, quals, lifetime, ret, name, loc)?;
+        r.0.iface = iface;
+        Ok(r)
     }
 
     /// The rest of a function or task after its name: ports, body and end.
@@ -908,7 +933,7 @@ impl Parser {
     ) -> Result<(Subroutine, bool)> {
         let is_new = name.name == "new";
         let ports = if self.is_p("(") { Some(self.tf_ports()?) } else { None };
-        Ok((Subroutine { is_task, quals, lifetime, ret, name, ports, body: None, loc }, is_new))
+        Ok((Subroutine { is_task, quals, lifetime, ret, name, iface: None, ports, body: None, loc }, is_new))
     }
 
     /// `f`, `C::f`, `C::new`

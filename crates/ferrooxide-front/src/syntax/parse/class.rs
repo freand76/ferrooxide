@@ -328,7 +328,13 @@ impl Parser {
             items.push(self.postfix_expr()?);
         }
         let iff = self.opt_iff()?;
-        let bins = self.bins_body()?;
+        // (the body knows the types of the cross's values, IEEE 1800-2017 19.6.1.4)
+        self.push_scope();
+        self.add_type("CrossValType");
+        self.add_type("CrossQueueType");
+        let bins = self.bins_body();
+        self.pop_scope();
+        let bins = bins?;
         Ok(CoverItem::Cross(Box::new(Cross { label, items, iff, bins, loc })))
     }
 

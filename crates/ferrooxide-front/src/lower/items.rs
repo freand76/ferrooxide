@@ -541,6 +541,12 @@ impl Lower {
     /// Lower a function or task (`method`: of a class).
     fn subroutine_here(&mut self, s: &t::Subroutine, method: bool) -> Result<SubroutineDecl> {
         let line = s.loc;
+        if s.iface.is_some() {
+            return self.unsupported(s.loc, "a task or function of an interface port (exported by its modport)");
+        }
+        if s.quals.contains(&Kw::Extern) && !method {
+            return self.unsupported(s.loc, "an `extern` task or function of an interface");
+        }
         if !s.quals.is_empty() && !method {
             return self.unsupported(s.loc, "a qualified subroutine (class method)");
         }

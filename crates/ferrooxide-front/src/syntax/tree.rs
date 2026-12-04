@@ -801,6 +801,9 @@ pub struct Subroutine {
     pub ret: Option<DataType>,
     /// possibly `Class::name` for an out-of-class body; `new` for constructors
     pub name: Name,
+    /// `task a.t()`: a task of interface port `a`, which its modport exports (IEEE
+    /// 1800-2017 25.7.4)
+    pub iface: Option<String>,
     /// ANSI port list (None: no parentheses)
     pub ports: Option<Vec<TfPort>>,
     /// declarations and statements of the body (None: a prototype)

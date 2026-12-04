@@ -1,8 +1,8 @@
 # ferrooxide — plan
 
 ## Status (2026-12-03)
-- sv-tests 5076/5112 (99.3%), baseline `target/svtests-baseline.res`; chapters 5, 6, 11, 20
-  complete outside UVM. 36 left, ~11 unwinnable (need what the standard forbids, or files
+- sv-tests 5078/5112 (99.3%), baseline `target/svtests-baseline.res`; chapters 5, 6, 11, 20
+  complete outside UVM. 34 left, ~11 unwinnable (need what the standard forbids, or files
   missing).
 - Speed vs Icarus (cycles, `speed` profile): cpuish 13x, mixed 19x, real design 10-13x.
 - Debug: `-i`, `--mcp` (JSON-RPC stdio), `--cdsp` (CXXRTL protocol, value history in
@@ -33,7 +33,8 @@ wait machinery must not assume static targets (A3).
    - assertions: several clocks (`@(c0) a ##1 @(c1) b`); local variables beyond fixed
      distances (needs an engine with attempt threads).
    - `ref` of waiting tasks, `process::suspend` (need item 3).
-   - checkers (parsed, not elaborated), covergroups, `extern forkjoin`.
+   - checkers, `extern [forkjoin]` tasks of interfaces and `task port.t()` (all parsed, not
+     elaborated), covergroups.
    - DPI (7, needs a C interface): last.
 2. **Known bugs**: none listed.
 3. **A3 real calls, dynamic waiters** (gate for UVM). First, file splits (pure moves, one
