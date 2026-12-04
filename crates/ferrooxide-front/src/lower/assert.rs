@@ -19,6 +19,9 @@ pub(crate) struct SvaDecl {
     body: t::Prop,
     /// a property (else a sequence)
     property: bool,
+    /// the declarations of its local variables (the body is rewritten at each expansion,
+    /// `svalocal.rs`)
+    locals: Vec<t::Item>,
     /// where it is declared
     loc: t::Loc,
 }
@@ -87,12 +90,12 @@ impl Lower {
     pub(crate) fn sva_item(&mut self, it: &t::Item) -> Result<bool> {
         match it {
             t::Item::Property(d) => {
-                let decl = SvaDecl { ports: d.ports.clone(), body: d.prop.clone(), property: true, loc: d.loc };
-                self.sva_decl(&d.name, &d.decls, decl)?;
+                let decl = SvaDecl { ports: d.ports.clone(), body: d.prop.clone(), property: true, locals: d.decls.clone(), loc: d.loc };
+                self.sva_decl(&d.name, decl);
             }
             t::Item::Sequence(d) => {
-                let decl = SvaDecl { ports: d.ports.clone(), body: d.seq.clone(), property: false, loc: d.loc };
-                self.sva_decl(&d.name, &d.decls, decl)?;
+                let decl = SvaDecl { ports: d.ports.clone(), body: d.seq.clone(), property: false, locals: d.decls.clone(), loc: d.loc };
+                self.sva_decl(&d.name, decl);
             }
             t::Item::Clocking(c) => {
                 if c.items.iter().any(|i| matches!(i, t::ClockingItem::Item(_))) {
@@ -182,13 +185,9 @@ impl Lower {
         Ok(Some(Clocking { name, default, event, signals, line: c.loc }))
     }
 
-    /// Record a named sequence or property (local variables are not supported).
-    fn sva_decl(&mut self, name: &str, decls: &[t::Item], decl: SvaDecl) -> Result<()> {
-        if !decls.is_empty() {
-            return self.unsupported(decl.loc, "a local variable of a sequence or property");
-        }
+    /// Record a named sequence or property.
+    fn sva_decl(&mut self, name: &str, decl: SvaDecl) {
         self.sva.decls.insert(name.to_string(), Rc::new(decl));
-        Ok(())
     }
 
     /// A concurrent assertion (None: one that simulation ignores, `restrict`).
@@ -396,6 +395,11 @@ impl Lower {
         Ok(Some((d, env)))
     }
 
+    /// Whether `e` is an instance of a named sequence or property.
+    pub(crate) fn sva_is_instance(&mut self, e: &t::Expr) -> Result<bool> {
+        Ok(self.sva_ref(e)?.is_some())
+    }
+
     /// The actual arguments of formal arguments `ports` of `name` (a named sequence or
     /// property, a `let`) from the arguments of a use: positional, named, defaults.
     fn bind_formals(&mut self, ports: &[t::TfPort], args: &[t::Arg], name: &str, loc: t::Loc) -> Result<HashMap<String, t::Expr>> {
@@ -481,7 +485,7 @@ impl Lower {
             return self.err(d.loc, "named sequences or properties nested too deeply (a recursive one?)");
         }
         self.sva.env.push(env);
-        let r = f(self, &d.body);
+        let r = if d.locals.is_empty() { f(self, &d.body) } else { self.sva_locals(&d.locals, &d.body).and_then(|b| f(self, &b)) };
         self.sva.env.pop();
         r
     }
@@ -707,7 +711,7 @@ fn num(v: u64) -> Expr {
 }
 
 /// A location of a property for messages: its first expression's.
-fn prop_loc(p: &t::Prop) -> t::Loc {
+pub(crate) fn prop_loc(p: &t::Prop) -> t::Loc {
     match p {
         t::Prop::Expr(e) | t::Prop::If(e, ..) | t::Prop::Case(e, _) | t::Prop::Abort(_, e, _) | t::Prop::DisableIff(e, _) => e.loc,
         t::Prop::MatchItems(a, _) | t::Prop::Repeat(a, ..) | t::Prop::Binary(_, a, _) | t::Prop::Not(a) | t::Prop::Strength(_, a) | t::Prop::Unary(.., a) | t::Prop::FirstMatch(a, _) | t::Prop::Clocked(_, a) => prop_loc(a),

@@ -1,8 +1,8 @@
 # ferrooxide — plan
 
 ## Status (2026-12-03)
-- sv-tests 5063/5112 (99.0%), baseline `target/svtests-baseline.res`; chapters 5, 6, 11, 20
-  complete outside UVM. 49 left, ~11 unwinnable (need what the standard forbids, or files
+- sv-tests 5067/5112 (99.1%), baseline `target/svtests-baseline.res`; chapters 5, 6, 11, 20
+  complete outside UVM. 45 left, ~11 unwinnable (need what the standard forbids, or files
   missing).
 - Speed vs Icarus (cycles, `speed` profile): cpuish 13x, mixed 19x, real design 10-13x.
 - Debug: `-i`, `--mcp` (JSON-RPC stdio), `--cdsp` (CXXRTL protocol, value history in
@@ -30,9 +30,9 @@ Keep UVM possible: class features per specialization and for classes declared la
 wait machinery must not assume static targets (A3).
 
 1. **sv-tests by tests won**:
-   - assertions (~16): sequence/property local variables (needs an engine with attempt
-     threads), clocks inside sequences, clocked sampled value functions
-     (`$fell(a, @(posedge clk))`).
+   - assertions: clocks inside sequences, clocked sampled value functions
+     (`$fell(a, @(posedge clk))`); local variables beyond fixed distances (needs an engine
+     with attempt threads).
    - `ref` of waiting tasks, `process::suspend` (need item 3).
    - checkers, covergroups, `extern forkjoin`; `let` outside modules.
    - DPI (7, needs a C interface): last.
@@ -151,7 +151,8 @@ Data / testbench:
   own width.
 - Assertions: in procedures, one attempt per tick however often the procedure reaches
   it, automatic variables of the procedure not frozen (16.14.6.1), no flush when the
-  procedure runs again in the time step; sequence local variables, match items, `first_match`,
+  procedure runs again in the time step; local variables read after a part of variable
+  length (a range, a repetition, a sequence instance) or assigned other than by `v = e`, match items, `first_match`,
   `nexttime`/`always`/`eventually`/`accept_on` & co., `until` of
   non-boolean operands, `s_until`, `#-#`/`#=#`, `case` properties,
   strong sequences, several clocks, `.triggered`/`.matched` of sequences; `expect` run by two
