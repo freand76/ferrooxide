@@ -336,6 +336,7 @@ impl<'a> Compiler<'a> {
                     }
                 };
                 p.enum_names = Some(et.names.clone());
+                p.enum_dims = p.dims.len();
                 if !packed.is_empty() {
                     let mut outer = packed;
                     p.int_kind = false;

@@ -116,7 +116,7 @@ impl<'a> Compiler<'a> {
         // a parameter of an enum type: a value of that enum
         if let (None, Some(r)) = (en, &pt.r) {
             let t = &r.packed;
-            if let Some(names) = t.enum_names.as_ref().filter(|_| t.dims.len() <= 1 && t.fields.is_none() && p.unpacked.is_empty()) {
+            if let Some(names) = t.enum_names.as_ref().filter(|_| t.dims.len() == t.enum_dims && t.fields.is_none() && p.unpacked.is_empty()) {
                 let id = self.enum_id(&names.clone(), sid);
                 if id != NONE {
                     self.enums.consts.insert((sid, p.name.clone()), id);
@@ -173,7 +173,7 @@ impl<'a> Compiler<'a> {
     /// array of enums is none either).
     pub(crate) fn packed_enum(&mut self, p: &types::Packed, sid: usize) -> u32 {
         match &p.enum_names {
-            Some(n) if p.dims.len() <= 1 && p.fields.is_none() => self.enum_id(&n.clone(), sid),
+            Some(n) if p.dims.len() == p.enum_dims && p.fields.is_none() => self.enum_id(&n.clone(), sid),
             _ => NONE,
         }
     }
@@ -266,7 +266,7 @@ impl<'a> Compiler<'a> {
                     }
                     // an element of a packed array of an enum (with a vector base type: its
                     // own dimension is the last)
-                    if let Some(l) = self.layout(s).filter(|l| l.fields.is_none() && nidx > nun && l.dims.len() == nidx - nun + 1) {
+                    if let Some(l) = self.layout(s).filter(|l| l.fields.is_none() && nidx > nun && l.dims.len() == nidx - nun + l.enum_dims) {
                         let mut el = (*l).clone();
                         el.dims.drain(..nidx - nun);
                         let id = self.packed_enum(&el, sid);
@@ -336,7 +336,7 @@ impl<'a> Compiler<'a> {
         self.line = line;
         let Ok(Some(rt)) = rt else { return EnumOf::No };
         let t = &rt.r.packed;
-        match t.enum_names.clone().filter(|_| t.dims.len() <= 1 && rt.r.unpacked.is_empty()) {
+        match t.enum_names.clone().filter(|_| t.dims.len() == t.enum_dims && rt.r.unpacked.is_empty()) {
             Some(names) => match self.enum_id(&names, fs) {
                 NONE => EnumOf::No,
                 id => EnumOf::Id(id),
@@ -422,7 +422,7 @@ impl<'a> Compiler<'a> {
     /// Queue or dynamic array `s` declared with data type `t` in scope `sid`: the enum of its
     /// elements, if any.
     pub(crate) fn dyn_enum(&mut self, s: u32, t: &crate::types::Packed, sid: usize) {
-        let Some(names) = t.enum_names.clone().filter(|_| t.dims.len() <= 1) else { return };
+        let Some(names) = t.enum_names.clone().filter(|_| t.dims.len() == t.enum_dims) else { return };
         let id = self.enum_id(&names, sid);
         if id != NONE {
             self.enums.dyn_sigs.insert(s, id);
