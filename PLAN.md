@@ -34,7 +34,7 @@ wait machinery must not assume static targets (A3).
      (`$fell(a, @(posedge clk))`); local variables beyond fixed distances (needs an engine
      with attempt threads).
    - `ref` of waiting tasks, `process::suspend` (need item 3).
-   - checkers, covergroups, `extern forkjoin`; `let` outside modules.
+   - checkers, covergroups, `extern forkjoin`.
    - DPI (7, needs a C interface): last.
 2. **Known bugs**: none listed.
 3. **A3 real calls, dynamic waiters** (gate for UVM). First, file splits (pure moves, one

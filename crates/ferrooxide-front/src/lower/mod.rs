@@ -62,6 +62,14 @@ pub(crate) struct Lower {
     /// the `bind` directives (IEEE 1800-2017 23.11): (target module, its instance, the
     /// file and location of the directive), added to the modules when all files are lowered
     binds: Vec<(String, Item, String, t::Loc)>,
+    /// the `let` declarations of the packages, by package (their bodies with the package's
+    /// names qualified)
+    pub(crate) pkg_lets: HashMap<String, HashMap<String, Rc<t::LetDecl>>>,
+    /// the `let` declarations at file scope
+    pub(crate) unit_lets: HashMap<String, Rc<t::LetDecl>>,
+    /// lets imported by name (`import p::f;`): (package, name, at file scope); the compiler
+    /// does not see these imports
+    pub(crate) let_imports: Vec<(String, String, bool)>,
     /// parameters and typedefs at file scope (in the `$unit` module)
     unit_items: Vec<Item>,
     /// variables, functions and tasks at file scope (in the `$unit` module) and the types
@@ -183,6 +191,8 @@ pub fn lower_files(files: &[t::SourceFile], opts: &Options) -> Result<Vec<Module
             l.unit_vars.clear();
             l.unit_pkgs.clear();
             l.unit_items.clear();
+            l.unit_lets.clear();
+            l.let_imports.clear();
             l.unit_var_types = HashSet::new();
             l.file_tu = (None, None);
             l.unit_name = format!("$unit#{k}");
@@ -228,6 +238,9 @@ impl Lower {
             early: HashSet::new(),
             new_typedefs: Vec::new(),
             binds: Vec::new(),
+            pkg_lets: HashMap::new(),
+            unit_lets: HashMap::new(),
+            let_imports: Vec::new(),
             unit_items: Vec::new(),
             unit_vars: Vec::new(),
             unit_var_types: HashSet::new(),
@@ -362,6 +375,11 @@ impl Lower {
                 Ok(())
             }
             t::Item::Typedef(_) | t::Item::Subroutine(_) => self.unit_scoped(it, rest),
+            // (IEEE 1800-2017 11.12: in the compilation unit after it)
+            t::Item::Let(d) => {
+                self.unit_lets.insert(d.name.clone(), Rc::new((**d).clone()));
+                Ok(())
+            }
             t::Item::Constraint(k) if k.name.scopes.len() == 1 => self.constraint_body_done(k),
             t::Item::Class(c) => {
                 // in the `$unit` scope, as file-scope functions
@@ -515,6 +533,7 @@ impl Lower {
             self.vars.clear();
             self.vars.extend(self.unit_var_types.iter().cloned());
             self.mod_pkgs.clear();
+            self.let_imports.retain(|x| x.2);
         }
         let mut items = Vec::new();
         self.import(&m.imports, false)?;
@@ -953,11 +972,13 @@ impl Lower {
         let saved_tu = std::mem::take(&mut self.local_tu);
         let saved_ctx = self.pkg_ctx.replace(PkgCtx { name: name.clone(), ..Default::default() });
         let saved_specs = std::mem::take(&mut self.specs);
+        let saved_sva = std::mem::take(&mut self.sva);
         let mut own = Vec::new();
         let refs: Vec<&t::Item> = p.items.iter().collect();
-        for (k, it) in refs.iter().enumerate() {
-            self.module_item(it, &refs[k + 1..], &mut own)?;
-        }
+        let r = refs.iter().enumerate().try_for_each(|(k, it)| self.module_item(it, &refs[k + 1..], &mut own));
+        let lets = std::mem::replace(&mut self.sva, saved_sva).lets;
+        r?;
+        self.package_lets(&name, lets, &own);
         own.extend(std::mem::replace(&mut self.specs, saved_specs).into_iter().map(Item::SpecUse));
         let ctx = std::mem::replace(&mut self.pkg_ctx, saved_ctx).unwrap_or_default();
         // the kinds of the package's typedefs (and those it imports): those added while
@@ -1023,6 +1044,11 @@ impl Lower {
                 Some(n) => {
                     if let Some(t) = p.types.get(n) {
                         self.types.insert(n.clone(), t.clone());
+                    }
+                    // (a let: expanded here, nothing for the compiler to import)
+                    if self.pkg_lets.get(&im.package).is_some_and(|m| m.contains_key(n)) {
+                        self.let_imports.push((im.package.clone(), n.clone(), file_scope));
+                        continue;
                     }
                 }
             }

@@ -422,6 +422,51 @@ impl Lower {
         Ok(Some((d, env)))
     }
 
+    /// The `let` that name `n` refers to: the module's, one a package import makes visible
+    /// (not hiding a variable of the module), one at file scope.
+    fn let_named(&self, n: &str) -> Option<Rc<t::LetDecl>> {
+        if let Some(d) = self.sva.lets.get(n) {
+            return Some(d.clone());
+        }
+        if self.vars.contains(n) {
+            return None;
+        }
+        if let Some((p, _, _)) = self.let_imports.iter().rev().find(|x| x.1 == n) {
+            return self.pkg_lets.get(p).and_then(|m| m.get(n)).cloned();
+        }
+        for imp in self.mod_pkgs.iter().chain(&self.unit_pkgs) {
+            if imp.name.as_deref().is_none_or(|x| x == n) {
+                if let Some(d) = self.pkg_lets.get(&imp.package).and_then(|m| m.get(n)) {
+                    return Some(d.clone());
+                }
+            }
+        }
+        self.unit_lets.get(n).cloned()
+    }
+
+    /// Record the `let` declarations of package `pkg` (whose lowered items are `items`): in
+    /// their bodies, the names the package declares (other than formal arguments) are
+    /// qualified, so that they mean the package's where the let is used.
+    pub(crate) fn package_lets(&mut self, pkg: &str, lets: HashMap<String, Rc<t::LetDecl>>, items: &[Item]) {
+        let mut names: std::collections::HashSet<String> = lets.keys().cloned().collect();
+        for it in items {
+            match it {
+                Item::Decl(d) => names.extend(d.names.iter().map(|x| x.name.clone())),
+                Item::Param(p) => _ = names.insert(p.name.clone()),
+                Item::Subroutine(s) => _ = names.insert(s.name.clone()),
+                _ => {}
+            }
+        }
+        let mut out = HashMap::new();
+        for (n, d) in lets {
+            let formals: std::collections::HashSet<&str> = d.ports.iter().map(|p| p.name.as_str()).collect();
+            let q = |x: &str| names.contains(x) && !formals.contains(x);
+            let expr = qualify(&d.expr, pkg, &q);
+            out.insert(n, Rc::new(t::LetDecl { expr, ..(*d).clone() }));
+        }
+        self.pkg_lets.insert(pkg.to_string(), out);
+    }
+
     /// Whether `e` is an instance of a named sequence or property.
     pub(crate) fn sva_is_instance(&mut self, e: &t::Expr) -> Result<bool> {
         Ok(self.sva_ref(e)?.is_some())
@@ -465,19 +510,26 @@ impl Lower {
     /// expression with the formal arguments standing for the actual ones (cast to the type of
     /// a typed formal); None if `e` is none.
     pub(crate) fn let_use(&mut self, e: &t::Expr) -> Result<Option<Expr>> {
-        let (name, args): (&str, &[t::Arg]) = match &e.kind {
-            t::ExprKind::Ident(n) => (n, &[]),
-            t::ExprKind::Call { func, args, with_: None, parens: true } => match &func.kind {
-                t::ExprKind::Ident(n) => (n, args),
-                _ => return Ok(None),
-            },
+        let (f, args): (&t::Expr, &[t::Arg]) = match &e.kind {
+            t::ExprKind::Call { func, args, with_: None, parens: true } => (func, args),
+            _ => (e, &[]),
+        };
+        let (d, name) = match &f.kind {
+            t::ExprKind::Ident(n) => {
+                // (a formal argument hides a let of its name)
+                if self.sva.env.last().is_some_and(|m| m.contains_key(n)) {
+                    return Ok(None);
+                }
+                let Some(d) = self.let_named(n) else { return Ok(None) };
+                (d, n.as_str())
+            }
+            // `p::f(args)`: a let of package p
+            t::ExprKind::Scoped(n) if n.scopes.len() == 1 && n.scopes[0].params.is_none() && n.params.is_none() => {
+                let Some(d) = self.pkg_lets.get(&n.scopes[0].name).and_then(|m| m.get(&n.name)).cloned() else { return Ok(None) };
+                (d, n.name.as_str())
+            }
             _ => return Ok(None),
         };
-        // (a formal argument hides a let of its name)
-        if self.sva.env.last().is_some_and(|m| m.contains_key(name)) {
-            return Ok(None);
-        }
-        let Some(d) = self.sva.lets.get(name).cloned() else { return Ok(None) };
         let mut env = self.bind_formals(&d.ports, args, name, e.loc)?;
         // (a port without a type takes the previous one's, unless it has a direction)
         let mut ty: Option<&t::DataType> = None;
@@ -752,4 +804,37 @@ pub(crate) fn prop_loc(p: &t::Prop) -> t::Loc {
             t::CycleRange::One(e) | t::CycleRange::Range(e, _) => e.loc,
         },
     }
+}
+
+/// `e` with each name `q` accepts (and calls of such names) qualified with package `pkg`.
+fn qualify(e: &t::Expr, pkg: &str, q: &dyn Fn(&str) -> bool) -> t::Expr {
+    let r = |x: &t::Expr| Box::new(qualify(x, pkg, q));
+    let args = |v: &[t::Arg]| -> Vec<t::Arg> {
+        v.iter()
+            .map(|a| match a {
+                t::Arg::Pos(Some(x)) => t::Arg::Pos(Some(qualify(x, pkg, q))),
+                t::Arg::Named(n, Some(x)) => t::Arg::Named(n.clone(), Some(qualify(x, pkg, q))),
+                other => other.clone(),
+            })
+            .collect()
+    };
+    let k = match &e.kind {
+        t::ExprKind::Ident(n) if q(n) => {
+            t::ExprKind::Scoped(Box::new(t::Name { scopes: vec![t::NamePart { name: pkg.to_string(), params: None }], name: n.clone(), params: None, loc: e.loc }))
+        }
+        t::ExprKind::Unary(op, a) => t::ExprKind::Unary(*op, r(a)),
+        t::ExprKind::Binary(op, a, c) => t::ExprKind::Binary(*op, r(a), r(c)),
+        t::ExprKind::Cond(a, c, d) => t::ExprKind::Cond(r(a), r(c), r(d)),
+        t::ExprKind::Index(a, i) => t::ExprKind::Index(r(a), r(i)),
+        t::ExprKind::Range(a, k, x, y) => t::ExprKind::Range(r(a), *k, r(x), r(y)),
+        t::ExprKind::Member(a, m) => t::ExprKind::Member(r(a), m.clone()),
+        t::ExprKind::Concat(v) => t::ExprKind::Concat(v.iter().map(|x| qualify(x, pkg, q)).collect()),
+        t::ExprKind::Repl(n, v) => t::ExprKind::Repl(r(n), v.iter().map(|x| qualify(x, pkg, q)).collect()),
+        t::ExprKind::SysCall { name, args: a, parens } => t::ExprKind::SysCall { name: name.clone(), args: args(a), parens: *parens },
+        t::ExprKind::Call { func, args: a, parens, with_: None } => t::ExprKind::Call { func: r(func), args: args(a), parens: *parens, with_: None },
+        t::ExprKind::Cast(c, a) => t::ExprKind::Cast(c.clone(), r(a)),
+        t::ExprKind::Inside(a, v) => t::ExprKind::Inside(r(a), v.clone()),
+        _ => return e.clone(),
+    };
+    t::Expr::new(k, e.loc)
 }

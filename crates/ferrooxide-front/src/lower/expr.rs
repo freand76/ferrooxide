@@ -126,7 +126,7 @@ impl Lower {
     /// Lower an expression (`expr` sets the locations it leaves out).
     fn expr_at(&mut self, e: &t::Expr) -> Result<Expr> {
         let loc = e.loc;
-        if !self.sva.lets.is_empty() {
+        if !self.sva.lets.is_empty() || !self.unit_lets.is_empty() || !self.pkg_lets.is_empty() {
             if let Some(x) = self.let_use(e)? {
                 return Ok(x);
             }
