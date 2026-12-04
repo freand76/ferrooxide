@@ -1399,9 +1399,11 @@ impl Parser {
         };
         self.expect_p("(")?;
         let edge = self.edge();
-        let mut srcs = vec![self.expr()?];
+        // (terminal descriptors: names with selects, so that a polarity operator before
+        // `=>` / `*>` is not taken as a binary operator)
+        let mut srcs = vec![self.postfix_expr()?];
         while self.eat_p(",") {
-            srcs.push(self.expr()?);
+            srcs.push(self.postfix_expr()?);
         }
         let (polarity, full) = match self.bump() {
             T::Punct("=>") => (None, false),

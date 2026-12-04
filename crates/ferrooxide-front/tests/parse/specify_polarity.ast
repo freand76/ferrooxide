@@ -1,0 +1,12 @@
+module m (a, c, y, z);
+  // file scope imports $unit::*
+  input wire(implicit) [1:0] a;
+  input wire(implicit) c;
+  output wire(implicit) [1:0] y;
+  output wire(implicit) z;
+  specify (c => z) = 1;
+  specify (c => z) = (1, 2);
+  specify (a => y) = 1;
+  specify (a, c => y) = 2;
+  specify (c => z) = 3;
+endmodule
