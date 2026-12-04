@@ -185,8 +185,8 @@ enum Fut {
     },
     /// a delayed continuous-assignment update, valid while its generation is current
     Inertial {
-        /// the target: (signal, lsb)
-        key: (u32, u32),
+        /// the target: (signal, element (u32::MAX: none), lsb)
+        key: (u32, u32, u32),
         /// its generation (stale when another update came since)
         gen: u32,
         /// the destination signal
@@ -355,7 +355,7 @@ pub struct Sim {
     unit_refs: HashMap<u64, (u32, bool)>,
     /// pending inertial (continuous-assignment delay) updates: target -> current generation
     /// and the pending value
-    inertial: HashMap<(u32, u32), PendingInertial>,
+    inertial: HashMap<(u32, u32, u32), PendingInertial>,
     /// generations of inertial updates (never reused: a stale update must not match)
     inertial_seq: u32,
     /// a $dumpvars block is due at the end of the current time step

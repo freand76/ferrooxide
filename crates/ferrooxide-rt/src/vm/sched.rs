@@ -808,12 +808,13 @@ impl Sim {
                     // the LSB stays: the rise delay if anything else changes
                     d = r;
                 }
-                let lsb = match res {
-                    Res::Bits { lsb, .. } | Res::ElemBits { lsb, .. } => lsb,
-                    Res::Elem(e) => e,
-                    Res::Whole => 0,
+                // the target: (signal, element (u32::MAX: none), lowest bit)
+                let key = match res {
+                    Res::Whole => (sig, u32::MAX, 0),
+                    Res::Bits { lsb, .. } => (sig, u32::MAX, lsb),
+                    Res::Elem(e) => (sig, e, 0),
+                    Res::ElemBits { e, lsb, .. } => (sig, e, lsb),
                 };
-                let key = (sig, lsb);
                 let val: Box<[u64]> = self.mem[s..s + n].into();
                 // the value already on its way: the pending update stays as it is
                 if self.inertial.get(&key).is_some_and(|p| p.val == val) {
