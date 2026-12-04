@@ -164,7 +164,8 @@ enum Inst {
         obl: Vec<Inst>,
         /// the antecedent matched at the last tick (`|=>`: a consequent starts now)
         pending: bool,
-        /// a consequent was started (else a success is vacuous)
+        /// a consequent passed non-vacuously (else a success is vacuous, IEEE 1800-2017
+        /// 16.14.8)
         started: bool,
     },
     /// `if` before its first tick
@@ -223,10 +224,16 @@ impl Inst {
                 if rb.is_none() {
                     *rb = b.step(def, leaves);
                 }
+                // non-vacuous if either side passes non-vacuously (IEEE 1800-2017 16.14.8): a
+                // vacuous pass waits for a side still running
+                let pass = |r: &Option<Outcome>, vac: bool| matches!(r, Some(Outcome::Pass { vacuous }) if *vacuous == vac);
+                if pass(ra, false) || pass(rb, false) {
+                    return Some(Outcome::Pass { vacuous: false });
+                }
                 match (*ra, *rb) {
-                    (Some(p @ Outcome::Pass { .. }), _) | (_, Some(p @ Outcome::Pass { .. })) => Some(p),
                     (Some(Outcome::Fail), Some(Outcome::Fail)) => Some(Outcome::Fail),
-                    _ => None,
+                    (None, _) | (_, None) => None,
+                    _ => Some(Outcome::Pass { vacuous: true }),
                 }
             }
             Inst::If(c, a, b) => {
@@ -242,21 +249,24 @@ impl Inst {
             Inst::Implies { ante, cur, next, cons, obl, pending, started } => {
                 // the consequents started before, then one from a match at the last tick
                 let mut failed = false;
+                let mut nonvac = false;
                 obl.retain_mut(|o| match o.step(def, leaves) {
                     None => true,
-                    Some(Outcome::Pass { .. }) => false,
+                    Some(Outcome::Pass { vacuous }) => {
+                        nonvac |= !vacuous;
+                        false
+                    }
                     Some(Outcome::Fail) => {
                         failed = true;
                         false
                     }
                 });
                 if std::mem::take(pending) {
-                    *started = true;
                     let mut o = inst(def, *cons);
                     match o.step(def, leaves) {
                         None => obl.push(o),
                         Some(Outcome::Fail) => failed = true,
-                        Some(Outcome::Pass { .. }) => {}
+                        Some(Outcome::Pass { vacuous }) => nonvac |= !vacuous,
                     }
                 }
                 // the antecedent; a match starts a consequent now (`|->`) or at the next tick
@@ -267,16 +277,16 @@ impl Inst {
                         if *next {
                             *pending = true;
                         } else {
-                            *started = true;
                             let mut o = inst(def, *cons);
                             match o.step(def, leaves) {
                                 None => obl.push(o),
                                 Some(Outcome::Fail) => failed = true,
-                                Some(Outcome::Pass { .. }) => {}
+                                Some(Outcome::Pass { vacuous }) => nonvac |= !vacuous,
                             }
                         }
                     }
                 }
+                *started |= nonvac;
                 if failed {
                     return Some(Outcome::Fail);
                 }
