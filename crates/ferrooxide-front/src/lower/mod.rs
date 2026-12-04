@@ -58,6 +58,9 @@ pub(crate) struct Lower {
     early: HashSet<usize>,
     /// the typedefs `typedef` lowered, for its caller to put in the scope's items
     new_typedefs: Vec<Rc<Typedef>>,
+    /// the `bind` directives (IEEE 1800-2017 23.11): (target module, its instance, the
+    /// file and location of the directive), added to the modules when all files are lowered
+    binds: Vec<(String, Item, String, t::Loc)>,
     /// parameters and typedefs at file scope (in the `$unit` module)
     unit_items: Vec<Item>,
     /// variables, functions and tasks at file scope (in the `$unit` module) and the types
@@ -192,6 +195,17 @@ pub fn lower_files(files: &[t::SourceFile], opts: &Options) -> Result<Vec<Module
         modules.extend(l.source(&f.items)?);
     }
     modules.extend(l.unit_module());
+    // `bind m inst (...)`: an instance in each instance of module m
+    for (target, inst, file, loc) in std::mem::take(&mut l.binds) {
+        let mut found = false;
+        for m in modules.iter_mut().filter(|m| m.name == target && m.udp.is_none()) {
+            m.items.push(inst.clone());
+            found = true;
+        }
+        if !found {
+            return Err(Error::at(format!("bind target '{target}' is not a module or interface (a bind into one instance is not supported)"), loc, &file));
+        }
+    }
     Ok(modules)
 }
 
@@ -212,6 +226,7 @@ impl Lower {
             spec_count: 0,
             early: HashSet::new(),
             new_typedefs: Vec::new(),
+            binds: Vec::new(),
             unit_items: Vec::new(),
             unit_vars: Vec::new(),
             unit_var_types: HashSet::new(),
@@ -375,6 +390,7 @@ impl Lower {
                 }
                 Ok(())
             }
+            t::Item::Bind(b) => self.bind(b),
             other => self.unsupported(item_loc(other), &format!("{} at file scope", item_what(other))),
         }
     }

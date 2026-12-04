@@ -1,8 +1,8 @@
 # ferrooxide — plan
 
 ## Status (2026-12-03)
-- sv-tests 5057/5112 (98.9%), baseline `target/svtests-baseline.res`; chapters 5, 6, 11, 20
-  complete outside UVM. 55 left, ~11 unwinnable (need what the standard forbids, or files
+- sv-tests 5058/5112 (98.9%), baseline `target/svtests-baseline.res`; chapters 5, 6, 11, 20
+  complete outside UVM. 54 left, ~11 unwinnable (need what the standard forbids, or files
   missing).
 - Speed vs Icarus (cycles, `speed` profile): cpuish 13x, mixed 19x, real design 10-13x.
 - Debug: `-i`, `--mcp` (JSON-RPC stdio), `--cdsp` (CXXRTL protocol, value history in
@@ -31,8 +31,7 @@ wait machinery must not assume static targets (A3).
 
 1. **sv-tests by tests won**:
    - assertions (~16): sequence/property local variables (needs an engine with attempt
-     threads), `expect`, clocks inside sequences, assertions in procedures,
-     `bind`, `@seq`.
+     threads), `expect`, clocks inside sequences, assertions in procedures, `@seq`.
    - `ref` of waiting tasks, `process::suspend` (need item 3).
    - checkers, covergroups, `extern forkjoin`; `let` outside modules.
    - DPI (7, needs a C interface): last.
@@ -140,6 +139,7 @@ Data / testbench:
   alternatives, `return`; `rand join` weight ignored.
 - Programs run in Active region; no implicit `$finish` when programs end.
 - Slices with run-time bounds; `$is_signed`; `type(e)` beyond variables and operators.
+- `bind` into one instance or a list of instances (only into all instances of a module).
 - Nested modules with ports instantiated from outside; multi-dim interface port arrays;
   modport directions not enforced. Virtual interface via `null` reaches the last instance.
 - `P::c.x = 1`; `import` in subroutines and in blocks of a package that exports names.

@@ -371,6 +371,7 @@ impl Lower {
                     }
                 }
             }
+            t::Item::Bind(b) => self.bind(b)?,
             other => return self.unsupported(item_loc(other), item_what(other)),
         }
         Ok(())
@@ -464,6 +465,20 @@ impl Lower {
             insts.push(Instance { name, dims, conns, line: x.loc });
         }
         Ok(Item::Instances { module, params, insts, line: i.loc })
+    }
+
+    /// `bind` (IEEE 1800-2017 23.11) to a module or interface: its instance, kept for the
+    /// end of the lowering (`lower_files`).
+    pub(crate) fn bind(&mut self, b: &t::Bind) -> Result<()> {
+        let t::ExprKind::Ident(target) = &b.target.kind else {
+            return self.unsupported(b.loc, "a bind into one instance");
+        };
+        if !b.targets.is_empty() {
+            return self.unsupported(b.loc, "a bind into a list of instances");
+        }
+        let inst = self.instances(&b.inst)?;
+        self.binds.push((target.clone(), inst, self.file.clone(), b.loc));
+        Ok(())
     }
 
     /// specparams and path delays are kept; conditions, edges and timing checks ignored.
