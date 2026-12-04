@@ -769,22 +769,32 @@ pub fn compile_dialect(
     }
     c.declare_vifs(modules);
     c.hier.top_names = top_mods.iter().map(|m| m.name.clone()).collect();
-    // defparams in top modules that reach into other top modules must be known before those
-    // are elaborated: evaluate them in a scratch copy of their module's parameters
-    for m in &top_mods {
-        if m.items.iter().any(|i| matches!(i, Item::Defparam { .. })) {
-            let saved = std::mem::replace(&mut c.file, m.file.clone());
-            let sid = c.new_scope(m.name.clone(), None, m.file.clone());
-            c.eval_params(m, &[], sid)?;
-            c.register_defparams(&m.items, sid)?;
-            c.file = saved;
-        }
-    }
     // packages with variables first: one instance each, seen by the modules that import them
     for m in modules.iter().filter(|m| m.package) {
         let sid = c.instantiate(m, m.name.clone(), &[], None)?;
         c.hier.pkg_scopes.insert(m.name.clone(), sid);
         c.package_exports(m, sid)?;
+    }
+    // defparams in top modules that reach into other top modules must be known before those
+    // are elaborated: evaluate them in a scratch copy of their module's parameters (with its
+    // imports, time unit and functions, for constant functions)
+    for m in &top_mods {
+        if m.items.iter().any(|i| matches!(i, Item::Defparam { .. })) {
+            let saved = std::mem::replace(&mut c.file, m.file.clone());
+            let sid = c.new_scope(m.name.clone(), None, m.file.clone());
+            c.scope_imports(&m.imports, sid, true)?;
+            c.scope_imports(&m.unit_imports, sid, true)?;
+            c.scopes[sid].tunit = m.timescale.unwrap_or(DEFAULT_TIMESCALE).0;
+            c.scopes[sid].tprec = m.timescale.unwrap_or(DEFAULT_TIMESCALE).1;
+            for it in &m.items {
+                if let Item::Subroutine(f) = it {
+                    c.scopes[sid].funcs.insert(f.name.clone(), f);
+                }
+            }
+            c.eval_params(m, &[], sid)?;
+            c.register_defparams(&m.items, sid)?;
+            c.file = saved;
+        }
     }
     for m in &top_mods {
         let ovs = c.top_overrides(&m.name)?;
