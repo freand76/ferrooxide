@@ -4321,14 +4321,15 @@ impl Sim {
     /// A concurrent assertion operation (`Instr::Assert`); true if the process suspends.
     fn exec_assert(&mut self, p: u32, op: AssertOp, pc: usize) -> bool {
         match op {
-            AssertOp::Tick { id, leaves, n, pass, fail } => {
+            AssertOp::Tick { id, leaves, n, pass, fail, start } => {
                 let m = &self.mem;
+                let new = start == NONE || (m[start as usize] & 1 == 1 && m[start as usize + 1] & 1 == 0);
                 let words = nw(n);
                 let bit = |l: u32| {
                     let (w, b) = ((l / 64) as usize, l % 64);
                     (m[leaves as usize + w] >> b) & 1 == 1 && (m[leaves as usize + words + w] >> b) & 1 == 0
                 };
-                let (np, nf) = self.asserts[id as usize].tick(&self.prog.asserts[id as usize], &bit);
+                let (np, nf) = self.asserts[id as usize].tick(&self.prog.asserts[id as usize], &bit, new);
                 for (s, v) in [(pass, np), (fail, nf)] {
                     self.mem[s as usize] = v as u64;
                     self.mem[s as usize + 1] = 0;

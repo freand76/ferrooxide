@@ -865,6 +865,9 @@ pub struct ConcAssert {
     pub pass: Stmt,
     /// the fail action; the default reports an error
     pub fail: Stmt,
+    /// the property of an `expect` (IEEE 1800-2017 16.17): the 1-bit variable whose value 1
+    /// at a tick starts the one attempt (the tick clears it); None: one starts at each tick
+    pub start: Option<Expr>,
     /// where it is in the source
     pub line: Loc,
 }

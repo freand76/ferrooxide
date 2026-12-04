@@ -297,16 +297,16 @@ pub struct AssertState {
 }
 
 impl AssertState {
-    /// One tick: a new attempt starts and all advance. Returns the number of passes and of
-    /// failures at this tick.
-    pub fn tick(&mut self, def: &AssertDef, leaves: &dyn Fn(u32) -> bool) -> (u32, u32) {
+    /// One tick: a new attempt starts (if `start`) and all advance. Returns the number of
+    /// passes and of failures at this tick.
+    pub fn tick(&mut self, def: &AssertDef, leaves: &dyn Fn(u32) -> bool, start: bool) -> (u32, u32) {
         let (mut pass, mut fail) = (0, 0);
         let top = def.props.len() as u32 - 1;
         if def.all_matches {
             // every match of every attempt
             let PropDef::Seq(n) = def.props[top as usize] else { unreachable!() };
             let nfa = &def.nfas[n as usize];
-            let (first, acc) = advance(nfa, None, leaves);
+            let (first, acc) = if start { advance(nfa, None, leaves) } else { (Bits::default(), false) };
             pass += acc as u32;
             let mut seqs = Vec::with_capacity(self.seqs.len() + 1);
             for s in std::mem::take(&mut self.seqs) {
@@ -322,7 +322,9 @@ impl AssertState {
             self.seqs = seqs;
             return (pass, 0);
         }
-        self.attempts.push(inst(def, top));
+        if start {
+            self.attempts.push(inst(def, top));
+        }
         self.attempts.retain_mut(|a| match a.step(def, leaves) {
             None => true,
             Some(Outcome::Pass { vacuous }) => {
@@ -359,7 +361,7 @@ mod tests {
 
     fn run(def: &AssertDef, ticks: &[&[bool]]) -> Vec<(u32, u32)> {
         let mut st = AssertState::default();
-        ticks.iter().map(|t| st.tick(def, &|l| t[l as usize])).collect()
+        ticks.iter().map(|t| st.tick(def, &|l| t[l as usize], true)).collect()
     }
 
     #[test]

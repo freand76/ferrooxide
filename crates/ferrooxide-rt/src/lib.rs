@@ -380,7 +380,7 @@ pub fn instr_slots(ins: &Instr) -> Vec<u32> {
         Instr::Obj { d, a, b, .. } => [*d, *a, *b].into_iter().filter(|&x| x != NONE).collect(),
         Instr::Ev { d, a, .. } => [*d, *a].into_iter().filter(|&x| x != NONE).collect(),
         Instr::Proc { d, a, .. } => [*d, *a].into_iter().filter(|&x| x != NONE).collect(),
-        Instr::Assert(AssertOp::Tick { leaves, pass, fail, .. }) => vec![*leaves, *pass, *fail],
+        Instr::Assert(AssertOp::Tick { leaves, pass, fail, start, .. }) => [*leaves, *pass, *fail, *start].into_iter().filter(|&x| x != NONE).collect(),
         Instr::Assert(_) => vec![],
         Instr::Unforce { t } => match t {
             Target::DynPart { ix, .. } | Target::Elem { ix, .. } | Target::ElemPart { ix, .. } => vec![ix.slot],
@@ -1940,6 +1940,9 @@ pub enum AssertOp {
         pass: u32,
         /// slot of the failure count (32 bits)
         fail: u32,
+        /// slot of a 1-bit value: a new attempt starts only if it is 1 (`expect`); NONE: at
+        /// each tick
+        start: u32,
     },
     /// `disable iff`: the running attempts of assertion `id` end
     Disable {

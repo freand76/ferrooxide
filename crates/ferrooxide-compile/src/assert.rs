@@ -281,7 +281,16 @@ impl<'a> Compiler<'a> {
             let v: Expr = ExprKind::Concat(b.leaves.iter().rev().cloned().collect()).into();
             self.expr(&v, sid, n, false)?
         };
-        self.emit(Instr::Assert(rt::AssertOp::Tick { id, leaves, n, pass: pass_slot, fail: fail_slot }));
+        let start = match &a.start {
+            Some(v) => self.expr(v, sid, 1, false)?,
+            None => NONE,
+        };
+        self.emit(Instr::Assert(rt::AssertOp::Tick { id, leaves, n, pass: pass_slot, fail: fail_slot, start }));
+        // (`expect`: its one attempt has started)
+        if let Some(v) = &a.start {
+            let zero = ExprKind::Num(Number { size: None, signed: false, base: 10, based: false, digits: "0".into(), fill: false });
+            self.stmt(&Stmt::Assign { lhs: v.clone(), rhs: zero.into(), nonblocking: false, timing: None, line: a.line }, sid)?;
+        }
         if let Some((j, started)) = first {
             let over = self.emit(Instr::Jmp { to: 0 });
             let here = self.here();

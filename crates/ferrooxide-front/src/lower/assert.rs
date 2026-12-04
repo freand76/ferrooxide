@@ -241,7 +241,7 @@ impl Lower {
             None => Stmt::SysTask { name: "$error".into(), args: Vec::new(), line },
         };
         let label = a.label.as_ref().map(|l| self.name(l, a.loc));
-        Ok(Some(ConcAssert { kind, label, clock, disable, prop, pass, fail, line }))
+        Ok(Some(ConcAssert { kind, label, clock, disable, prop, pass, fail, start: None, line }))
     }
 
     /// `@seq` (IEEE 1800-2017 9.4.2.4): if `e` names a sequence, a hidden event that the
@@ -269,6 +269,51 @@ impl Lower {
         self.sva.seq_items.push(Item::Decl(Decl::var(ty, vec![decl], false, loc)));
         self.sva.seq_items.push(Item::Assert(Box::new(c)));
         Ok(Some(ev))
+    }
+
+    /// `expect (p) pass else fail` (IEEE 1800-2017 16.17): a hidden assertion whose one
+    /// attempt starts at the clock tick after the statement sets its start variable; the
+    /// statement waits for its result and runs the action.
+    pub(crate) fn expect(&mut self, prop: &t::Prop, action: &t::ActionBlock, label: Option<&String>, loc: t::Loc) -> Result<Stmt> {
+        self.sva.seq_count += 1;
+        let k = self.sva.seq_count;
+        let id = |n: &str| -> Expr { ExprKind::Ident(format!("$expect{k}{n}")).into() };
+        let a = t::Assertion { label: None, kind: t::AssertKind::Assert, body: t::AssertBody::Property(prop.clone()), action: t::ActionBlock { pass: None, fail: None }, loc };
+        let Some(mut c) = self.conc_assert(&a)? else { unreachable!("an assertion") };
+        let set = |v: Expr, x: u64| Stmt::Assign { lhs: v, rhs: num(x), nonblocking: false, timing: None, line: loc };
+        let done = |ok: u64| Stmt::Block {
+            name: None,
+            decls: vec![],
+            imports: vec![],
+            params: vec![],
+            typedefs: vec![],
+            stmts: vec![set(id("ok"), ok), Stmt::Trigger { target: id("done"), nonblocking: false, line: loc }],
+            fork: None,
+        };
+        c.pass = done(1);
+        c.fail = done(0);
+        c.start = Some(id("go"));
+        let var = |n: &str, kind: TypeKind| {
+            let ty = DataType { kind, signed: None, packed: vec![], line: loc };
+            let d = Declarator { name: format!("$expect{k}{n}"), dims: vec![], heap: None, inner: vec![], init: None, line: loc };
+            Item::Decl(Decl::var(ty, vec![d], false, loc))
+        };
+        self.sva.seq_items.push(var("go", TypeKind::Int(IntKw::Bit)));
+        self.sva.seq_items.push(var("ok", TypeKind::Int(IntKw::Bit)));
+        self.sva.seq_items.push(var("done", TypeKind::Event));
+        self.sva.seq_items.push(Item::Assert(Box::new(c)));
+        let pass = match &action.pass {
+            Some(s) => self.stmt(s)?,
+            None => Stmt::Null,
+        };
+        let fail = match &action.fail {
+            Some(s) => self.stmt(s)?,
+            // (as an assertion's: `$error`)
+            None => Stmt::SysTask { name: "$error".into(), args: Vec::new(), line: loc },
+        };
+        let wait = Stmt::Timed { timing: Timing::Event(EventCtl::List(vec![(Edge::Any, id("done"))])), body: Box::new(Stmt::Null), line: loc };
+        let check = Stmt::If { cond: id("ok"), then_s: Box::new(pass), else_s: Some(Box::new(fail)), line: loc };
+        Ok(Stmt::Block { name: label.cloned(), decls: vec![], imports: vec![], params: vec![], typedefs: vec![], stmts: vec![set(id("go"), 1), wait, check], fork: None })
     }
 
     /// The top of an assertion's property: its clock and `disable iff` go to `head`.

@@ -279,7 +279,7 @@ impl Lower {
     }
 
     /// Whether `k` is a keyword of the keyword set in effect (IEEE 1800-2017 22.14).
-    fn reserved(&self, k: Kw) -> bool {
+    pub(crate) fn reserved(&self, k: Kw) -> bool {
         let Some(v) = self.keywords.last().map(String::as_str).filter(|v| v.starts_with("1364")) else { return true };
         let s = k.as_str();
         // added by 1364-2001: the configuration keywords and a few others; by 1364-2005: uwire

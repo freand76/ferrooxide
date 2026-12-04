@@ -225,7 +225,7 @@ impl Lower {
     /// Lower a statement.
     pub(crate) fn stmt(&mut self, s: &t::Stmt) -> Result<Stmt> {
         let line = s.loc;
-        if s.label.is_some() && !matches!(s.kind, t::StmtKind::Block { .. } | t::StmtKind::Assertion(_)) {
+        if s.label.is_some() && !matches!(s.kind, t::StmtKind::Block { .. } | t::StmtKind::Assertion(_) | t::StmtKind::Expect { .. }) {
             return self.unsupported(s.loc, "a statement label");
         }
         Ok(match &s.kind {
@@ -490,11 +490,11 @@ impl Lower {
             t::StmtKind::RandSequence { start, prods } => self.randsequence(start.as_ref(), prods, s.loc)?,
             t::StmtKind::Assertion(a) => self.immediate_assertion(a, s.label.as_ref().or(a.label.as_ref()))?,
             // `expect(e);` in Verilog code: a call of a task named `expect`
-            t::StmtKind::Expect { prop: t::Prop::Expr(e), action } if action.pass.is_none() && action.fail.is_none() => {
+            t::StmtKind::Expect { prop: t::Prop::Expr(e), action } if action.pass.is_none() && action.fail.is_none() && !self.reserved(Kw::Expect) => {
                 let e = self.arg(e)?;
                 Stmt::TaskCall { name: self.name("expect", s.loc), args: vec![e], line }
             }
-            t::StmtKind::Expect { .. } => return self.unsupported(s.loc, "expect"),
+            t::StmtKind::Expect { prop, action } => self.expect(prop, action, s.label.as_ref(), s.loc)?,
             t::StmtKind::Item(_) => return self.unsupported(s.loc, "a declaration in a statement"),
         })
     }
