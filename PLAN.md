@@ -1,8 +1,8 @@
 # ferrooxide — plan
 
 ## Status (2026-12-03)
-- sv-tests 5069/5112 (99.2%), baseline `target/svtests-baseline.res`; chapters 5, 6, 11, 20
-  complete outside UVM. 43 left, ~11 unwinnable (need what the standard forbids, or files
+- sv-tests 5070/5112 (99.2%), baseline `target/svtests-baseline.res`; chapters 5, 6, 11, 20
+  complete outside UVM. 42 left, ~11 unwinnable (need what the standard forbids, or files
   missing).
 - Speed vs Icarus (cycles, `speed` profile): cpuish 13x, mixed 19x, real design 10-13x.
 - Debug: `-i`, `--mcp` (JSON-RPC stdio), `--cdsp` (CXXRTL protocol, value history in
@@ -30,9 +30,8 @@ Keep UVM possible: class features per specialization and for classes declared la
 wait machinery must not assume static targets (A3).
 
 1. **sv-tests by tests won**:
-   - assertions: several clocks (`@(c0) a ##1 @(c1) b`), clocked sampled value functions
-     (`$fell(a, @(posedge clk))`); local variables beyond fixed distances (needs an engine
-     with attempt threads).
+   - assertions: several clocks (`@(c0) a ##1 @(c1) b`); local variables beyond fixed
+     distances (needs an engine with attempt threads).
    - `ref` of waiting tasks, `process::suspend` (need item 3).
    - checkers, covergroups, `extern forkjoin`.
    - DPI (7, needs a C interface): last.
@@ -160,7 +159,10 @@ Data / testbench:
   processes at once (they share its state); a
   deferred assertion run several times per activation reports the last; global clocking
   only the module's own block, `_gclk` functions only in assertions clocked by it; future
-  gclk values decide at the next tick.
+  gclk values decide at the next tick. Sampled value functions: with a clocking event in
+  an assertion of another clock, or outside a module item (their registers are hidden
+  module items: no automatic variables, not in classes or packages); without one outside
+  an assertion (not inferred from the procedure).
 - DPI; compound assignment in an expression to a target with side effects.
 - Streaming: fixed-size unpacked arrays, assoc arrays, queues/darrays of real/string/handle
   as items; `with` after the first queue/darray of a target.

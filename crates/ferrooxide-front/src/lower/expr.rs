@@ -328,6 +328,7 @@ impl Lower {
                 ExprKind::NewTyped(ClassRef::named(class.name.clone()), args_).into()
             }
             t::ExprKind::Prop(_) => return self.unsupported(loc, "a property expression"),
+            t::ExprKind::EventArg(_) => return self.err(loc, "a clocking event is an argument only of a sampled value function"),
         })
     }
 
@@ -535,6 +536,9 @@ impl Lower {
         // the global clocking sampled value functions (IEEE 1800-2017 16.9.4): the past ones
         // as `$past` & co. (of the global clock, which must be the assertion's), the future
         // ones from `$future`, the sampled value at the next tick
+        if args.iter().any(|a| matches!(a, t::Arg::Pos(Some(t::Expr { kind: t::ExprKind::EventArg(_), .. })))) {
+            return self.clocked_sampled(name, args, loc);
+        }
         if let Some(base) = name.strip_suffix("_gclk").filter(|b| GCLK.contains(b)) {
             let [t::Arg::Pos(Some(a))] = args else { return self.err(loc, format!("{name} takes one argument")) };
             if self.sva.global_clock.is_none() {

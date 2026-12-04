@@ -1,0 +1,22 @@
+module m ();
+  // file scope imports $unit::*
+  wire r = ((($sampled(a) & 1'b1) === 1'b1) && (($sampled($svf1r[(1 - 1)]) & 1'b1) !== 1'b1));
+  var type(a) $svf1r[0:(1 - 1)];
+  var int $svf1i;
+  always
+    @(posedge clk) begin
+      for ($svf1i = (1 - 1); ($svf1i > 0); $svf1i = ($svf1i - 1))
+        $svf1r[$svf1i] = $svf1r[($svf1i - 1)];
+      $svf1r[0] = $sampled(a);
+    end
+  wire [3:0] p = $sampled($svf2r[(2 - 1)]);
+  var type(v) $svf2r[0:(2 - 1)];
+  var int $svf2i;
+  always
+    @(negedge clk or posedge rst)
+      if ($sampled(en)) begin
+        for ($svf2i = (2 - 1); ($svf2i > 0); $svf2i = ($svf2i - 1))
+          $svf2r[$svf2i] = $svf2r[($svf2i - 1)];
+        $svf2r[0] = $sampled(v);
+      end
+endmodule

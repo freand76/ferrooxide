@@ -63,6 +63,8 @@ pub(crate) struct Sva {
     /// the clock of the assertion being lowered (`dump::event_ctl`): a named sequence or
     /// property inside it may have the same one
     clock_key: Option<String>,
+    /// lowering a concurrent assertion (depth)
+    in_assert: u32,
 }
 
 /// A concurrent assertion's clock and `disable iff`, as found while lowering its property.
@@ -216,7 +218,9 @@ impl Lower {
             None => None,
         };
         let saved = std::mem::replace(&mut self.sva.clock_key, fallback);
+        self.sva.in_assert += 1;
         let prop = self.sva_top(body, &mut head, a.loc);
+        self.sva.in_assert -= 1;
         self.sva.clock_key = saved;
         let prop = prop?;
         let gclk = std::mem::take(&mut self.sva.gclk_used);
@@ -785,6 +789,102 @@ impl Lower {
             t::CycleRange::One(e) => Cycles { lo: self.expr(e)?, hi: None, unbounded: false },
             t::CycleRange::Range(a, b) if matches!(b.kind, t::ExprKind::Dollar) => Cycles { lo: self.expr(a)?, hi: None, unbounded: true },
             t::CycleRange::Range(a, b) => Cycles { lo: self.expr(a)?, hi: Some(self.expr(b)?), unbounded: false },
+        })
+    }
+}
+
+impl Lower {
+    /// A sampled value function with a clocking event (IEEE 1800-2017 16.9.3): `$past(e, n,
+    /// g, ev)` is the sampled value of `e` at the n-th tick of `ev` strictly before the
+    /// current time step (counting the ticks where `g` is true), the value change functions
+    /// compare `$sampled(e)` with `$past(e, 1, , ev)`. In an assertion of that clock: as
+    /// without it. Elsewhere, hidden registers shifted at each tick, read sampled: their
+    /// value from before the time step is the one from before its tick.
+    pub(crate) fn clocked_sampled(&mut self, name: &str, args: &[t::Arg], loc: t::Loc) -> Result<Expr> {
+        let past = name == "$past";
+        if !past && !matches!(name, "$rose" | "$fell" | "$stable" | "$changed") {
+            return self.err(loc, format!("{name} takes no clocking event"));
+        }
+        let mut pos = Vec::new();
+        for a in args {
+            let t::Arg::Pos(x) = a else { return self.err(loc, format!("{name} takes no named arguments")) };
+            pos.push(x.as_ref());
+        }
+        let last = if past { 3 } else { 1 };
+        let is_ev = |x: Option<&t::Expr>| matches!(x, Some(t::Expr { kind: t::ExprKind::EventArg(_), .. }));
+        if pos.len() != last + 1 || pos[..last].iter().any(|x| is_ev(*x)) {
+            return self.err(loc, format!("the clocking event of {name} is its argument {}", last + 1));
+        }
+        let Some(t::Expr { kind: t::ExprKind::EventArg(ev), .. }) = pos[last] else { unreachable!("checked") };
+        let Some(x) = pos[0] else { return self.err(loc, format!("{name} needs an argument")) };
+        let ticks = pos.get(1).copied().flatten().filter(|_| past);
+        let gate = pos.get(2).copied().flatten().filter(|_| past);
+        if self.sva.in_assert > 0 {
+            if !self.same_clock(ev, loc)? {
+                return self.unsupported(loc, &format!("{name} with a clocking event other than its assertion's"));
+            }
+            let mut a = vec![self.expr(x)?];
+            if ticks.is_some() || gate.is_some() {
+                a.push(match ticks {
+                    Some(n) => self.expr(n)?,
+                    None => num(1),
+                });
+            }
+            if let Some(g) = gate {
+                a.push(self.expr(g)?);
+            }
+            return Ok(ExprKind::SysCall(name.into(), a).into());
+        }
+        let ev = self.event_ctl(ev, loc)?;
+        let e = self.expr(x)?;
+        let n = match ticks {
+            Some(n) => self.expr(n)?,
+            None => num(1),
+        };
+        let g = gate.map(|g| self.expr(g)).transpose()?;
+        self.sva.seq_count += 1;
+        let k = self.sva.seq_count;
+        let id = |s: &str| -> Expr { ExprKind::Ident(format!("$svf{k}{s}")).into() };
+        let bin = |op, a: Expr, b: Expr| -> Expr { ExprKind::Binary(op, Box::new(a), Box::new(b)).into() };
+        let idx = |a: Expr, i: Expr| -> Expr { ExprKind::Index(Box::new(a), Box::new(i)).into() };
+        let sampled = |v: Expr| -> Expr { ExprKind::SysCall("$sampled".into(), vec![v]).into() };
+        let set = |l: Expr, r: Expr| Stmt::Assign { lhs: l, rhs: r, nonblocking: false, timing: None, line: loc };
+        let last_i = bin(BinOp::Sub, n, num(1));
+        // the registers: `[0]` the value at the latest tick, `[n-1]` at the n-th latest
+        let ty = DataType { kind: TypeKind::TypeOf(Box::new(e.clone())), signed: None, packed: vec![], line: loc };
+        let regs = Declarator { name: format!("$svf{k}r"), dims: vec![(num(0), last_i.clone())], heap: None, inner: vec![], init: None, line: loc };
+        let int = DataType { kind: TypeKind::Int(IntKw::Int), signed: None, packed: vec![], line: loc };
+        let iv = Declarator { name: format!("$svf{k}i"), dims: vec![], heap: None, inner: vec![], init: None, line: loc };
+        self.sva.seq_items.push(Item::Decl(Decl::var(ty, vec![regs], false, loc)));
+        self.sva.seq_items.push(Item::Decl(Decl::var(int, vec![iv], false, loc)));
+        let shift = Stmt::For {
+            init: Box::new(set(id("i"), last_i.clone())),
+            cond: bin(BinOp::Gt, id("i"), num(0)),
+            step: Box::new(set(id("i"), bin(BinOp::Sub, id("i"), num(1)))),
+            body: Box::new(set(idx(id("r"), id("i")), idx(id("r"), bin(BinOp::Sub, id("i"), num(1))))),
+            line: loc,
+        };
+        let body = Stmt::Block { name: None, decls: vec![], imports: vec![], params: vec![], typedefs: vec![], stmts: vec![shift, set(idx(id("r"), num(0)), sampled(e.clone()))], fork: None };
+        let body = match g {
+            Some(g) => Stmt::If { cond: sampled(g), then_s: Box::new(body), else_s: None, line: loc },
+            None => body,
+        };
+        self.sva.seq_items.push(Item::Process { kind: ProcKind::Always, body: Stmt::Timed { timing: Timing::Event(ev), body: Box::new(body), line: loc }, line: loc });
+        let pv = sampled(idx(id("r"), last_i));
+        if past {
+            return Ok(pv);
+        }
+        let bit = |d: &str| -> Expr { ExprKind::Num(Number { size: Some(1), signed: false, base: 2, based: true, digits: d.into(), fill: false }).into() };
+        let lsb = |v: Expr| bin(BinOp::And, v, bit("1"));
+        let now = sampled(e);
+        Ok(match name {
+            // (on the least significant bit: from not 1 to 1, from not 0 to 0)
+            "$rose" | "$fell" => {
+                let d = if name == "$rose" { "1" } else { "0" };
+                bin(BinOp::LAnd, bin(BinOp::CaseEq, lsb(now), bit(d)), bin(BinOp::CaseNe, lsb(pv), bit(d)))
+            }
+            "$stable" => bin(BinOp::CaseEq, now, pv),
+            _ => bin(BinOp::CaseNe, now, pv),
         })
     }
 }

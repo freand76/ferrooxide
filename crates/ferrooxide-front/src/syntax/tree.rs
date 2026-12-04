@@ -1893,6 +1893,8 @@ pub enum ExprKind {
     Type(Box<DataType>),
     /// a property/sequence expression in an expression position (assertion arguments)
     Prop(Box<Prop>),
+    /// a clocking event as an argument (`$rose(a, @(posedge clk))`, IEEE 1800-2017 16.9.3)
+    EventArg(Box<EventCtl>),
 }
 
 /// The `with` clause of an array method or `randomize`.

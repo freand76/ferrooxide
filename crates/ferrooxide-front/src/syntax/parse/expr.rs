@@ -693,6 +693,11 @@ impl Parser {
                 v.push(Arg::Named(n, e));
             } else if self.is_p(",") || self.is_p(")") {
                 v.push(Arg::Pos(None));
+            } else if self.is_p("@") {
+                let loc = self.loc();
+                self.bump();
+                let ev = self.event_control()?;
+                v.push(Arg::Pos(Some(Expr::new(ExprKind::EventArg(Box::new(ev)), loc))));
             } else {
                 v.push(Arg::Pos(Some(self.expr_or_type()?)));
             }
