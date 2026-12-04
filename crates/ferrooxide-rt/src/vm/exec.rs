@@ -385,8 +385,13 @@ impl Sim {
             let mut ended = Vec::new();
             while let Some(q) = stack.pop() {
                 for c in (0..self.nprocs).chain(self.inst_base..n) {
-                    let ch = &mut self.procs[c as usize];
+                    let ch = &self.procs[c as usize];
                     if ch.parent == q && ch.class == ProcClass::Spawned && !ch.done {
+                        // killed (IEEE 1800-2017 9.7): awaiters continue
+                        if self.proc_handles {
+                            self.proc_end(c, 4);
+                        }
+                        let ch = &mut self.procs[c as usize];
                         ch.done = true;
                         ch.wait = NONE;
                         ch.gen = ch.gen.wrapping_add(1);
@@ -413,8 +418,11 @@ impl Sim {
                 }
             }
             for c in kids {
-                let ch = &mut self.procs[c as usize];
-                if !ch.done {
+                if !self.procs[c as usize].done {
+                    if self.proc_handles {
+                        self.proc_end(c, 4);
+                    }
+                    let ch = &mut self.procs[c as usize];
                     ch.done = true;
                     ch.wait = NONE;
                     ch.gen = ch.gen.wrapping_add(1);
