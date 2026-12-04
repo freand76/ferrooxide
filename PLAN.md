@@ -149,7 +149,7 @@ Data / testbench:
   own width.
 - Assertions: in procedures, sequence local variables, match items, `first_match`,
   `nexttime`/`always`/`eventually`/`accept_on` & co., `until` of
-  non-boolean operands, `s_until`,, `#-#`/`#=#`, `case` properties,
+  non-boolean operands, `s_until`, `#-#`/`#=#`, `case` properties,
   strong sequences, several clocks, `.triggered`/`.matched` of sequences, `expect`; a
   deferred assertion run several times per activation reports the last; global clocking
   only the module's own block, `_gclk` functions only in assertions clocked by it; future
