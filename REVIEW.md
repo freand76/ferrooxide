@@ -7,7 +7,7 @@ was seen; "reproduced" means a small design showed it.
 
 ### Bugs
 
-1. **`--cdsp -i`: `$finish` reached from the console skips the final blocks and the VCD end**
+1. **Fixed (`83424de`): `--cdsp -i`: `$finish` reached from the console skips the final blocks and the VCD end**
    (reproduced). `cdsp.rs:457` `console()` marks the simulation finished but never calls
    `sim.finish()`; `quit` (`cdsp.rs:603`) and end of input (`cdsp.rs:584`) then skip
    `finish()` because the status is already `Finished`. `run` then `quit` prints the final
@@ -16,11 +16,11 @@ was seen; "reproduced" means a small design showed it.
    (a flag); cdsp calls `ses.finish()` instead of `sim.finish()` (`cdsp.rs:129`, `:437`) and
    always on quit.
 
-2. **`set`/`force` on a `real` stores integer bits** (reproduced). `set r 1` gives
+2. **Fixed (`83424de`): `set`/`force` on a `real` stores integer bits** (reproduced). `set r 1` gives
    `r = 4.94066e-324`. `session.rs:476` `parse_value` does not know reals (while
    `format_signal` does). Fix: parse a real and store its bit pattern.
 
-3. **`parse_value` ignores the size of a sized number** (reproduced). `set v 4'bx` on an
+3. **Fixed (`83424de`): `parse_value` ignores the size of a sized number** (reproduced). `set v 4'bx` on an
    8-bit `v` gives `xxxxxxxx`; IEEE 1800 5.7.1: 4 bits of x, zero-extended (`0000xxxx`). The
    x/z extension (`session.rs:558`) should stop at the given size; only unsized numbers
    (`'bx`, `'z`) fill the width. Also: a leading `-` before a sized number (`-8'd5`) is
@@ -56,36 +56,36 @@ definitions in `lib.rs`.
 
 ### Bugs
 
-1. **Inertial updates of parts of different array elements cancel each other** (reproduced).
+1. **Fixed (`5d65f34`): Inertial updates of parts of different array elements cancel each other** (reproduced).
    `vm/sched.rs:816`: the pending-update key is `(sig, lsb)`; for `Res::ElemBits` it leaves
    out the element, and `Res::Elem(e)` puts `e` where `lsb` goes. With
    `assign #2 w[1][3:0] = a; assign #2 w[2][3:0] = b;` and `a`, `b` changing in the same
    step, `w[1][3:0]` never takes its value (`w1=0`, should be 5); every mode gives the same
    result. Fix: key on (signal, element, lsb).
 
-2. **`disable fork` / `disable` of a block does not end the processes it stops as killed**
+2. **Fixed (`72841f6`): `disable fork` / `disable` of a block does not end the processes it stops as killed**
    (reproduced). `vm/exec.rs:382` (and the named-block loop below it) sets `done` and bumps
    `gen` without `proc_end`, unlike `ProcOp::Kill`. So `p.await()` on such a process never
    returns, and `p.status()` says `FINISHED` (it sees only the new `gen`) where IEEE
    1800-2017 9.7 says `KILLED`. Fix: call `proc_end(c, 4)` for each process stopped, as
    `Kill` does.
 
-3. **`cover property` counts a vacuous nested implication as a hit** (reproduced).
+3. **Fixed (`0594160`): `cover property` counts a vacuous nested implication as a hit** (reproduced).
    `assert.rs:259/275`: the outcome of the consequent is dropped (`Pass { .. } => {}`), so
    `a |-> (b |-> c)` with `a=1, b=0` is reported non-vacuous; IEEE 1800-2017 16.14.8: an
    implication is non-vacuous only if the consequent's attempt is. `cover property
    (@(posedge clk) a |-> (b |-> c))` fires on every clock.
 
-4. **`or` takes the first pass, vacuous or not** (reproduced). `assert.rs:227`: with
+4. **Fixed (`0594160`): `or` takes the first pass, vacuous or not** (reproduced). `assert.rs:227`: with
    `(b |-> 1) or (a |-> 1)`, `a=1, b=0`, both sides pass in the same tick and the vacuous
    left one is taken, so the cover never fires; 16.14.8: `or` is non-vacuous if either side
    passes non-vacuously. Fix: prefer a non-vacuous pass (and wait for a still-running side
    when the decided one is vacuous).
 
-5. **`%05d` of a negative number puts the zeros before the sign** (reproduced). `fmt.rs:525`
+5. **Fixed (`aa7b698`): `%05d` of a negative number puts the zeros before the sign** (reproduced). `fmt.rs:525`
    prints `000-5`; zero padding goes after the sign (`-0005`).
 
-6. **`%l` takes an argument** (reproduced). `$display("[%l] [%d]", 7)` prints
+6. **Fixed (`aa7b698`): `%l` takes an argument** (reproduced). `$display("[%l] [%d]", 7)` prints
    `[          7] []`: `%l`/`%L` (library binding, IEEE 1800-2017 21.2.1.1) takes no argument,
    like `%m`. `fmt.rs:367` handles only `%m`; an unknown letter also takes one silently.
 
@@ -152,22 +152,23 @@ mode except the cases below.
 
 ### Bugs
 
-1. **An unpacked array declared in a `begin ... end` block gets a wrong initial value**
+1. **Fixed (`2e4e189`): An unpacked array declared in a `begin ... end` block gets a wrong initial value**
    (reproduced, silent). `initial begin int arr[3] = '{1,2,3}; ... end` gives
    `arr = 5, 0, 0`: the low bits of the elements (1, 0, 1) packed into element 0. The same
    with `automatic` and with `byte`. `stmt.rs:805` stores the initializer as one vector
    into `Target::Whole` of an array signal; the static path (`decl_init`) handles arrays.
    In an automatic task body the same declaration is right.
 
-2. **Unpacked arrays declared in a procedural block cannot be used as a whole**
+2. **Fixed (`2e4e189`): Unpacked arrays declared in a procedural block cannot be used as a whole**
    (reproduced). For `begin : nb int arr[3]; arr = '{1,2,3}; ... end`, `$display("%p",
    arr)` fails with "array 't.nb.arr' used without index", `arr.sum()` with "unknown
    function 'arr.sum'", and `arr.sum() with (...)` with "not supported for this array".
    The same declarations at module level work. A 2-D one with an initializer
    (`automatic int a[2][2] = '{'{1,2},'{3,4}};`) fails with "an assignment pattern needs a
-   known target type here". None of this is in PLAN.md "Unsupported (known)".
+   known target type here". None of this is in PLAN.md "Unsupported (known)". (Left:
+   `%p` of a multi-dimensional array, which fails at module level too; now in PLAN.md.)
 
-3. **Typed assignment patterns of unpacked array types are wrong** (reproduced).
+3. **Fixed (`01c292d`): Typed assignment patterns of unpacked array types are wrong** (reproduced).
    `typedef int qi_t[$]; a = qi_t'{5,6};` gives `'{1, 0}` (each element cut to one bit);
    the same for a dynamic array type and a `byte` queue type; `typedef int fa_t[3];
    c = fa_t'{5,6,7};` is rejected ("assigned from something that is not an array of the
@@ -175,11 +176,11 @@ mode except the cases below.
    turns every cast other than to string or real into a `SizeCast` to the element's packed
    width, also for types with unpacked or queue dimensions.
 
-4. **A typed pattern as an operand is rejected** (reproduced). `if (q == qi_t'{1,2})`
+4. **Fixed (`01c292d`): A typed pattern as an operand is rejected** (reproduced). `if (q == qi_t'{1,2})`
    fails with "expected a queue or dynamic array value"; comparing with a variable of the
    same type works. Probably the same root as 3.
 
-5. **A `defparam` in a top-level module breaks its constant functions** (reproduced).
+5. **Fixed (`800056c`): A `defparam` in a top-level module breaks its constant functions** (reproduced).
    With `defparam u3.W = 3;` in module `t` (a top), `localparam integer P = fact(5);`
    fails with "unknown function 'fact'". The early pass for defparams of top modules
    (`lib.rs:775`) calls `eval_params` in a scratch scope where the module's functions are
@@ -218,24 +219,24 @@ Not read line by line: `syntax/parse/*`, `lower/*` (the parser snapshots in
 
 ### Bugs
 
-1. **Macro arguments are substituted inside string literals of the macro text**
+1. **Fixed (`2627727`): Macro arguments are substituted inside string literals of the macro text**
    (reproduced). `` `define M(x) $display("x=%0d", x); `` with `` `M(7) `` prints `7=7`;
    IEEE 1800-2017 22.5.1: formal arguments are not replaced inside string literals (only
    inside `` `" ... `" ``). `substitute_params` (`preproc.rs:675`) replaces every matching
    word and does not skip `"..."`.
 
-2. **Non-ASCII characters in string literals are encoded twice** (reproduced).
+2. **Fixed (`2627727`): Non-ASCII characters in string literals are encoded twice** (reproduced).
    `$display("héllo")` prints `hÃ©llo` (bytes `c3 83 c2 a9`), and `$bits("é")` is 32
    instead of 16. The lexer (`lexer.rs:216`) pushes each UTF-8 byte of the string as a
    `char` of that code, which becomes two bytes again when written out. (PLAN.md lists only
    non-UTF-8 bytes printing as U+FFFD.)
 
-3. **A macro continued with `\` does not continue in a file with CRLF line endings**
+3. **Fixed (`2627727`): A macro continued with `\` does not continue in a file with CRLF line endings**
    (reproduced). `` `define LONG(a) \ `` followed by `\r\n` ends the macro at the line
    end, and the next line is parsed as code ("expected '=' or '<='"). The `\`-newline
    test (`preproc.rs:301`) looks only for `\n` right after the backslash.
 
-4. **A comment in a macro argument is part of the argument** (reproduced).
+4. **Fixed (`2627727`): A comment in a macro argument is part of the argument** (reproduced).
    `` `M(1 /* , */ ) `` fails with "macro `M takes 1 arguments, given 2": the argument
    scan (`preproc.rs:524-566`) runs over the raw text and splits at the comma inside the
    comment. (Also "1 arguments".)
