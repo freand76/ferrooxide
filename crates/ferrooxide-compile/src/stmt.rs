@@ -740,6 +740,11 @@ impl<'a> Compiler<'a> {
                             };
                             let s =
                                 self.new_signal(format!("{path}.{}", dl.name), w, signed, depth, m, l, lo, kind);
+                            if depth > 0 {
+                                // (its array methods and assignments with queues take the paths
+                                // of those, as for a module's array)
+                                self.sigs.has_dyn = true;
+                            }
                             if (d.automatic || in_auto) && !shared {
                                 self.sigs.automatic.insert(s);
                             }
@@ -796,6 +801,11 @@ impl<'a> Compiler<'a> {
                                     let line = self.line;
                                     self.push_init(Job::Init { lhs: ExprKind::Ident(dl.name.clone()).into(), rhs: (**init).clone(), scope: b, line });
                                 }
+                            } else if let Some(init) = dl.init.as_ref().filter(|_| depth > 0) {
+                                // an unpacked array: assigned as a whole, element by element
+                                let line = self.line;
+                                let st = Stmt::Assign { lhs: ExprKind::Ident(dl.name.clone()).into(), rhs: (*init).clone(), nonblocking: false, timing: None, line };
+                                self.stmt(&st, b)?;
                             } else if let Some(init) = &dl.init {
                                 let init = &self.named(init, b);
                                 let ty = self.sig_type(s);
