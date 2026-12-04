@@ -223,7 +223,19 @@ impl<'a> Compiler<'a> {
             ExprKind::Tagged(m, _) => return self.err(format!("`tagged {m}` needs a tagged union target here")),
             ExprKind::TagIs(..) => v(1, false),
             ExprKind::Unchecked(x) => return self.type_of(x, sid),
-            ExprKind::Pattern(..) => {
+            ExprKind::Pattern(pt, _) => {
+                // a pattern of a queue or dynamic array type: that type
+                if let Some(pt) = pt {
+                    let t = self.dt_decl_ty(pt, false, sid)?;
+                    if !t.r.heap.is_empty() && t.r.unpacked.is_empty() {
+                        let (m, l, signed, _) = t.var_vector();
+                        let w = ((m - l).abs() + 1) as u32;
+                        let elem = self.elem_for(t.kind, w, signed, t.class_name(), sid)?;
+                        let elem = self.nest_elem(elem, &t.r.heap[1..], sid)?;
+                        let kind = self.dyn_kind(&t.r.heap[0], sid)?;
+                        return Ok(Type::Dyn { kind, elem });
+                    }
+                }
                 let r = self.typed_pattern(e, sid)?;
                 return self.type_of(&r, sid);
             }
@@ -1274,8 +1286,13 @@ impl<'a> Compiler<'a> {
     pub(crate) fn with_target(&mut self, e: &Expr, t: Option<&Packed>, sid: usize) -> R<Option<Expr>> {
         match &e.kind {
             ExprKind::Pattern(Some(pt), items) => {
-                let pt = self.expr_dt(pt, sid)?.packed;
-                Ok(Some(self.build_pattern(items, &pt, sid)?))
+                let r = self.expr_dt(pt, sid)?;
+                // (a pattern of an unpacked array, queue or dynamic array type is one of
+                // elements: the array assignments take it)
+                if !r.unpacked.is_empty() || !r.heap.is_empty() || r.packed.dyn_arr.is_some() {
+                    return Ok(None);
+                }
+                Ok(Some(self.build_pattern(items, &r.packed, sid)?))
             }
             ExprKind::Pattern(None, items) => match t {
                 Some(t) => Ok(Some(self.build_pattern(items, t, sid)?)),

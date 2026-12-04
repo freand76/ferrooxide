@@ -679,7 +679,8 @@ impl<'a> Compiler<'a> {
         match &e.kind {
             // `'{key: v, ..., default: v}` (IEEE 1800-2017 7.9.11): the entries, and the value
             // of keys without one
-            ExprKind::Pattern(None, items) if let Some(key) = assoc => {
+            // (a typed pattern, `T'{...}` of an array type, as an untyped one)
+            ExprKind::Pattern(_, items) if let Some(key) = assoc => {
                 let items = self.expand_pattern(items, sid)?;
                 let d = self.tmp(64);
                 let z = self.const_slot(&Const::zero(64));
@@ -716,7 +717,7 @@ impl<'a> Compiler<'a> {
                 self.heap_op(HeapOp::New, d, NONE, size, src, elem);
                 Ok((d, true))
             }
-            ExprKind::Concat(_) | ExprKind::Pattern(None, _) => {
+            ExprKind::Concat(_) | ExprKind::Pattern(..) => {
                 let expanded;
                 let parts: Vec<&Expr> = match &e.kind {
                     ExprKind::Concat(v) => v.iter().collect(),

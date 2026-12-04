@@ -811,17 +811,20 @@ impl<'a> Compiler<'a> {
         self.resolve_dt(t, sid)
     }
 
-    /// `T'(x)` (IEEE 1800-2017 6.24.1) as the conversion it is: to a string, to a real, else
-    /// a size cast with the assignment patterns of `x` of type T. None if `e`
-    /// is no cast to a type.
+    /// `T'(x)` (IEEE 1800-2017 6.24.1) as the conversion it is: to a string, to a real, to an
+    /// unpacked type the value with its assignment patterns of type T, else a size cast with
+    /// those patterns. None if `e` is no cast to a type.
     pub(crate) fn type_cast(&mut self, e: &Expr, sid: usize) -> R<Option<Expr>> {
         let ExprKind::Cast(t, x) = &e.kind else { return Ok(None) };
         let r = self.expr_dt(t, sid)?;
-        let plain = r.unpacked.is_empty() && r.heap.is_empty();
+        let plain = r.unpacked.is_empty() && r.heap.is_empty() && r.packed.dyn_arr.is_none();
         let call = |n: &str, args: Vec<Expr>| Expr::new(ExprKind::SysCall(n.into(), args), e.line);
         Ok(Some(match r.ty {
             Type::Str if plain => call("$__tostring", vec![(**x).clone()]),
             Type::Real if plain => call("$__toreal", vec![(**x).clone()]),
+            // an unpacked array, queue or dynamic array type: the value as it is (its patterns
+            // of the type), no size cast to the element's width
+            _ if !plain => typed_patterns(x, t),
             _ => {
                 let signed = match r.ty {
                     Type::Vec { signed, .. } => signed,

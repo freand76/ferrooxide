@@ -639,6 +639,36 @@ impl<'a> Compiler<'a> {
                 }
             }
         }
+        // an array and a typed assignment pattern (`T'{...}` of the array's type): each
+        // element with its value in the pattern
+        let typed = |c: &mut Self, x: &Expr| -> R<Option<Expr>> {
+            Ok(match c.type_cast(x, sid)?.unwrap_or_else(|| x.clone()) {
+                p @ Expr { kind: ExprKind::Pattern(Some(_), _), .. } => Some(p),
+                _ => None,
+            })
+        };
+        let (arr, pat) = match (arrayish(a), arrayish(b)) {
+            (true, false) => (a, typed(self, b)?),
+            (false, true) => (b, typed(self, a)?),
+            _ => (a, None),
+        };
+        if let Some(pat) = pat {
+            if self.array_elems(arr, sid).is_ok_and(|x| x.is_some()) {
+                let pairs = self.array_pairs(arr, &pat, sid)?.unwrap_or_default();
+                let eq = if matches!(op, BinOp::Eq | BinOp::Ne) { BinOp::Eq } else { BinOp::CaseEq };
+                let Some(all) = pairs
+                    .into_iter()
+                    .map(|(x, y)| Expr::new(ExprKind::Binary(eq, Box::new(x), Box::new(y)), e.line))
+                    .reduce(|acc, c| Expr::new(ExprKind::Binary(BinOp::LAnd, Box::new(acc), Box::new(c)), e.line))
+                else {
+                    return Ok(None);
+                };
+                return Ok(Some(match op {
+                    BinOp::Ne | BinOp::CaseNe => Expr::new(ExprKind::Unary(UnOp::LNot, Box::new(all)), e.line),
+                    _ => all,
+                }));
+            }
+        }
         if !arrayish(a) || !arrayish(b) {
             return Ok(None);
         }

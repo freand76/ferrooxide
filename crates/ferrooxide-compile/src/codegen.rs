@@ -482,7 +482,8 @@ impl<'a> Compiler<'a> {
     /// None when `lhs` is no fixed-size array.
     pub(crate) fn array_pairs(&mut self, lhs: &Expr, rhs: &Expr, sid: usize) -> R<Option<Vec<(Expr, Expr)>>> {
         let Some(ArrayElems { sig: ls, width: lw, shape: lshape, elems: li }) = self.any_array_elems(lhs, sid)? else { return Ok(None) };
-        if let ExprKind::Pattern(None, items) = &rhs.kind {
+        // (a typed pattern, `T'{...}` of an array type, as an untyped one)
+        if let ExprKind::Pattern(_, items) = &rhs.kind {
             let (base, dims) = match self.array_dims(lhs, sid)? {
                 Some((_, base, dims)) => (base, dims),
                 None => (lhs.clone(), self.prop_array_dims(lhs, sid)?.unwrap().1),
