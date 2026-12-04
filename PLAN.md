@@ -1,8 +1,8 @@
 # ferrooxide — plan
 
 ## Status (2026-12-03)
-- sv-tests 5056/5112 (98.9%), baseline `target/svtests-baseline.res`; chapters 5, 6, 11, 20
-  complete outside UVM. 56 left, ~11 unwinnable (need what the standard forbids, or files
+- sv-tests 5057/5112 (98.9%), baseline `target/svtests-baseline.res`; chapters 5, 6, 11, 20
+  complete outside UVM. 55 left, ~11 unwinnable (need what the standard forbids, or files
   missing).
 - Speed vs Icarus (cycles, `speed` profile): cpuish 13x, mixed 19x, real design 10-13x.
 - Debug: `-i`, `--mcp` (JSON-RPC stdio), `--cdsp` (CXXRTL protocol, value history in
@@ -31,7 +31,7 @@ wait machinery must not assume static targets (A3).
 
 1. **sv-tests by tests won**:
    - assertions (~16): sequence/property local variables (needs an engine with attempt
-     threads), `expect`, clocks inside sequences, `until`, assertions in procedures,
+     threads), `expect`, clocks inside sequences, assertions in procedures,
      `bind`, `@seq`.
    - `ref` of waiting tasks, `process::suspend` (need item 3).
    - checkers, covergroups, `extern forkjoin`; `let` outside modules.
@@ -148,7 +148,8 @@ Data / testbench:
 - Nettypes with resolution functions or from packages; interconnect only 4-state ports of
   own width.
 - Assertions: in procedures, sequence local variables, match items, `first_match`,
-  `nexttime`/`always`/`eventually`/`until`/`accept_on` & co., `#-#`/`#=#`, `case` properties,
+  `nexttime`/`always`/`eventually`/`accept_on` & co., `until` of
+  non-boolean operands, `s_until`,, `#-#`/`#=#`, `case` properties,
   strong sequences, several clocks, `.triggered`/`.matched` of sequences, `expect`; a
   deferred assertion run several times per activation reports the last; global clocking
   only the module's own block, `_gclk` functions only in assertions clocked by it; future

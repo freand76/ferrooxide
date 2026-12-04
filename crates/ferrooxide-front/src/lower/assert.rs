@@ -466,9 +466,22 @@ impl Lower {
                     Property::Or(boxed(both), boxed(neither))
                 }
                 t::PropOp::FollowOverlap | t::PropOp::FollowNext => return self.unsupported(loc, "a followed-by property (`#-#`, `#=#`)"),
-                t::PropOp::Until | t::PropOp::SUntil | t::PropOp::UntilWith | t::PropOp::SUntilWith => {
-                    return self.unsupported(loc, "an `until` property")
+                // `a until b` (IEEE 1800-2017 16.12.13) of boolean operands: `not` of the
+                // sequence that fails it, `(a && !b)[*0:$] ##1 (!a && !b)` (`until_with`: the
+                // last tick `!a`)
+                t::PropOp::Until | t::PropOp::UntilWith => {
+                    let (Property::Seq(Sequence::Bool(x)), Property::Seq(Sequence::Bool(y))) = (self.sva_prop(a)?, self.sva_prop(b)?) else {
+                        return self.unsupported(loc, "an `until` property whose operands are not boolean expressions");
+                    };
+                    let un = |op: UnOp, e: &Expr| Expr::new(ExprKind::Unary(op, boxed(e.clone())), e.line);
+                    let and = |a: Expr, b: Expr| Expr::new(ExprKind::Binary(BinOp::LAnd, boxed(a), boxed(b)), loc);
+                    let hold = and(x.clone(), un(UnOp::LNot, &y));
+                    let last = if *op == t::PropOp::UntilWith { un(UnOp::LNot, &x) } else { and(un(UnOp::LNot, &x), un(UnOp::LNot, &y)) };
+                    let run = Sequence::Repeat(boxed(Sequence::Bool(hold)), Cycles { lo: num(0), hi: None, unbounded: true });
+                    let fails = Sequence::Delay(Some(boxed(run)), Cycles { lo: num(1), hi: None, unbounded: false }, boxed(Sequence::Bool(last)));
+                    Property::Not(boxed(Property::Seq(fails)))
                 }
+                t::PropOp::SUntil | t::PropOp::SUntilWith => return self.unsupported(loc, "a strong `until` property (`s_until`, `s_until_with`)"),
                 t::PropOp::Intersect | t::PropOp::Within | t::PropOp::Throughout => {
                     return self.err(loc, "this operator takes sequences, not properties")
                 }
