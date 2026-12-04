@@ -206,3 +206,59 @@ expectations (checked against the standard: `?:` of a signed and an unsigned ope
 `'sb1`, shift precedence, a parameter without a range taking the override's width, plain
 names not searching up the instance tree, the time-0 order of `always_comb` against an
 initial block's `#0`, which IEEE leaves open).
+
+## crates/ferrooxide-front (preprocessor, lexer, parser, lowering)
+
+Read in full: `preproc.rs`, `lexer.rs`; the places in `lower/` that skip constructs
+(`ignored`, `dropped`). The parser and lowering were exercised with small programs (macros,
+directives, literals, strings, operator precedence and associativity, `inside`, `==?`,
+`->`, attributes, gate and net delays, event lists, `timeunit` against `` `timescale ``).
+Not read line by line: `syntax/parse/*`, `lower/*` (the parser snapshots in
+`tests/parse/` and `tests/parsecheck.py` cover them).
+
+### Bugs
+
+1. **Macro arguments are substituted inside string literals of the macro text**
+   (reproduced). `` `define M(x) $display("x=%0d", x); `` with `` `M(7) `` prints `7=7`;
+   IEEE 1800-2017 22.5.1: formal arguments are not replaced inside string literals (only
+   inside `` `" ... `" ``). `substitute_params` (`preproc.rs:651`) replaces every matching
+   word and does not skip `"..."`.
+
+2. **Non-ASCII characters in string literals are encoded twice** (reproduced).
+   `$display("héllo")` prints `hÃ©llo` (bytes `c3 83 c2 a9`), and `$bits("é")` is 32
+   instead of 16. The lexer (`lexer.rs:195`) pushes each UTF-8 byte of the string as a
+   `char` of that code, which becomes two bytes again when written out. (PLAN.md lists only
+   non-UTF-8 bytes printing as U+FFFD.)
+
+3. **A macro continued with `\` does not continue in a file with CRLF line endings**
+   (reproduced). `` `define LONG(a) \ `` followed by `\r\n` ends the macro at the line
+   end, and the next line is parsed as code ("expected '=' or '<='"). The `\`-newline
+   test (`preproc.rs:300`) looks only for `\n` right after the backslash.
+
+4. **A comment in a macro argument is part of the argument** (reproduced).
+   `` `M(1 /* , */ ) `` fails with "macro `M takes 1 arguments, given 2": the argument
+   scan (`preproc.rs:526-566`) runs over the raw text and splits at the comma inside the
+   comment. (Also "1 arguments".)
+
+### Smaller issues
+
+- `` `elsif `` after `` `else `` is accepted without a message (`preproc.rs:223`); it then
+  only turns the rest of the block off.
+- `` `timescale 1ns/10ns `` (precision coarser than the unit) is accepted and the precision
+  set to the unit (`preproc.rs:720`, `p.min(u)`); IEEE 1800-2017 22.7 requires the
+  precision to be at least as fine as the unit.
+- A `\` before a newline inside a string literal is skipped with the newline, so that
+  newline is not counted (`preproc.rs:188`): later line numbers in messages are off by one.
+- A size of 0 (`0'h5`) is accepted and taken as 1 bit (`lexer.rs:327`,
+  `konst.rs`); 5.7.1 does not allow a size of zero.
+- A part-select of a concatenation (`{a, b}[3:0]`) is accepted.
+
+### Looked at, fine
+
+Macros with defaults, empty arguments taking defaults, `` ` `` `` `` pasting, `` `" ``
+and `` `\`" ``, `__LINE__` in a macro, escaped identifiers (also as macro names),
+`` `include `` with a macro file name, `` `line ``, `` `undefineall ``, nested and
+unterminated `` `ifdef ``; number literals with spaces after the size and the base, `?`
+digits, fill literals, time literals, real literals; string escapes (`\x`, octal, `\`
+newline); attributes against `@(*)`; precedence and associativity of `**` and `?:`;
+module `timeunit` over `` `timescale ``.
