@@ -113,7 +113,8 @@ impl Preprocessor {
 
     /// Preprocess `text`: the output and its line map.
     fn run(&mut self, text: &str, fname: &str, dir: &Path) -> Result<(String, Vec<LineSeg>)> {
-        let s: Vec<char> = text.chars().collect();
+        // (CRLF line ends as LF: a `\` before one continues a macro or a string)
+        let s: Vec<char> = text.replace("\r\n", "\n").chars().collect();
         let mut out = String::with_capacity(text.len());
         // where the output lines come from: this file, except for included text and
         // expansions whose line count differs from that of their source
@@ -529,6 +530,26 @@ impl Preprocessor {
                                 if ch == '\n' {
                                     line += 1;
                                 }
+                                // a comment is no part of an argument (commas and
+                                // parentheses in it neither): a block comment is a space
+                                if ch == '/' && s.get(i + 1) == Some(&'*') {
+                                    i += 2;
+                                    while i < s.len() && !(s[i] == '*' && s.get(i + 1) == Some(&'/')) {
+                                        if s[i] == '\n' {
+                                            line += 1;
+                                        }
+                                        i += 1;
+                                    }
+                                    i = (i + 2).min(s.len());
+                                    cur.push(' ');
+                                    continue;
+                                }
+                                if ch == '/' && s.get(i + 1) == Some(&'/') {
+                                    while i < s.len() && s[i] != '\n' {
+                                        i += 1;
+                                    }
+                                    continue;
+                                }
                                 // a string literal is one piece (commas and parentheses in it)
                                 if ch == '"' {
                                     cur.push(ch);
@@ -570,7 +591,7 @@ impl Preprocessor {
                                 args.clear();
                             }
                             if args.len() > params.len() {
-                                return Err(err(format!("macro `{name} takes {} arguments, given {}", params.len(), args.len()), line));
+                                return Err(err(format!("macro `{name} takes {} argument{}, given {}", params.len(), if params.len() == 1 { "" } else { "s" }, args.len()), line));
                             }
                             // (IEEE 1800-2017 22.5.1: a missing argument needs a default)
                             if let Some(k) = (args.len()..params.len()).find(|&k| m.defaults.get(k).is_none_or(|d| d.is_none())) {
@@ -671,7 +692,8 @@ fn read_ident(s: &[char], i: &mut usize) -> String {
     s[st..*i].iter().collect()
 }
 
-/// A macro body with its formal parameters replaced by the actual arguments.
+/// A macro body with its formal parameters replaced by the actual arguments (not inside
+/// string literals; inside `` `"...`" `` they are).
 fn substitute_params(body: &str, params: &[String], args: &[String]) -> String {
     let b: Vec<char> = body.chars().collect();
     let mut out = String::new();
@@ -687,6 +709,22 @@ fn substitute_params(body: &str, params: &[String], args: &[String]) -> String {
                 out.push_str(args.get(k).map(|s| s.as_str()).unwrap_or(""));
             } else {
                 out.push_str(&w);
+            }
+        } else if b[i] == '"' {
+            // a string literal: copied as it is (IEEE 1800-2017 22.5.1: no substitution in it)
+            out.push('"');
+            i += 1;
+            while i < b.len() && b[i] != '"' {
+                if b[i] == '\\' && i + 1 < b.len() {
+                    out.push(b[i]);
+                    i += 1;
+                }
+                out.push(b[i]);
+                i += 1;
+            }
+            if i < b.len() {
+                out.push('"');
+                i += 1;
             }
         } else if b[i] == '`' && i + 1 < b.len() && b[i + 1] == '`' {
             i += 2; // token pasting

@@ -205,6 +205,13 @@ pub fn lex(text: &str, fname: &str) -> Result<Vec<Token>> {
                             v.push(char::from_u32(n).unwrap_or('?'));
                             continue;
                         }
+                        // (a character other than ASCII: all its bytes)
+                        o if o >= 0x80 => {
+                            let ch = text[i..].chars().next().unwrap_or('?');
+                            v.push(ch);
+                            i += ch.len_utf8();
+                            continue;
+                        }
                         o => v.push(o as char),
                     }
                     i += 1;
@@ -213,8 +220,10 @@ pub fn lex(text: &str, fname: &str) -> Result<Vec<Token>> {
                 if s[i] == b'\n' {
                     return Err(err("unterminated string".into(), line));
                 }
-                v.push(s[i] as char);
-                i += 1;
+                // (a character other than ASCII is copied whole: its UTF-8 bytes once)
+                let ch = text[i..].chars().next().unwrap_or('?');
+                v.push(ch);
+                i += ch.len_utf8();
             }
             i += 1;
             toks.push(Token { tok: Tok::Str(v), line, pos: start, end: i as u32 });
