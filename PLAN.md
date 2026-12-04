@@ -1,8 +1,8 @@
 # ferrooxide — plan
 
 ## Status (2026-12-03)
-- sv-tests 5061/5112 (99.0%), baseline `target/svtests-baseline.res`; chapters 5, 6, 11, 20
-  complete outside UVM. 51 left, ~11 unwinnable (need what the standard forbids, or files
+- sv-tests 5062/5112 (99.0%), baseline `target/svtests-baseline.res`; chapters 5, 6, 11, 20
+  complete outside UVM. 50 left, ~11 unwinnable (need what the standard forbids, or files
   missing).
 - Speed vs Icarus (cycles, `speed` profile): cpuish 13x, mixed 19x, real design 10-13x.
 - Debug: `-i`, `--mcp` (JSON-RPC stdio), `--cdsp` (CXXRTL protocol, value history in
@@ -31,7 +31,8 @@ wait machinery must not assume static targets (A3).
 
 1. **sv-tests by tests won**:
    - assertions (~16): sequence/property local variables (needs an engine with attempt
-     threads), clocks inside sequences, assertions in procedures.
+     threads), clocks inside sequences, clocked sampled value functions
+     (`$fell(a, @(posedge clk))`).
    - `ref` of waiting tasks, `process::suspend` (need item 3).
    - checkers, covergroups, `extern forkjoin`; `let` outside modules.
    - DPI (7, needs a C interface): last.
@@ -148,7 +149,9 @@ Data / testbench:
   class properties only if all events are on them (wakes at each property write).
 - Nettypes with resolution functions or from packages; interconnect only 4-state ports of
   own width.
-- Assertions: in procedures, sequence local variables, match items, `first_match`,
+- Assertions: in procedures, one attempt per tick however often the procedure reaches
+  it, automatic variables of the procedure not frozen (16.14.6.1), no flush when the
+  procedure runs again in the time step; sequence local variables, match items, `first_match`,
   `nexttime`/`always`/`eventually`/`accept_on` & co., `until` of
   non-boolean operands, `s_until`, `#-#`/`#=#`, `case` properties,
   strong sequences, several clocks, `.triggered`/`.matched` of sequences; `expect` run by two

@@ -868,6 +868,9 @@ pub struct ConcAssert {
     /// the property of an `expect` (IEEE 1800-2017 16.17): the 1-bit variable whose value 1
     /// at a tick starts the one attempt (the tick clears it); None: one starts at each tick
     pub start: Option<Expr>,
+    /// an assertion in a procedure (IEEE 1800-2017 16.14.6, `start` set where the procedure
+    /// reaches it): its ticks are in the Reactive region, after the procedure has run
+    pub procedural: bool,
     /// where it is in the source
     pub line: Loc,
 }

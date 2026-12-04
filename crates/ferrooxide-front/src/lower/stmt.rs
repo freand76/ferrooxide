@@ -78,7 +78,7 @@ impl Lower {
         let expr = match &a.body {
             t::AssertBody::Immediate { deferred: None, expr } => expr,
             t::AssertBody::Immediate { deferred: Some(_), .. } => return self.deferred_assertion(a, label),
-            _ => return self.unsupported(a.loc, "a concurrent assertion inside a procedure"),
+            _ => return self.proc_assertion(a, label),
         };
         if a.kind == t::AssertKind::Restrict {
             return self.unsupported(a.loc, "an immediate restrict");

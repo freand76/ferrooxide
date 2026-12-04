@@ -250,6 +250,10 @@ impl<'a> Compiler<'a> {
         self.begin_proc(name.clone(), ProcClass::Normal);
         let top_pc = self.here();
         self.stmt(&Stmt::Timed { timing: Timing::Event(a.clock.clone()), body: Box::new(Stmt::Null), line: a.line }, sid)?;
+        // (in a procedure: after the procedure has run, on the sampled values)
+        if a.procedural {
+            self.emit(Instr::Assert(rt::AssertOp::Reactive));
+        }
         // (with `$future` values: no attempt at the first tick, it ends at the second)
         let mut first = None;
         if future {
@@ -326,7 +330,9 @@ impl<'a> Compiler<'a> {
             let any: Expr = ExprKind::Binary(BinOp::Or, Box::new(count(&pass_n)), Box::new(count(&fail_n))).into();
             let (c, cw) = self.truth(&any, sid)?;
             self.emit(Instr::Jz { c, w: cw, to: top_pc });
-            self.emit(Instr::Assert(rt::AssertOp::Reactive));
+            if !a.procedural {
+                self.emit(Instr::Assert(rt::AssertOp::Reactive));
+            }
             let body = Stmt::Block { name: a.label.clone(), decls: vec![], imports: vec![], params: vec![], typedefs: vec![], stmts: actions, fork: None };
             self.stmt(&body, sid)?;
         }

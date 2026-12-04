@@ -50,6 +50,9 @@ pub(crate) struct Sva {
     pub(crate) seq_items: Vec<Item>,
     /// the number of event controls on sequences in the module
     seq_count: usize,
+    /// the clock of the procedure being lowered, for its assertions (IEEE 1800-2017
+    /// 16.14.6)
+    pub(crate) proc_clock: Option<t::EventCtl>,
 }
 
 /// A concurrent assertion's clock and `disable iff`, as found while lowering its property.
@@ -208,7 +211,7 @@ impl Lower {
         }
         let clock = match head.clock {
             Some(c) => c,
-            None => match self.sva.default_clock.clone() {
+            None => match self.sva.proc_clock.clone().or_else(|| self.sva.default_clock.clone()) {
                 Some(ev) => self.event_ctl(&ev, a.loc)?,
                 None => return self.unsupported(a.loc, "a concurrent assertion without a clock"),
             },
@@ -241,7 +244,7 @@ impl Lower {
             None => Stmt::SysTask { name: "$error".into(), args: Vec::new(), line },
         };
         let label = a.label.as_ref().map(|l| self.name(l, a.loc));
-        Ok(Some(ConcAssert { kind, label, clock, disable, prop, pass, fail, start: None, line }))
+        Ok(Some(ConcAssert { kind, label, clock, disable, prop, pass, fail, start: None, procedural: false, line }))
     }
 
     /// `@seq` (IEEE 1800-2017 9.4.2.4): if `e` names a sequence, a hidden event that the
@@ -314,6 +317,38 @@ impl Lower {
         let wait = Stmt::Timed { timing: Timing::Event(EventCtl::List(vec![(Edge::Any, id("done"))])), body: Box::new(Stmt::Null), line: loc };
         let check = Stmt::If { cond: id("ok"), then_s: Box::new(pass), else_s: Some(Box::new(fail)), line: loc };
         Ok(Stmt::Block { name: label.cloned(), decls: vec![], imports: vec![], params: vec![], typedefs: vec![], stmts: vec![set(id("go"), 1), wait, check], fork: None })
+    }
+
+    /// A concurrent assertion in a procedure (IEEE 1800-2017 16.14.6): a hidden assertion
+    /// whose attempt starts at the tick where the procedure has reached the statement (its
+    /// conditions held); the statement marks that.
+    pub(crate) fn proc_assertion(&mut self, a: &t::Assertion, label: Option<&String>) -> Result<Stmt> {
+        let a = t::Assertion { label: label.cloned(), ..a.clone() };
+        let Some(mut c) = self.conc_assert(&a)? else { return Ok(Stmt::Null) };
+        self.sva.seq_count += 1;
+        let name = format!("$passert{}", self.sva.seq_count);
+        let go: Expr = ExprKind::Ident(name.clone()).into();
+        c.start = Some(go.clone());
+        c.procedural = true;
+        let ty = DataType { kind: TypeKind::Int(IntKw::Bit), signed: None, packed: vec![], line: a.loc };
+        let d = Declarator { name, dims: vec![], heap: None, inner: vec![], init: None, line: a.loc };
+        self.sva.seq_items.push(Item::Decl(Decl::var(ty, vec![d], false, a.loc)));
+        self.sva.seq_items.push(Item::Assert(Box::new(c)));
+        Ok(Stmt::Assign { lhs: go, rhs: num(1), nonblocking: false, timing: None, line: a.loc })
+    }
+
+    /// The clock a procedure gives its concurrent assertions (IEEE 1800-2017 16.14.6): of an
+    /// `always`/`always_ff` whose body starts with an event control with one edge event.
+    pub(crate) fn infer_proc_clock(kind: t::ProcKind, body: &t::Stmt) -> Option<t::EventCtl> {
+        if !matches!(kind, t::ProcKind::Always | t::ProcKind::AlwaysFf) {
+            return None;
+        }
+        let t::StmtKind::Timed { timing: t::Timing::Event(t::EventCtl::List(items)), .. } = &body.kind else { return None };
+        let mut edges = items.iter().filter(|i| i.edge.is_some());
+        match (edges.next(), edges.next()) {
+            (Some(e), None) => Some(t::EventCtl::List(vec![e.clone()])),
+            _ => None,
+        }
     }
 
     /// The top of an assertion's property: its clock and `disable iff` go to `head`.
