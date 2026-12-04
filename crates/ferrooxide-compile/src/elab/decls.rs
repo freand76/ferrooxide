@@ -746,8 +746,7 @@ impl<'a> Compiler<'a> {
             let layout = if depth == 0 { self.layout(s) } else { None };
             let r = self.with_target(init, layout.as_deref(), sid)?;
             let init = r.as_ref().unwrap_or(init);
-            let c = self.const_eval(init, sid)?;
-            let c = c.resize(width, c.signed);
+            let c = self.const_eval_in(init, width, sid)?;
             let slot = self.sig(s).slot as usize;
             let n = rt::nw(width);
             for i in 0..n {

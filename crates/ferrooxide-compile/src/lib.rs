@@ -1322,6 +1322,16 @@ impl<'a> Compiler<'a> {
     }
 
     // ------------------------------------------------------------------ constant evaluation
+    /// The value of a constant expression assigned to `w` bits: a literal widens as in an
+    /// expression (`'x`, `'hx` fill the width, IEEE 1800-2017 5.7.1).
+    pub(crate) fn const_eval_in(&mut self, e: &Expr, w: u32, sid: usize) -> R<Const> {
+        let c = self.const_eval(e, sid)?;
+        match &e.kind {
+            ExprKind::Num(n) => Const::number_in(n, w, c.signed).or_else(|m| self.err(m)),
+            _ => Ok(c.resize(w, c.signed)),
+        }
+    }
+
     /// The value of a constant expression.
     pub(crate) fn const_eval(&mut self, e: &Expr, sid: usize) -> R<Const> {
         if let ExprKind::Num(n) = &e.kind {

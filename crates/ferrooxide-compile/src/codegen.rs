@@ -891,8 +891,7 @@ impl<'a> Compiler<'a> {
         if info.depth != 0 || self.sig_type(s).is_real() || info.forced {
             return Ok(());
         }
-        let c = self.const_eval(rhs, sid)?;
-        let c = c.resize(info.width, c.signed);
+        let c = self.const_eval_in(rhs, info.width, sid)?;
         let n = rt::nw(info.width);
         for i in 0..n {
             self.prog.mem[info.slot as usize + i] = c.a[i];
