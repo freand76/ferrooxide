@@ -562,6 +562,7 @@ impl Lower {
                 let n = items.len();
                 self.module_item(it, &refs[k + 1..], &mut items)?;
                 self.wild_declared(it, &items[n..])?;
+                items.append(&mut self.sva.seq_items);
             }
             Ok(())
         });

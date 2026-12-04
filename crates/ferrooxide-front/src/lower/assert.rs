@@ -45,6 +45,11 @@ pub(crate) struct Sva {
     pub(crate) env: Vec<HashMap<String, t::Expr>>,
     /// `let` declarations
     pub(crate) lets: HashMap<String, Rc<t::LetDecl>>,
+    /// the items that event controls on sequences need (`seq_event`), for the module's
+    /// items after the item being lowered
+    pub(crate) seq_items: Vec<Item>,
+    /// the number of event controls on sequences in the module
+    seq_count: usize,
 }
 
 /// A concurrent assertion's clock and `disable iff`, as found while lowering its property.
@@ -237,6 +242,33 @@ impl Lower {
         };
         let label = a.label.as_ref().map(|l| self.name(l, a.loc));
         Ok(Some(ConcAssert { kind, label, clock, disable, prop, pass, fail, line }))
+    }
+
+    /// `@seq` (IEEE 1800-2017 9.4.2.4): if `e` names a sequence, a hidden event that the
+    /// match of each attempt triggers (a hidden `cover sequence`), for the event control to
+    /// wait on.
+    pub(crate) fn seq_event(&mut self, e: &t::Expr, loc: t::Loc) -> Result<Option<Expr>> {
+        match self.sva_ref(e)? {
+            Some((d, _)) if !d.property => {}
+            _ => return Ok(None),
+        }
+        self.sva.seq_count += 1;
+        let name = format!("$seq{}", self.sva.seq_count);
+        let ev: Expr = ExprKind::Ident(name.clone()).into();
+        let a = t::Assertion {
+            label: None,
+            kind: t::AssertKind::Cover,
+            body: t::AssertBody::Sequence(t::Prop::Expr(e.clone())),
+            action: t::ActionBlock { pass: None, fail: None },
+            loc,
+        };
+        let Some(mut c) = self.conc_assert(&a)? else { unreachable!("a cover") };
+        c.pass = Stmt::Trigger { target: ev.clone(), nonblocking: false, line: loc };
+        let ty = DataType { kind: TypeKind::Event, signed: None, packed: vec![], line: loc };
+        let decl = Declarator { name, dims: vec![], heap: None, inner: vec![], init: None, line: loc };
+        self.sva.seq_items.push(Item::Decl(Decl::var(ty, vec![decl], false, loc)));
+        self.sva.seq_items.push(Item::Assert(Box::new(c)));
+        Ok(Some(ev))
     }
 
     /// The top of an assertion's property: its clock and `disable iff` go to `head`.

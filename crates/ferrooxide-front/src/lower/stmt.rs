@@ -800,7 +800,15 @@ impl Lower {
                         Some(t::Edge::Neg) => &[Edge::Neg],
                         Some(t::Edge::Both) => &[Edge::Pos, Edge::Neg],
                     };
-                    let e = self.expr(&it.expr)?;
+                    // (`@seq`: the event of the sequence's matches)
+                    let seq = match it.edge {
+                        None => self.seq_event(&it.expr, loc)?,
+                        Some(_) => None,
+                    };
+                    let e = match seq {
+                        Some(e) => e,
+                        None => self.expr(&it.expr)?,
+                    };
                     let g = match &it.iff {
                         Some(g) => Some(self.expr(g)?),
                         None => None,

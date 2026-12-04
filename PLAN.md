@@ -1,8 +1,8 @@
 # ferrooxide — plan
 
 ## Status (2026-12-03)
-- sv-tests 5058/5112 (98.9%), baseline `target/svtests-baseline.res`; chapters 5, 6, 11, 20
-  complete outside UVM. 54 left, ~11 unwinnable (need what the standard forbids, or files
+- sv-tests 5059/5112 (99.0%), baseline `target/svtests-baseline.res`; chapters 5, 6, 11, 20
+  complete outside UVM. 53 left, ~11 unwinnable (need what the standard forbids, or files
   missing).
 - Speed vs Icarus (cycles, `speed` profile): cpuish 13x, mixed 19x, real design 10-13x.
 - Debug: `-i`, `--mcp` (JSON-RPC stdio), `--cdsp` (CXXRTL protocol, value history in
@@ -31,7 +31,7 @@ wait machinery must not assume static targets (A3).
 
 1. **sv-tests by tests won**:
    - assertions (~16): sequence/property local variables (needs an engine with attempt
-     threads), `expect`, clocks inside sequences, assertions in procedures, `@seq`.
+     threads), `expect`, clocks inside sequences, assertions in procedures.
    - `ref` of waiting tasks, `process::suspend` (need item 3).
    - checkers, covergroups, `extern forkjoin`; `let` outside modules.
    - DPI (7, needs a C interface): last.
@@ -143,7 +143,8 @@ Data / testbench:
 - Nested modules with ports instantiated from outside; multi-dim interface port arrays;
   modport directions not enforced. Virtual interface via `null` reaches the last instance.
 - `P::c.x = 1`; `import` in subroutines and in blocks of a package that exports names.
-- `.triggered` only on module events; `iff` only on a whole event control; event controls on
+- `@seq` in a generate block or naming generate-scope signals; `.triggered` only on module
+  events; `iff` only on a whole event control; event controls on
   class properties only if all events are on them (wakes at each property write).
 - Nettypes with resolution functions or from packages; interconnect only 4-state ports of
   own width.
