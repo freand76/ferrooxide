@@ -1,8 +1,8 @@
 # ferrooxide — plan
 
 ## Status (2026-12-03)
-- sv-tests 5078/5112 (99.3%), baseline `target/svtests-baseline.res`; chapters 5, 6, 11, 20
-  complete outside UVM. 34 left, ~11 unwinnable (need what the standard forbids, or files
+- sv-tests 5079/5112 (99.4%), baseline `target/svtests-baseline.res`; chapters 5, 6, 11, 20
+  complete outside UVM. 33 left, ~11 unwinnable (need what the standard forbids, or files
   missing).
 - Speed vs Icarus (cycles, `speed` profile): cpuish 13x, mixed 19x, real design 10-13x.
 - Debug: `-i`, `--mcp` (JSON-RPC stdio), `--cdsp` (CXXRTL protocol, value history in
@@ -183,7 +183,9 @@ Verilog / scheduling:
 - `` `line `` only sets `__LINE__`/`__FILE__`.
 - `$dumpvars` scope/level, `$dumplimit`, `$dumpports`, FST, VCD of arrays (VCD not
   byte-identical to other tools).
-- Multi-dim arrays as ports / whole-array assignments, array ports of another shape,
-  timing control in a whole-array assignment; VPI; configurations and libraries.
+- Multi-dim whole-array assignments; array ports of another shape connected to anything
+  but a (sub)array of the same element count, inout array ports of another shape, of
+  real/string elements; timing control in a whole-array assignment; methods of elements
+  of packed arrays of enums (`v[2].name()`); VPI; configurations and libraries.
 - Recursion copies frames (slow when deep). Inout port expressions; port expressions add a
   delta step. Interactive/MCP `force` of an aliased net forces the source.

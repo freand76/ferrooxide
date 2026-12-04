@@ -626,6 +626,12 @@ impl<'a> Compiler<'a> {
             // (a layout belongs to this name: only on a view of its own)
             if view || (typed && depth > 0) {
                 self.set_layout(s, &name, layout, sid)?;
+            } else if let Some(l) = &layout {
+                // (an element of an array of the port's enum: the signal is of it too)
+                let id = self.packed_enum(l, sid);
+                if id != NONE {
+                    self.enums.sigs.entry(s).or_insert(id);
+                }
             }
             if let Some(init) = mg.init {
                 self.decl_init(init, s, kind, mg.kind, is_real, depth, width, mg.strength, mg.delay, &name, sid)?;
