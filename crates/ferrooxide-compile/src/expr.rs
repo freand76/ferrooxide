@@ -3091,6 +3091,13 @@ impl<'a> Compiler<'a> {
                 self.reads_expr(a, sid, out);
                 self.reads_expr(b, sid, out);
             }
+            // (`$sampled(x)`: the sampled copies, once compiled, whose readers wake when they
+            // change, at the start of a time step)
+            ExprKind::SysCall(f, v) if f == "$sampled" && v.len() == 1 => {
+                let mut r = Vec::new();
+                self.reads_expr(&v[0], sid, &mut r);
+                out.extend(r.into_iter().map(|(s, e)| self.sigs.sampled.get(&s).map_or((s, e), |&c| (c, e))));
+            }
             ExprKind::Concat(v) | ExprKind::Call(_, v) | ExprKind::SysCall(_, v) => {
                 for x in v {
                     self.reads_expr(x, sid, out);

@@ -780,7 +780,7 @@ impl<'a> Compiler<'a> {
                     self.sigs.desc_arrays.insert(c);
                 }
                 let (from, to) = (self.sig(self.canon(s)).slot, self.sig(c).slot);
-                self.prog.samples.push((from, to, words as u32));
+                self.prog.samples.push((from, to, words as u32, c));
                 self.sigs.sampled.insert(s, c);
                 c
             }

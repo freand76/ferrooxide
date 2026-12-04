@@ -199,9 +199,10 @@ pub struct Program {
     pub obj_sig: Option<u32>,
     /// concurrent assertions (`Instr::Assert`)
     pub asserts: Vec<assert::AssertDef>,
-    /// sampled values (IEEE 1800-2017 16.5.1): (from, to, words) copied before each time
-    /// step, so that `to` holds the values of `from` from before the step (Preponed region)
-    pub samples: Vec<(u32, u32, u32)>,
+    /// sampled values (IEEE 1800-2017 16.5.1): (from, to, words, signal of `to`) copied
+    /// before each time step, so that `to` holds the values of `from` from before the step
+    /// (Preponed region)
+    pub samples: Vec<(u32, u32, u32, u32)>,
     /// subroutines compiled once and called from any process (`Instr::CallUnit`)
     pub units: Vec<UnitDef>,
 }

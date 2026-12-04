@@ -407,6 +407,9 @@ pub struct Sim {
     future: BTreeMap<u64, Vec<Fut>>,
     /// processes to run in the Postponed region (`$strobe`, `$monitor`)
     postponed: Vec<u32>,
+    /// the sampled copies that changed at the end of the last time step (with the code of
+    /// their old bit 0): their readers wake at the start of the next one
+    sample_changed: Vec<(u32, u8)>,
     /// the current simulation time in ticks
     pub time: u64,
     /// `$finish` was called
@@ -748,6 +751,7 @@ impl Sim {
             wake_buf: Vec::new(),
             future: BTreeMap::new(),
             postponed: Vec::new(),
+            sample_changed: Vec::new(),
             time: 0,
             finished: false,
             fatal: false,
@@ -789,6 +793,7 @@ impl Sim {
         };
         // the sampled values at time 0: the values before it
         sim.sample();
+        sim.sample_changed.clear();
         sim
     }
 
@@ -859,6 +864,10 @@ impl Sim {
             }
             let (t, evs) = self.future.pop_first().unwrap();
             self.time = t;
+            // (the readers of sampled copies that changed: their values are this step's)
+            for (s, old) in std::mem::take(&mut self.sample_changed) {
+                self.notify(s, old);
+            }
             for ev in evs {
                 match ev {
                     Fut::Wake(p, g) => {
@@ -4365,8 +4374,32 @@ impl Sim {
 
     /// Sampled values for the next time step (`Program::samples`).
     fn sample(&mut self) {
-        for &(from, to, n) in &self.prog.samples {
+        for &(from, to, n, sig) in &self.prog.samples {
             let (from, to, n) = (from as usize, to as usize, n as usize);
+            if self.mem[from..from + n] == self.mem[to..to + n] {
+                continue;
+            }
+            let r = self.sigs[sig as usize];
+            if r.depth > 0 && self.has_elem[sig as usize] {
+                // (an element read on its own has a signal of its own: that one wakes)
+                let ew = n / r.depth as usize;
+                let mut whole = false;
+                for e in 0..r.depth as usize {
+                    let (a, b) = (from + e * ew, to + e * ew);
+                    if self.mem[a..a + ew] != self.mem[b..b + ew] {
+                        match self.elem_sig.get(&(sig, e as u32)) {
+                            Some(&v) => self.sample_changed.push((v, 0)),
+                            None => whole = true,
+                        }
+                    }
+                }
+                if whole {
+                    self.sample_changed.push((sig, 0));
+                }
+            } else {
+                let old = if r.depth == 0 { lsb_code(&self.mem, r.slot, r.width) } else { 0 };
+                self.sample_changed.push((sig, old));
+            }
             self.mem.copy_within(from..from + n, to);
         }
     }
