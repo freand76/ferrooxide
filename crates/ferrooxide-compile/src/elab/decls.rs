@@ -524,7 +524,34 @@ impl<'a> Compiler<'a> {
         }
         // an unpacked array port: another name for a connected array of the
         // same shape (element type, index range and direction)
-        if depth > 0 {
+        // (a multi-dimensional one: of the same dimensions and equivalent element types (IEEE
+        // 1800-2017 6.22.2); index chains of it are turned into indexes of its flat storage,
+        // `$flat:name`; a view when the element types differ)
+        let mut md_view = false;
+        let mut by_elem: Option<Vec<Expr>> = None;
+        let md_alias = match (&md, &conn.kind) {
+            (Some(d), ExprKind::Ident(_) | ExprKind::Hier(_)) if pk.is_none() && !is_real && !mg.tparam => match self.resolve_base(conn, ps)? {
+                Some(crate::expr::Base::Sig(a)) => {
+                    let ai = self.sig(a);
+                    let shape = self.sigs.md_dims.get(&a) == Some(d) && (ai.depth, ai.width, ai.signed) == (depth, width, signed) && !ai.real && !ai.string;
+                    let two = matches!(mg.kind, NetKind::Bit) || matches!(mg.kind, NetKind::Int(n) if n > 0);
+                    let theirs = self.layout(a);
+                    let (same, equiv) = match (layout.as_ref(), theirs.as_deref()) {
+                        (Some(p), Some(q)) => (crate::types::same_packed(p, q), integral(p) && integral(q) && p.two_state == q.two_state),
+                        (None, None) => (true, true),
+                        (Some(p), None) | (None, Some(p)) => (false, integral(p) && p.two_state == two),
+                    };
+                    let equiv = equiv && two == self.sigs.two_state.contains(&self.canon(a));
+                    md_view = !same || (ai.msb, ai.lsb) != (msb, lsb);
+                    (shape && (same || equiv)).then_some(a)
+                }
+                _ => None,
+            },
+            _ => None,
+        };
+        if let Some(a) = md_alias {
+            aliased = Some(a);
+        } else if depth > 0 {
             let typed = mg.ty.as_ref().is_some_and(|t| t.r.packed.fields.is_some()) || mg.tparam;
             let same = match self.whole_array(conn, ps)? {
                 Some((a, _)) => {
@@ -540,16 +567,33 @@ impl<'a> Compiler<'a> {
                 }
                 None => false,
             };
-            if !same {
-                return self.err(format!("array port '{name}' must be connected to an array of the same shape (others are not supported)"));
+            if same {
+                aliased = self.whole_array(conn, ps)?.map(|x| x.0);
+            } else {
+                // a subarray, or an array of another index range or element type: a signal of
+                // its own, connected element by element (IEEE 1800-2017 7.6: left to right)
+                let shape: Vec<u32> = md.as_ref().map_or(vec![depth], |d| d.iter().map(|x| x.1).collect());
+                let two = matches!(mg.kind, NetKind::Bit) || matches!(mg.kind, NetKind::Int(n) if n > 0);
+                let Some(x) = self.array_elems(conn, ps)? else {
+                    return self.err(format!("connecting array port '{name}' to this expression is not supported"));
+                };
+                let a = x.sig.map(|s| self.canon(s));
+                let equiv = a.is_some_and(|a| self.sig(a).signed == signed && self.sigs.two_state.contains(&a) == two);
+                if x.shape != shape || x.width != width || !equiv {
+                    return self.err(format!("array port '{name}' is connected to an array of another shape or element type"));
+                }
+                let plain = a.is_some_and(|a| !self.sig(a).real && !self.sig(a).string) && pk.is_none() && !is_real && layout.as_ref().is_none_or(integral);
+                if !plain || dir == Dir::Inout {
+                    return self.err(format!("connecting array port '{name}' to an array of another index range or a subarray is not supported for this port"));
+                }
+                by_elem = Some(x.elems);
             }
-            aliased = self.whole_array(conn, ps)?.map(|x| x.0);
         }
         if let Some(s) = aliased {
             let si = self.sig(s);
             let typed = mg.ty.as_ref().is_some_and(|t| t.r.packed.fields.is_some()) || mg.tparam;
             // (an array port of a struct type has the connected array's layout)
-            let view = (si.msb, si.lsb, si.signed) != (msb, lsb, signed) || pk.is_some() || (typed && depth == 0);
+            let view = (si.msb, si.lsb, si.signed) != (msb, lsb, signed) || pk.is_some() || (typed && depth == 0) || md_view;
             let s = if view {
                 // own range / sign / packed dimensions: a view
                 let v = self.new_view(s, full.clone(), msb, lsb, signed);
@@ -574,6 +618,10 @@ impl<'a> Compiler<'a> {
                 self.prog.signals[s as usize].kind = SigKind::Reg;
             }
             self.scopes[sid].syms.insert(name.clone(), Sym::Sig(s));
+            if let (Some(d), true) = (&md, md_alias.is_some()) {
+                self.sigs.md_dims.insert(s, d.clone());
+                self.scopes[sid].syms.insert(format!("$flat:{name}"), Sym::Sig(s));
+            }
             self.prog.names.push((full, s));
             // (a layout belongs to this name: only on a view of its own)
             if view || (typed && depth > 0) {
@@ -600,6 +648,32 @@ impl<'a> Compiler<'a> {
         self.scopes[sid].syms.insert(name.clone(), Sym::Sig(s));
         self.set_layout(s, &name, layout, sid)?;
         let line = self.line;
+        if let Some(theirs) = by_elem {
+            // (the port's elements, by a hidden name in the parent's scope)
+            let hidden = format!("$port{s}");
+            self.scopes[ps].syms.insert(hidden.clone(), Sym::Sig(s));
+            let dims = match md {
+                Some(d) => {
+                    self.sigs.md_dims.insert(s, d.clone());
+                    self.scopes[sid].syms.insert(format!("$flat:{name}"), Sym::Sig(s));
+                    self.scopes[ps].syms.insert(format!("$flat:{hidden}"), Sym::Sig(s));
+                    d
+                }
+                None => vec![(arr_lo, depth, desc)],
+            };
+            let mut ours = vec![Expr::from(ExprKind::Ident(hidden))];
+            for &d in &dims {
+                ours = ours.into_iter().flat_map(|x| crate::codegen::dim_indexes(d).map(move |v| crate::codegen::index_expr(&x, v))).collect();
+            }
+            for (o, t) in ours.into_iter().zip(theirs) {
+                let (lhs, rhs) = if dir == Dir::Input { (o, t) } else { (t, o) };
+                self.push_job(Job::Assign { lhs, rhs, delay: None, scope: ps, line });
+            }
+            if let Some(init) = mg.init {
+                self.decl_init(init, s, kind, mg.kind, is_real, depth, width, mg.strength, mg.delay, &name, sid)?;
+            }
+            return Ok(());
+        }
         match dir {
             Dir::Input => {
                 self.code.jobs.push(Job::PortIn { child_sig: s, expr: conn.clone(), scope: ps, line })
@@ -807,4 +881,11 @@ fn net_lvalue(e: &Expr) -> bool {
         ExprKind::Concat(v) => !v.is_empty() && v.iter().all(net_lvalue),
         _ => false,
     }
+}
+
+/// Whether layout `p` is of an integral type (a vector, a packed struct or union, not an
+/// enum), equivalent to any other of its width, signedness and states (IEEE 1800-2017
+/// 6.22.2).
+fn integral(p: &crate::types::Packed) -> bool {
+    p.fields.as_ref().is_none_or(|f| f.packed) && p.leaf == crate::types::Leaf::Bits && p.class.is_none() && p.dyn_arr.is_none() && p.enum_names.is_none()
 }

@@ -1083,13 +1083,13 @@ pub(crate) fn merge_ranges(mut f: Vec<(u32, u32)>) -> Vec<(u32, u32)> {
 }
 
 /// The indexes of an unpacked dimension (lowest index, size, descending) from left to right.
-fn dim_indexes((lo, n, desc): UnpackedDim) -> impl Iterator<Item = i64> {
+pub(crate) fn dim_indexes((lo, n, desc): UnpackedDim) -> impl Iterator<Item = i64> {
     let n = n as i64;
     (0..n).map(move |k| if desc { lo + n - 1 - k } else { lo + k })
 }
 
 /// `e[v]` with a constant index.
-fn index_expr(e: &Expr, v: i64) -> Expr {
+pub(crate) fn index_expr(e: &Expr, v: i64) -> Expr {
     let num = ExprKind::Num(ferrooxide_front::ast::dec(v.unsigned_abs()));
     let num = if v < 0 { ExprKind::Unary(ferrooxide_front::ast::UnOp::Neg, Box::new(num.into())) } else { num };
     ExprKind::Index(Box::new(e.clone()), Box::new(num.into())).into()
