@@ -1,0 +1,12 @@
+module m ();
+  // file scope imports $unit::*
+  var logic k, a, b;
+  cover property (@(posedge k) (a ##1 b))
+    ;
+    else
+    ;
+  assert property (@(posedge k or negedge b) (a |=> b))
+    ;
+    else
+    $error();
+endmodule

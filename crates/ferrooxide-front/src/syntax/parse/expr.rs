@@ -688,18 +688,13 @@ impl Parser {
                 self.bump();
                 let n = self.ident()?;
                 self.expect_p("(")?;
-                let e = if self.is_p(")") { None } else { Some(self.expr_or_type()?) };
+                let e = if self.is_p(")") { None } else { Some(self.arg_value(true)?) };
                 self.expect_p(")")?;
                 v.push(Arg::Named(n, e));
             } else if self.is_p(",") || self.is_p(")") {
                 v.push(Arg::Pos(None));
-            } else if self.is_p("@") {
-                let loc = self.loc();
-                self.bump();
-                let ev = self.event_control()?;
-                v.push(Arg::Pos(Some(Expr::new(ExprKind::EventArg(Box::new(ev)), loc))));
             } else {
-                v.push(Arg::Pos(Some(self.expr_or_type()?)));
+                v.push(Arg::Pos(Some(self.arg_value(true)?)));
             }
             if !self.eat_p(",") {
                 break;
@@ -707,6 +702,46 @@ impl Parser {
         }
         self.expect_p(")")?;
         Ok(v)
+    }
+
+    /// An argument of a call or instance: an expression or (`types`) a data type; an edge or
+    /// clocking event (`posedge clk`, `@(posedge clk)`); a sequence or property expression
+    /// (an actual argument of a sequence, property or checker instance, IEEE 1800-2017
+    /// 16.8, 17.3).
+    pub(crate) fn arg_value(&mut self, types: bool) -> Result<Expr> {
+        let loc = self.loc();
+        if self.is_p("@") {
+            self.bump();
+            let ev = self.event_control()?;
+            if self.is_p(",") || self.is_p(")") {
+                return Ok(Expr::new(ExprKind::EventArg(Box::new(ev)), loc));
+            }
+            let p = self.prop()?;
+            return Ok(Expr::new(ExprKind::Prop(Box::new(Prop::Clocked(ev, Box::new(p)))), loc));
+        }
+        if matches!(self.kw(), Some(Kw::Posedge | Kw::Negedge | Kw::Edge)) {
+            let mut v = Vec::new();
+            loop {
+                let loc = self.loc();
+                let edge = self.edge();
+                let expr = self.expr()?;
+                let iff = if self.eat_kw(Kw::Iff) { Some(self.expr()?) } else { None };
+                v.push(EventExpr { edge, expr, iff, loc });
+                if !self.eat_kw(Kw::Or) {
+                    break;
+                }
+            }
+            return Ok(Expr::new(ExprKind::EventArg(Box::new(EventCtl::List(v))), loc));
+        }
+        let save = self.pos;
+        if let Some(e) = self.attempt(|p| if types { p.expr_or_type() } else { p.expr() }) {
+            if self.is_p(",") || self.is_p(")") {
+                return Ok(e);
+            }
+        }
+        self.pos = save;
+        let p = self.property_spec()?;
+        Ok(Expr::new(ExprKind::Prop(Box::new(p)), loc))
     }
 
     /// `#(values)` or `#value` (a parameter value assignment), the cursor at `#`.

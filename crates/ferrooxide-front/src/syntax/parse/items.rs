@@ -1183,7 +1183,7 @@ impl Parser {
                 } else {
                     let name = self.ident()?;
                     if self.eat_p("(") {
-                        let e = if self.is_p(")") { None } else { Some(self.expr()?) };
+                        let e = if self.is_p(")") { None } else { Some(self.arg_value(false)?) };
                         self.expect_p(")")?;
                         v.push(PortConn::Named(name, Some(e)));
                     } else {
@@ -1193,7 +1193,7 @@ impl Parser {
             } else if self.is_p(",") || self.is_p(")") {
                 v.push(PortConn::Positional(None));
             } else {
-                v.push(PortConn::Positional(Some(self.expr()?)));
+                v.push(PortConn::Positional(Some(self.arg_value(false)?)));
             }
             if !self.eat_p(",") {
                 break;

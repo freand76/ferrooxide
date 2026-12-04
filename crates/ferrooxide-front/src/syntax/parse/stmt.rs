@@ -240,6 +240,11 @@ impl Parser {
             T::Kw(k) if k.is_hard() && !matches!(k, Kw::Assign) => {
                 return self.err(format!("unexpected '{}' in statement", k.as_str()));
             }
+            // `c name(args);`: a checker instance (IEEE 1800-2017 17.3)
+            T::Ident(n) if self.is_ident_at(1) && self.is_p_at(2, "(") && !self.is_type_name(&n) => {
+                let it = self.instances()?;
+                StmtKind::Item(Box::new(it))
+            }
             _ => return self.simple_stmt(),
         };
         Ok(st(kind, loc))

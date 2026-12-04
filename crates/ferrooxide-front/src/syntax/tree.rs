@@ -171,6 +171,9 @@ pub enum Ports {
     Ansi(Vec<AnsiPort>),
     /// `(.*)` (checkers, extern modules)
     Wildcard,
+    /// `(input logic a, sequence s, event clk = $inferred_clock)`: the formal arguments of a
+    /// checker (IEEE 1800-2017 17.2)
+    Checker(Vec<TfPort>),
 }
 
 /// A port of a non-ANSI port list.
@@ -1385,7 +1388,8 @@ pub enum StmtKind {
         action: Box<ActionBlock>,
     },
     // (a clocking drive `cb.x <= ##2 v;` is a NonBlocking with timing Cycle)
-    /// a statement that is only a declaration-like item in a statement position (`let`)
+    /// a statement that is only a declaration-like item in a statement position (`let`, a
+    /// checker instance, IEEE 1800-2017 17.3)
     Item(Box<Item>),
 }
 
@@ -1893,7 +1897,9 @@ pub enum ExprKind {
     Type(Box<DataType>),
     /// a property/sequence expression in an expression position (assertion arguments)
     Prop(Box<Prop>),
-    /// a clocking event as an argument (`$rose(a, @(posedge clk))`, IEEE 1800-2017 16.9.3)
+    /// a clocking or edge event as an argument: of a sampled value function (`$rose(a,
+    /// @(posedge clk))`, IEEE 1800-2017 16.9.3), of a property or checker instance (`posedge
+    /// clk`, 16.8, 17.3)
     EventArg(Box<EventCtl>),
 }
 

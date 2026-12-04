@@ -546,6 +546,7 @@ impl Lower {
         match &m.ports {
             t::Ports::None => {}
             t::Ports::Wildcard => return self.unsupported(m.loc, "a `.*` port list"),
+            t::Ports::Checker(_) => return self.unsupported(m.loc, "a checker"),
             t::Ports::NonAnsi(v) => {
                 for p in v {
                     match (&p.name, &p.expr) {

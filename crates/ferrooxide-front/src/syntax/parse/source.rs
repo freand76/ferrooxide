@@ -59,7 +59,13 @@ impl Parser {
             }
         }
         let params = if self.is_p("#") { Some(self.param_port_list()?) } else { None };
-        let ports = if self.is_p("(") { self.port_list()? } else { Ports::None };
+        let ports = if !self.is_p("(") {
+            Ports::None
+        } else if kind == ModuleKind::Checker && !(self.is_p_at(1, ".") && self.is_p_at(2, "*")) {
+            Ports::Checker(self.tf_ports()?)
+        } else {
+            self.port_list()?
+        };
         self.expect_p(";")?;
         let mut items = Vec::new();
         if !extern_ {

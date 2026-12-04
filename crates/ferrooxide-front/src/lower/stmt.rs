@@ -495,6 +495,7 @@ impl Lower {
                 Stmt::TaskCall { name: self.name("expect", s.loc), args: vec![e], line }
             }
             t::StmtKind::Expect { prop, action } => self.expect(prop, action, s.label.as_ref(), s.loc)?,
+            t::StmtKind::Item(it) if matches!(**it, t::Item::Instances(_)) => return self.unsupported(s.loc, "a checker instance in a procedure"),
             t::StmtKind::Item(_) => return self.unsupported(s.loc, "a declaration in a statement"),
         })
     }
@@ -788,6 +789,15 @@ impl Lower {
                     Some(g) => self.event_ctl_iff(&g, loc),
                     None => self.unsupported(loc, "$global_clock without a global clocking block in the module"),
                 }
+            }
+            // `@clk` of a formal argument whose actual is an event (`posedge c`, IEEE 1800-2017
+            // 16.8.2): that event, of the instance's context
+            t::EventCtl::List(items)
+                if matches!(items.as_slice(), [it] if it.edge.is_none() && it.iff.is_none() && matches!(&it.expr.kind, t::ExprKind::Ident(n) if matches!(self.sva_actual(n), Some(t::Expr { kind: t::ExprKind::EventArg(_), .. })))) =>
+            {
+                let t::ExprKind::Ident(n) = &items[0].expr.kind else { unreachable!("matched") };
+                let Some(t::Expr { kind: t::ExprKind::EventArg(a), .. }) = self.sva_actual(n) else { unreachable!("matched") };
+                self.sva_caller(|l| l.event_ctl_iff(&a, loc))
             }
             t::EventCtl::List(items) => {
                 let mut v = Vec::new();

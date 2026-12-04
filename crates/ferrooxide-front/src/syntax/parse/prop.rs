@@ -294,6 +294,12 @@ impl Parser {
 
     /// A primary sequence or property: an expression, `( ... )`, `first_match`, ...
     fn prop_primary(&mut self) -> Result<Prop> {
+        // `a ##1 @(c1) b`: a sequence of another clock (IEEE 1800-2017 16.13), up to the end of
+        // the sequence
+        if self.eat_p("@") {
+            let ec = self.event_control()?;
+            return Ok(Prop::Clocked(ec, bp(self.prop_or()?)));
+        }
         if self.is_kw(Kw::FirstMatch) && self.is_p_at(1, "(") {
             self.bump();
             self.bump();
