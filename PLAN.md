@@ -1,8 +1,8 @@
 # ferrooxide — plan
 
 ## Status (2026-12-03)
-- sv-tests 5068/5112 (99.1%), baseline `target/svtests-baseline.res`; chapters 5, 6, 11, 20
-  complete outside UVM. 44 left, ~11 unwinnable (need what the standard forbids, or files
+- sv-tests 5069/5112 (99.2%), baseline `target/svtests-baseline.res`; chapters 5, 6, 11, 20
+  complete outside UVM. 43 left, ~11 unwinnable (need what the standard forbids, or files
   missing).
 - Speed vs Icarus (cycles, `speed` profile): cpuish 13x, mixed 19x, real design 10-13x.
 - Debug: `-i`, `--mcp` (JSON-RPC stdio), `--cdsp` (CXXRTL protocol, value history in
@@ -30,7 +30,7 @@ Keep UVM possible: class features per specialization and for classes declared la
 wait machinery must not assume static targets (A3).
 
 1. **sv-tests by tests won**:
-   - assertions: clocks inside sequences, clocked sampled value functions
+   - assertions: several clocks (`@(c0) a ##1 @(c1) b`), clocked sampled value functions
      (`$fell(a, @(posedge clk))`); local variables beyond fixed distances (needs an engine
      with attempt threads).
    - `ref` of waiting tasks, `process::suspend` (need item 3).

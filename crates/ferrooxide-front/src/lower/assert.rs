@@ -60,6 +60,9 @@ pub(crate) struct Sva {
     pub(crate) proc_clock: Option<t::EventCtl>,
     /// expanding named properties only to look at them (`sva_is_seq`)
     pub(crate) probing: u32,
+    /// the clock of the assertion being lowered (`dump::event_ctl`): a named sequence or
+    /// property inside it may have the same one
+    clock_key: Option<String>,
 }
 
 /// A concurrent assertion's clock and `disable iff`, as found while lowering its property.
@@ -207,7 +210,15 @@ impl Lower {
         };
         let mut head = Head::default();
         self.sva.gclk_used = false;
-        let prop = self.sva_top(body, &mut head, a.loc)?;
+        // (the clock it gets when its property has none, for named sequences inside it)
+        let fallback = match self.sva.proc_clock.clone().or_else(|| self.sva.default_clock.clone()) {
+            Some(ev) => Some(crate::dump::event_ctl(&self.event_ctl(&ev, a.loc)?)),
+            None => None,
+        };
+        let saved = std::mem::replace(&mut self.sva.clock_key, fallback);
+        let prop = self.sva_top(body, &mut head, a.loc);
+        self.sva.clock_key = saved;
+        let prop = prop?;
         let gclk = std::mem::take(&mut self.sva.gclk_used);
         if kind == AssertKind::CoverSeq && !matches!(prop, Property::Seq(_)) {
             return self.err(a.loc, "`cover sequence` takes a sequence");
@@ -358,11 +369,16 @@ impl Lower {
     fn sva_top(&mut self, p: &t::Prop, head: &mut Head, loc: t::Loc) -> Result<Property> {
         match p {
             t::Prop::Clocked(ev, inner) => {
-                if head.clock.is_some() {
+                let ev = self.event_ctl(ev, loc)?;
+                let k = crate::dump::event_ctl(&ev);
+                if head.clock.is_some() && self.sva.clock_key.as_ref() != Some(&k) {
                     return self.unsupported(loc, "a property with several clocks");
                 }
-                head.clock = Some(self.event_ctl(ev, loc)?);
-                self.sva_top(inner, head, loc)
+                head.clock = Some(ev);
+                let saved = self.sva.clock_key.replace(k);
+                let r = self.sva_top(inner, head, loc);
+                self.sva.clock_key = saved;
+                r
             }
             t::Prop::DisableIff(e, inner) => {
                 if head.disable.is_some() {
@@ -377,6 +393,13 @@ impl Lower {
             },
             _ => self.sva_prop(p),
         }
+    }
+
+    /// Whether `ev` is the clock of the assertion being lowered.
+    fn same_clock(&mut self, ev: &t::EventCtl, loc: t::Loc) -> Result<bool> {
+        let Some(k) = self.sva.clock_key.clone() else { return Ok(false) };
+        let ev = self.event_ctl(ev, loc)?;
+        Ok(crate::dump::event_ctl(&ev) == k)
     }
 
     /// A use of a named sequence or property (`s`, `s(args)`): its declaration and the
@@ -564,6 +587,7 @@ impl Lower {
                 }
                 match self.sva_ref(e)? {
                     Some((d, env)) => self.sva_expand(&d, env, |l, body| match body {
+                        t::Prop::Clocked(ev, inner) if l.same_clock(ev, loc)? => l.sva_prop(inner),
                         t::Prop::Clocked(..) | t::Prop::DisableIff(..) => l.unsupported(loc, "a clock or `disable iff` inside a property"),
                         _ => l.sva_prop(body),
                     })?,
@@ -648,6 +672,7 @@ impl Lower {
                 match self.sva_ref(e)? {
                     Some((d, _)) if d.property => return self.err(loc, "a property where a sequence is expected"),
                     Some((d, env)) => self.sva_expand(&d, env, |l, body| match body {
+                        t::Prop::Clocked(ev, inner) if l.same_clock(ev, loc)? => l.sva_seq(inner),
                         t::Prop::Clocked(..) => l.unsupported(loc, "a clocked sequence inside another sequence or property"),
                         _ => l.sva_seq(body),
                     })?,
