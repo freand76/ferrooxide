@@ -463,7 +463,16 @@ impl<'a> Compiler<'a> {
                 return self.err(m);
             }
             let texp = self.texp(sid);
-            String::from_utf8_lossy(&rt::fmt::format_args(&fa, &self.prog.mem, &scope, 'd', texp)).into_owned()
+            // the instance's module, for %l
+            let mut x = Some(sid);
+            let cell = loop {
+                match x {
+                    Some(s) if self.hier.scope_module.contains_key(&s) => break format!("work.{}", self.hier.scope_module[&s].name),
+                    Some(s) => x = self.scopes[s].parent,
+                    None => break String::new(),
+                }
+            };
+            String::from_utf8_lossy(&rt::fmt::format_args(&fa, &self.prog.mem, &scope, &cell, 'd', texp)).into_owned()
         };
         let kind = match name {
             "$fatal" => "FATAL",

@@ -100,6 +100,7 @@ impl<'a> Compiler<'a> {
         let sid = self.new_scope(path.clone(), outer, m.file.clone());
         self.scopes[sid].inst_parent = conns.map(|c| c.1);
         self.hier.scope_module.insert(sid, m);
+        self.prog.cells.insert(path.clone(), m.name.clone());
         self.scope_imports(&m.imports, sid, true)?;
         self.scope_imports(&m.unit_imports, sid, true)?;
         self.scopes[sid].tunit = m.timescale.unwrap_or(DEFAULT_TIMESCALE).0;

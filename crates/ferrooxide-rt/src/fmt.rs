@@ -308,7 +308,8 @@ fn binary_words(v: &Val, z: bool) -> Vec<u8> {
 /// Format the argument list of a $display-family call.
 /// `get(slot, w)` returns the planes of a value.
 /// `texp`: %t prints a time in module units multiplied by 10^texp (simulation ticks).
-pub fn format_args(args: &[FmtArg], mem: &[u64], scope: &str, default_radix: char, texp: u8) -> Vec<u8> {
+/// `scope` is printed for %m, `cell` (`library.module`) for %l.
+pub fn format_args(args: &[FmtArg], mem: &[u64], scope: &str, cell: &str, default_radix: char, texp: u8) -> Vec<u8> {
     let mut out: Vec<u8> = Vec::new();
     let view = |s: u32, w: u32, signed: bool| {
         let n = nw(w);
@@ -366,6 +367,11 @@ pub fn format_args(args: &[FmtArg], mem: &[u64], scope: &str, default_radix: cha
                     }
                     if spec == 'm' {
                         out.extend_from_slice(scope.as_bytes());
+                        continue;
+                    }
+                    // library binding (IEEE 1800-2017 21.2.1.1): takes no argument
+                    if spec == 'l' {
+                        out.extend_from_slice(cell.as_bytes());
                         continue;
                     }
                     let explicit_w: Option<usize> = width_s.parse().ok();
@@ -523,8 +529,11 @@ pub fn format_args(args: &[FmtArg], mem: &[u64], scope: &str, default_radix: cha
                                 out.extend(std::iter::repeat_n(b' ', fill));
                             } else {
                                 let c = if matches!(spec, 'b' | 'h' | 'x' | 'o') || (zero_fill && spec == 'd') { b'0' } else { b' ' };
+                                // zeros go after the sign
+                                let sign = usize::from(c == b'0' && s.first() == Some(&b'-'));
+                                out.extend_from_slice(&s[..sign]);
                                 out.extend(std::iter::repeat_n(c, fill));
-                                out.extend_from_slice(&s);
+                                out.extend_from_slice(&s[sign..]);
                             }
                         }
                         _ => out.extend_from_slice(&s),

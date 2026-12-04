@@ -3,12 +3,27 @@
 use super::*;
 
 impl Sim {
+    /// The library binding of the instance a scope is in, `work.<module>` (all modules are in
+    /// one library); empty outside instances.
+    fn cell_of(&self, scope: &str) -> String {
+        let mut s = scope;
+        loop {
+            if let Some(m) = self.prog.cells.get(s) {
+                return format!("work.{m}");
+            }
+            match s.rfind('.') {
+                Some(i) => s = &s[..i],
+                None => return String::new(),
+            }
+        }
+    }
+
     /// Returns true if the process must stop executing.
     pub(super) fn systask(&mut self, p: u32, task: &SysTask, pc: usize) -> bool {
         match task {
             SysTask::Display { nl, args, scope, fd, texp, radix } => {
                 let args = self.str_args(args);
-                let mut s = fmt::format_args(&args, &self.mem, scope, *radix, *texp);
+                let mut s = fmt::format_args(&args, &self.mem, scope, &self.cell_of(scope), *radix, *texp);
                 if *nl {
                     s.push(b'\n');
                 }
@@ -53,7 +68,7 @@ impl Sim {
             SysTask::MonitorPrint { proc, args, scope, texp, radix } => {
                 if self.monitor == *proc && self.monitor_on {
                     let args = self.str_args(args);
-                    let mut s = fmt::format_args(&args, &self.mem, scope, *radix, *texp);
+                    let mut s = fmt::format_args(&args, &self.mem, scope, &self.cell_of(scope), *radix, *texp);
                     s.push(b'\n');
                     let _ = self.out.write_all(&s);
                 }
@@ -204,7 +219,7 @@ impl Sim {
             }
             SysTask::SFormat { d, w, args, scope, texp, radix, nul_warn } => {
                 let args = self.str_args(args);
-                let s = fmt::format_args(&args, &self.mem, scope, *radix, *texp);
+                let s = fmt::format_args(&args, &self.mem, scope, &self.cell_of(scope), *radix, *texp);
                 if !nul_warn.is_empty() && s.contains(&0) {
                     let _ = writeln!(self.out, "WARNING: {nul_warn} returned a value with an embedded NULL (see %u/%z).");
                 }

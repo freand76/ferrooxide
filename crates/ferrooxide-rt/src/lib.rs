@@ -169,6 +169,8 @@ pub struct Program {
     pub ctls: Vec<EventCtl>,
     /// all hierarchical names (including port aliases) for VCD: (name, signal)
     pub names: Vec<(String, u32)>,
+    /// the module of each instance, by hierarchical path (`%l`)
+    pub cells: std::collections::HashMap<String, String>,
     /// the order in which the processes start at time 0 (empty: by index)
     pub start_order: Vec<u32>,
     /// strings known at compile time; a handle is an index (0: the empty string)
