@@ -446,15 +446,13 @@ impl<'a> Compiler<'a> {
                     self.sigs.has_dyn = true;
                 }
                 // (a queue, dynamic or associative array of structs, also of arrays of
-                // them: `layout` is that of its elements)
-                if layout.is_some() && !n.dims.is_empty() {
-                    return self.err("an array of structs as a class property is not supported");
-                }
+                // them, and a fixed-size array of structs: `layout` is that of its elements)
                 let p = Prop { name: n.name.clone(), off: width, ty, dims, desc, enum_id, layout: layout.clone() };
                 if four && n.heap.is_none() {
                     xs.push((width, p.size()));
                 }
-                // (real and string members of a struct start as 0.0 and the empty string)
+                // (real and string members of a struct start as 0.0 and the empty string; in
+                // each element of an array of them)
                 if let Some(l) = layout.as_ref().filter(|_| n.heap.is_none()) {
                     let mut zero = Vec::new();
                     crate::types::value_members(l, 0, &mut zero);
@@ -462,12 +460,16 @@ impl<'a> Compiler<'a> {
                         self.sigs.has_struct_values = true;
                         self.intern(b"");
                     }
-                    zeros.extend(zero.into_iter().map(|z| width + z as u32));
                     // (the 2-state members of a 4-state struct start as 0)
+                    let mut two = Vec::new();
                     if !l.two_state {
-                        let mut two = Vec::new();
                         crate::types::two_state_members(l, 0, &mut two);
-                        two_state.extend(two.into_iter().map(|(o, w)| (width + o as u32, w as u32)));
+                    }
+                    let ew = l.width() as u32;
+                    for e in 0..p.count() {
+                        let at = width + e * ew;
+                        zeros.extend(zero.iter().map(|&z| at + z as u32));
+                        two_state.extend(two.iter().map(|&(o, w)| (at + o as u32, w as u32)));
                     }
                 }
                 if ty == Type::Event {
@@ -2417,10 +2419,6 @@ impl<'a> Compiler<'a> {
         // a member (or a part of one) of a struct property
         if self.sigs.has_structs {
             if let Some((prop, off, w, walk)) = self.prop_part(lhs, sid)? {
-                let ExprKind::Member(b, m) = &prop.kind else { unreachable!() };
-                let c = self.handle_class(b, sid)?.unwrap();
-                self.check_access(c, m, sid)?;
-                let p = self.scalar_prop(c, m)?;
                 let t = match walk.leaf {
                     crate::types::Leaf::Real => Type::Real,
                     crate::types::Leaf::Str => Type::Str,
@@ -2433,6 +2431,21 @@ impl<'a> Compiler<'a> {
                     self.emit(Instr::Un { op: rt::UnOp::To2, d, s: v, w: w as u32 });
                     v = d;
                 }
+                // (of an element of a fixed-size array property: into the element)
+                if let Some((b, p, idx)) = self.prop_elem(&prop, sid)? {
+                    let h = self.handle_value(b, sid)?;
+                    let ix = self.prop_index(&p, &idx, sid)?;
+                    let ew = p.ty.width();
+                    let el = self.tmp(ew);
+                    self.emit(Instr::Obj { op: ObjOp::GetAt(p.count()), d: el, a: h, b: ix, off: p.off, w: ew });
+                    self.emit(Instr::Insert { d: el, dw: ew, s: v, sw: w as u32, off: off as u32 });
+                    self.emit(Instr::Obj { op: ObjOp::SetAt(p.count()), d: ix, a: h, b: el, off: p.off, w: ew });
+                    return Ok(true);
+                }
+                let ExprKind::Member(b, m) = &prop.kind else { unreachable!() };
+                let c = self.handle_class(b, sid)?.unwrap();
+                self.check_access(c, m, sid)?;
+                let p = self.scalar_prop(c, m)?;
                 let h = self.handle_value(b, sid)?;
                 self.emit(Instr::Obj { op: ObjOp::Set, d: NONE, a: h, b: v, off: p.off + off as u32, w: w as u32 });
                 return Ok(true);

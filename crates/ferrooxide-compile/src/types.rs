@@ -883,7 +883,7 @@ impl<'a> Compiler<'a> {
     pub(crate) fn struct_walk(&self, e: &Expr, sid: usize, lvalue: bool) -> Option<Result<Walk, String>> {
         let (base, ops) = chain(e);
         // a struct property of an object (`obj.p.f`): selects of the property's value
-        if let Some((layout, elem, k)) = self.prop_root(base, &ops, sid) {
+        if let Some((layout, elem, k, _)) = self.prop_root(base, &ops, sid) {
             return self.walk_members(layout, elem, &ops, k, lvalue);
         }
         // `base` with its last name prefixed (`$flat:v`, `$type:p`)
@@ -968,8 +968,9 @@ impl<'a> Compiler<'a> {
     /// for other targets.
     pub(crate) fn prop_part(&self, e: &Expr, sid: usize) -> R<Option<(Expr, i64, i64, Walk)>> {
         let (base, ops) = chain(e);
-        // (a member of an element of an array property: the array's element store)
-        if self.prop_root(base, &ops, sid).is_none_or(|r| matches!(r.1.kind, ExprKind::Index(..))) {
+        // (a member of an element of a queue or dynamic array property: the array's element
+        // store; of a fixed-size one: this, the property being the element)
+        if self.prop_root(base, &ops, sid).is_none_or(|r| matches!(r.1.kind, ExprKind::Index(..)) && !r.3) {
             return Ok(None);
         }
         let w = match self.struct_walk(e, sid, true) {
@@ -989,23 +990,25 @@ impl<'a> Compiler<'a> {
         }
     }
 
-    /// The layout of `e`, a struct element of an array property (`obj.q[i]`).
+    /// The layout of `e`, a struct element of a queue or dynamic array property
+    /// (`obj.q[i]`).
     pub(crate) fn prop_elem_layout(&self, e: &Expr, sid: usize) -> Option<Packed> {
         let (base, ops) = chain(e);
-        self.prop_root(base, &ops, sid).filter(|r| matches!(r.1.kind, ExprKind::Index(..)) && r.2 == ops.len()).map(|r| r.0)
+        self.prop_root(base, &ops, sid).filter(|r| matches!(r.1.kind, ExprKind::Index(..)) && r.2 == ops.len() && !r.3).map(|r| r.0)
     }
 
-    /// `e` is a member (or a part of one) of a struct element of an array property
-    /// (`obj.q[i].f`).
+    /// `e` is a member (or a part of one) of a struct element of a queue or dynamic array
+    /// property (`obj.q[i].f`).
     pub(crate) fn prop_elem_member(&self, e: &Expr, sid: usize) -> bool {
         let (base, ops) = chain(e);
-        self.prop_root(base, &ops, sid).is_some_and(|r| matches!(r.1.kind, ExprKind::Index(..)) && r.2 < ops.len())
+        self.prop_root(base, &ops, sid).is_some_and(|r| matches!(r.1.kind, ExprKind::Index(..)) && r.2 < ops.len() && !r.3)
     }
 
     /// The struct property a select chain (`base` with `ops`) starts with (`obj.p`, also
     /// through handle properties `a.b.p`): its layout, the property as an expression and
-    /// the number of selects it takes.
-    fn prop_root(&self, base: &Expr, ops: &[Sel], sid: usize) -> Option<(Packed, Expr, usize)> {
+    /// the number of selects it takes, whether it is an element of a fixed-size array
+    /// property.
+    fn prop_root(&self, base: &Expr, ops: &[Sel], sid: usize) -> Option<(Packed, Expr, usize, bool)> {
         if self.classes.list.is_empty() {
             return None;
         }
@@ -1031,9 +1034,9 @@ impl<'a> Compiler<'a> {
             let Sel::Member(m) = op else { return None };
             let p = self.classes.list.get(c as usize)?.props.iter().rev().find(|p| p.name == m)?;
             if !p.dims.is_empty() {
-                // (selects of an element of an array of vectors of a declared range:
-                // `obj.a[i][8]`)
-                let l = p.layout.as_ref().filter(|l| l.fields.is_none() && matches!(p.ty, Type::Vec { .. }))?;
+                // (selects of an element of an array of vectors of a declared range,
+                // `obj.a[i][8]`, or of structs, `obj.a[i].f`)
+                let l = p.layout.as_ref().filter(|_| matches!(p.ty, Type::Vec { .. }))?;
                 let n = p.dims.len();
                 if ops.len() <= k + 1 + n || !ops[k + 1..k + 1 + n].iter().all(|o| matches!(o, Sel::Index(_))) {
                     return None;
@@ -1042,7 +1045,7 @@ impl<'a> Compiler<'a> {
                 for &ix in &ops[k + 1..k + 1 + n] {
                     cur = apply(cur, ix);
                 }
-                return Some(((**l).clone(), cur, k + 1 + n));
+                return Some(((**l).clone(), cur, k + 1 + n, true));
             }
             cur = apply(cur, op);
             match (&p.layout, p.ty) {
@@ -1058,15 +1061,15 @@ impl<'a> Compiler<'a> {
                         let Some(&ix @ Sel::Index(_)) = ops.get(k + 1 + j) else { return None };
                         cur = apply(cur, ix);
                     }
-                    return Some(((**l).clone(), cur, k + 1 + depth));
+                    return Some(((**l).clone(), cur, k + 1 + depth, false));
                 }
                 // (a vector of a declared range: its selects are those of its `$flat:` bits)
                 (Some(l), _) if l.fields.is_none() => {
                     let ExprKind::Member(b, _) = cur.kind else { return None };
                     let flat: Expr = ExprKind::Member(b, format!("$flat:{m}")).into();
-                    return Some(((**l).clone(), flat, k + 1));
+                    return Some(((**l).clone(), flat, k + 1, false));
                 }
-                (Some(l), _) => return Some(((**l).clone(), cur, k + 1)),
+                (Some(l), _) => return Some(((**l).clone(), cur, k + 1, false)),
                 (None, Type::Class(x)) if x != NONE => c = x,
                 // (a queue of handles: `obj.q[i].p.f`)
                 (None, Type::Dyn { elem, .. }) if elem.class != NONE && elem.nested == NONE => {

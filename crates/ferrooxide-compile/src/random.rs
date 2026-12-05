@@ -563,14 +563,21 @@ impl<'a> Compiler<'a> {
             };
             // an unpacked struct (IEEE 1800-2017 18.4): its rand and randc members are random
             if let Some(layout) = p.layout.as_ref().filter(|l| l.fields.as_ref().is_some_and(|f| !f.packed)) {
-                if !p.dims.is_empty() {
-                    return self.err(format!("rand property '{n}': a rand array of unpacked structs is not supported"));
-                }
                 let mut bases = vec![ExprKind::Member(Box::new(ExprKind::Ident("this".into()).into()), n.clone()).into()];
                 if let Some(o) = obj {
                     bases.push(ExprKind::Member(Box::new(o.clone()), n.clone()).into());
                 }
-                self.rand_members(layout, p.off as i64, &bases, &mode, &mut rv)?;
+                match p.dims.as_slice() {
+                    [] => self.rand_members(layout, p.off as i64, &bases, &mode, &mut rv)?,
+                    // (an array of them: the members of each element)
+                    [(lo, cnt)] => {
+                        for e in 0..*cnt {
+                            let at: Vec<Expr> = bases.iter().map(|b| ExprKind::Index(Box::new(b.clone()), Box::new(num(*lo + e as i64))).into()).collect();
+                            self.rand_members(layout, p.off as i64 + (e * w) as i64, &at, &mode, &mut rv)?;
+                        }
+                    }
+                    _ => return self.err(format!("rand property '{n}': a multi-dimensional rand array of unpacked structs is not supported")),
+                }
                 continue;
             }
             if *cyclic && w > 64 {
