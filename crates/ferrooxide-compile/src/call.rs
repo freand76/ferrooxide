@@ -483,8 +483,11 @@ impl<'a> Compiler<'a> {
         if args.len() > ports.len() {
             return self.err(format!("too many arguments to '{name}'"));
         }
+        // `ref` arguments that are whole variables: the formal names the actual while the body
+        // compiles (a reference, IEEE 1800-2017 13.5.2); the others are copied in and out
+        let bound = if f.refs.is_empty() { Vec::new() } else { self.ref_bindings(f, &ports, args, &dflt, sid)? };
         if !f.refs.is_empty() {
-            self.check_ref_args(f, fscope, &ports, args, sid)?;
+            self.check_ref_args(f, fscope, &ports, args, &bound, sid)?;
         }
         // an automatic function's queue result starts empty on each call
         if let (true, Some(r)) = (f.automatic, ret) {
@@ -508,7 +511,7 @@ impl<'a> Compiler<'a> {
         let mut vals = Vec::new();
         for (i, a) in args.iter().enumerate() {
             let (dir, ps) = ports[i];
-            if dflt.get(i) == Some(&true) && dir == Dir::Input && self.sig(ps).depth == 0 {
+            if dflt.get(i) == Some(&true) && dir == Dir::Input && self.sig(ps).depth == 0 || bound.iter().any(|b| b.0 == i) {
                 continue;
             }
             if self.sig(ps).depth > 0 {
@@ -553,7 +556,23 @@ impl<'a> Compiler<'a> {
         // the body is a block `disable <task>` can end
         let bpath = format!("{}.{}", self.scopes[fs_def].name, f.name);
         let reg = self.open_block(bpath);
+        // (member chains of a struct name its flat storage, `$flat:x`: the same signal)
+        let mut saved: Vec<(String, Option<Sym>)> = Vec::new();
+        for (_, n, a) in &bound {
+            for k in [n.clone(), format!("$flat:{n}")] {
+                if k == *n || self.scopes[fscope].syms.contains_key(&k) {
+                    let old = self.scopes[fscope].syms.insert(k.clone(), Sym::Sig(*a));
+                    saved.push((k, old));
+                }
+            }
+        }
         let r = self.auto_inits(f, fscope, fresh).and_then(|_| self.stmt(&f.body, fscope));
+        for (n, old) in saved {
+            match old {
+                Some(o) => self.scopes[fscope].syms.insert(n, o),
+                None => self.scopes[fscope].syms.remove(&n),
+            };
+        }
         self.subr.call_depth -= 1;
         self.subr.inline_stack.pop();
         // (an error inside a fork branch of the body leaves the branch's process open: the
@@ -569,7 +588,7 @@ impl<'a> Compiler<'a> {
         // outputs
         for (i, a) in args.iter().enumerate() {
             let (dir, ps) = ports[i];
-            if dir == Dir::Output || dir == Dir::Inout {
+            if (dir == Dir::Output || dir == Dir::Inout) && !bound.iter().any(|b| b.0 == i) {
                 if self.sig(ps).depth > 0 {
                     self.array_arg(ps, fscope, a, sid, false)?;
                     continue;
@@ -592,16 +611,46 @@ impl<'a> Compiler<'a> {
         })
     }
 
-    /// `ref` arguments are copied in and out like `inout` ones (IEEE 1800-2017 13.5.2 passes a
-    /// reference). The two differ only where the actual changes or is read through another
-    /// path during the call: a task that can wait (unless the actual is a variable of the
-    /// calling automatic subroutine, which nothing else sees while the caller waits), or a
-    /// body that names the actual's variable itself. Those calls are rejected.
-    fn check_ref_args(&mut self, f: &SubroutineDecl, fscope: usize, ports: &[(Dir, u32)], args: &[Expr], sid: usize) -> R<()> {
+    /// The `ref` arguments of an inlined call that are whole variables of the formal's type:
+    /// (argument index, formal's name, the actual's signal). The body refers to the actual
+    /// itself through the formal's name.
+    fn ref_bindings(&mut self, f: &SubroutineDecl, ports: &[(Dir, u32)], args: &[Expr], dflt: &[bool], sid: usize) -> R<Vec<(usize, String, u32)>> {
+        let mut out = Vec::new();
+        for (i, a) in args.iter().enumerate() {
+            let ps = ports[i].1;
+            let pname = self.sig(ps).name.rsplit('.').next().unwrap_or_default().to_string();
+            if !f.refs.contains(&pname) || dflt.get(i) == Some(&true) || !matches!(a.kind, ExprKind::Ident(_) | ExprKind::Hier(_)) {
+                continue;
+            }
+            let Ok(Some(Base::Sig(s))) = self.resolve_base(a, sid) else { continue };
+            let s = self.redir(s);
+            let (x, p) = (self.sig(s), self.sig(ps));
+            // (a net, an array or a type that differs: copied, as before)
+            let same = x.kind != SigKind::Wire && x.depth == 0 && p.depth == 0 && x.width == p.width && x.signed == p.signed && !x.event;
+            // (a declaration without a layout of its own: the type and width say it all)
+            let layout = match (self.layout(s), self.layout(ps)) {
+                (None, None) => true,
+                (Some(a), Some(b)) => a.same_shape(&b),
+                (Some(l), None) | (None, Some(l)) => l.fields.is_none() && l.enum_names.is_none(),
+            };
+            if same && layout && self.sig_type(s) == self.sig_type(ps) {
+                out.push((i, pname, s));
+            }
+        }
+        Ok(out)
+    }
+
+    /// `ref` arguments that are not bound to their actual (`bound`, see `ref_bindings`) are
+    /// copied in and out like `inout` ones (IEEE 1800-2017 13.5.2 passes a reference). The two
+    /// differ only where the actual changes or is read through another path during the call:
+    /// a task that can wait (unless the actual is a variable of the calling automatic
+    /// subroutine, which nothing else sees while the caller waits), or a body that names the
+    /// actual's variable itself. Those calls are rejected.
+    fn check_ref_args(&mut self, f: &SubroutineDecl, fscope: usize, ports: &[(Dir, u32)], args: &[Expr], bound: &[(usize, String, u32)], sid: usize) -> R<()> {
         if f.is_task && may_wait(&f.body) {
             for (i, a) in args.iter().enumerate() {
                 let pname = self.sig(ports[i].1).name.rsplit('.').next().unwrap_or_default().to_string();
-                if f.refs.contains(&pname) && !self.caller_private(a, sid) {
+                if f.refs.contains(&pname) && !bound.iter().any(|b| b.0 == i) && !self.caller_private(a, sid) {
                     return self.err(format!(
                         "a ref argument of task '{}', which can wait, is not supported (it is passed by copy) unless it is a variable of the calling automatic subroutine",
                         f.name
@@ -616,7 +665,7 @@ impl<'a> Compiler<'a> {
         self.blocking_writes(&f.body, fscope, &mut used);
         for (i, a) in args.iter().enumerate() {
             let pname = self.sig(ports[i].1).name.rsplit('.').next().unwrap_or_default().to_string();
-            if !f.refs.contains(&pname) {
+            if !f.refs.contains(&pname) || bound.iter().any(|b| b.0 == i) {
                 continue;
             }
             let mut base = a;
@@ -801,7 +850,7 @@ impl<'a> Compiler<'a> {
             return self.err(format!("too many arguments to '{}'", f.name));
         }
         if !f.refs.is_empty() {
-            self.check_ref_args(f, fscope, &ports, args, sid)?;
+            self.check_ref_args(f, fscope, &ports, args, &[], sid)?;
         }
         if let Some(r) = ret {
             if self.sig(r).depth > 0 {

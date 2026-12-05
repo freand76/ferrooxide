@@ -493,6 +493,31 @@ pub(crate) struct Packed {
     pub(crate) short_real: bool,
 }
 
+impl Packed {
+    /// The same dimensions, signedness, states and members (by name and shape), and for an
+    /// enum the same constants: the same storage layout, which a reference to a variable
+    /// needs (IEEE 1800-2017 13.5.2 asks for an equivalent type, 6.22.2).
+    pub(crate) fn same_shape(&self, o: &Packed) -> bool {
+        let fields = match (&self.fields, &o.fields) {
+            (None, None) => true,
+            (Some(a), Some(b)) => {
+                Rc::ptr_eq(a, b)
+                    || (a.union, a.tagged, a.packed) == (b.union, b.tagged, b.packed)
+                        && a.fields.len() == b.fields.len()
+                        && a.fields.iter().zip(&b.fields).all(|(x, y)| x.0 == y.0 && x.1.same_shape(&y.1))
+            }
+            _ => false,
+        };
+        fields
+            && self.dims == o.dims
+            && self.signed == o.signed
+            && self.two_state == o.two_state
+            && self.leaf == o.leaf
+            && self.class == o.class
+            && self.enum_names == o.enum_names
+    }
+}
+
 /// What the bits of a leaf hold.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Leaf {
