@@ -1,0 +1,6 @@
+  CREATE_STREAM @0 {NAME:virtual_sequence T:Transactions SCOPE:uvm_test_top.agent1.sequencer STREAM:921}
+  CREATE_STREAM @1505 {NAME:virtual_sequence T:Transactions SCOPE:uvm_test_top.agent2.sequencer STREAM:2184}
+  CREATE_STREAM @3010 {NAME:virtual_sequence T:Transactions SCOPE:uvm_test_top.agent3.sequencer STREAM:3398}
+  CREATE_STREAM @0 {NAME:virtual_sequence T:Transactions SCOPE:uvm_test_top.agent1.sequencer STREAM:921}
+  CREATE_STREAM @1505 {NAME:virtual_sequence T:Transactions SCOPE:uvm_test_top.agent2.sequencer STREAM:2184}
+  CREATE_STREAM @3010 {NAME:virtual_sequence T:Transactions SCOPE:uvm_test_top.agent3.sequencer STREAM:3398}

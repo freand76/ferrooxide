@@ -267,7 +267,7 @@ impl<'a> Compiler<'a> {
 
     /// Declare class `x` now (a base class): a class reserved in a scope whose classes are
     /// being declared, or a specialization whose declaration waits. False if it cannot be.
-    fn declare_now(&mut self, x: u32) -> R<bool> {
+    pub(crate) fn declare_now(&mut self, x: u32) -> R<bool> {
         if self.classes.declaring.contains(&x) {
             return Ok(false);
         }
@@ -665,7 +665,7 @@ impl<'a> Compiler<'a> {
         }
         // (the class itself first, when no class is being declared: a specialization with
         // its parameters' default values is the class)
-        let free = self.classes.declaring.iter().all(|&x| x == NONE);
+        let free = !self.classes.declaring.contains(&g);
         if free && self.classes.list[g as usize].scope == UNDECLARED && !Self::needs_params(decl) && self.classes.list[g as usize].name == decl.name {
             self.declare_now(g)?;
         }
@@ -703,8 +703,12 @@ impl<'a> Compiler<'a> {
                         self.classes.specs.insert(key.clone(), id);
                         if self.base_in_progress(decl, scope) {
                             self.classes.pending_bodies.push((id, decl, dscope, own, scope));
-                        } else {
-                            self.at(Loc::NONE, |c| c.declare_class_body(decl, dscope, &own, id, scope))?;
+                        } else if let Err(e) = self.at(Loc::NONE, |c| c.declare_class_body(decl, dscope, &own, id, scope)) {
+                            // (no class for these values yet: a use made up front, `spec_uses`,
+                            // may come before a type the body needs; a later use makes it again)
+                            self.classes.specs.remove(&key);
+                            self.classes.specs.remove(&written);
+                            return Err(e);
                         }
                         id
                     }
@@ -1331,8 +1335,9 @@ impl<'a> Compiler<'a> {
         }
     }
 
-    /// A select (`h.x[i]`, `h.x.m`) of a static property through a handle: the select of
-    /// the property's variable, by a name any scope resolves. None for any other expression.
+    /// A select (`h.x[i]`, `h.x.m`) or method call (`h.x.size()`) of a static property
+    /// through a handle: the same of the property's variable, by a name any scope resolves.
+    /// None for any other expression.
     pub(crate) fn static_root(&mut self, e: &Expr, sid: usize) -> Option<Expr> {
         let b = |x: Expr| Box::new(x);
         Some(match &e.kind {
@@ -1344,6 +1349,9 @@ impl<'a> Compiler<'a> {
             ExprKind::Member(a, m) if self.static_via_handle(e, sid, true).is_none() => {
                 ExprKind::Member(b(self.static_root(a, sid).or_else(|| self.static_anywhere(a, sid))?), m.clone())
             }
+            // (a method of one: `h.sp.size()`, its arguments where the call is; not the
+            // random mode of the property itself, `h.sp.rand_mode()`)
+            ExprKind::MethodCall(a, m, args) if m != "rand_mode" && m != "constraint_mode" => ExprKind::MethodCall(b(self.static_root(a, sid).or_else(|| self.static_anywhere(a, sid))?), m.clone(), args.clone()),
             _ => return None,
         }
         .into())
@@ -1393,7 +1401,9 @@ impl<'a> Compiler<'a> {
             return Ok(None);
         }
         let Some(c) = self.handle_class(b, sid)? else { return Ok(None) };
-        if self.class_const(c, m).is_some() {
+        // (a constant; a static property, a variable: `static_root`)
+        let is_prop = self.classes.list[c as usize].props.iter().any(|p| p.name == *m);
+        if self.class_const(c, m).is_some() || (!is_prop && self.static_of_class(c, m, sid, false).is_some()) {
             return Ok(None);
         }
         self.check_access(c, m, sid)?;

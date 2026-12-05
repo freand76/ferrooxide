@@ -76,7 +76,9 @@ wait machinery must not assume static targets (A3).
    builds for a `uvm` test). Library compiles (~2 s), first tests pass. Blockers: memory
    (some reach ~1.7 GB, over the 2 GB cap they crash; processes >2000 ops are
    interpreted), run phase never starts (`PH_TIMEOUT` at 9200 after connect:
-   16.7--sequence-uvm, 16.12--property-interface-uvm), covergroups, base class declared after subclass; error lines in
+   16.7--sequence-uvm, 16.12--property-interface-uvm), covergroups; UVM 1.2 examples:
+   uvm_virt_seq_find_all passes but reports data read back as 0 and failing `randomize()`,
+   uvm_use_models_pipelined_item_done runs past its 900 s timeout; error lines in
    the test file are reported past its end. One blocker at a time, each with a test.
 5. **Debug front ends**: Surfer bugs upstream (stale `cached_time_range`, `signal_id` for
    CXXRTL; fixed locally in `/projects/surfer`); MCP over HTTP and history queries; CDSP

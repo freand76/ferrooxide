@@ -348,6 +348,13 @@ impl<'a> Compiler<'a> {
             TypeKind::Named { scope, name } => {
                 if let Some(p) = scope {
                     self.check_class_prefix(p, sid)?;
+                    // (`C::T` where class C is declared later in its scope: declared now)
+                    let quiet = self.classes.quiet.replace(true);
+                    let c = self.find_class(p, sid);
+                    self.classes.quiet.set(quiet);
+                    if let Some(c) = c.filter(|&c| self.classes.list[c as usize].scope == crate::class::UNDECLARED) {
+                        self.declare_now(c)?;
+                    }
                 }
                 let mut r = match self.find_type_name(scope.as_deref(), name, sid) {
                     Some(Named::Typedef(td, ts)) => {

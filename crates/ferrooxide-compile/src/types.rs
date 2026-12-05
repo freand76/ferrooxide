@@ -313,10 +313,10 @@ impl<'a> Compiler<'a> {
                 // (IEEE 1800-2017 11.4.11; null goes with any)
                 let null = |x: &Expr| matches!(x.kind, ExprKind::Null);
                 match (&tt, &tf) {
-                    (Type::Class(a), Type::Class(b)) if a == b || self.derives(*b, *a) => return Ok(Type::Class(*a)),
-                    (Type::Class(a), Type::Class(b)) if self.derives(*a, *b) => return Ok(Type::Class(*b)),
                     (Type::Class(a), _) if null(f) => return Ok(Type::Class(*a)),
                     (_, Type::Class(b)) if null(t) => return Ok(Type::Class(*b)),
+                    (Type::Class(a), Type::Class(b)) if a == b || self.derives(*b, *a) => return Ok(Type::Class(*a)),
+                    (Type::Class(a), Type::Class(b)) if self.derives(*a, *b) => return Ok(Type::Class(*b)),
                     (Type::Class(_), Type::Class(_)) => return self.err("the branches of the conditional are handles of classes that are not assignment compatible"),
                     _ => {}
                 }
