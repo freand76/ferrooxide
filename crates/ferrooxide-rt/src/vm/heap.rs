@@ -465,6 +465,46 @@ impl Sim {
         self.mem[d as usize + 1] = 0;
     }
 
+    /// d (`sw` bits) = the bits `res` of signal `sig` (`Instr::SigRef`); bits outside it x.
+    pub(super) fn res_read(&mut self, sig: u32, res: Res, sw: u32, d: u32) {
+        let d = d as usize;
+        ops::set_x(&mut self.mem, d, sw);
+        let r = self.sigs[sig as usize];
+        let nws = nw(r.width);
+        let (base, lsb, w, soff) = match res {
+            Res::Whole => (r.slot as usize, 0, r.width, 0),
+            Res::Bits { lsb, w, soff } => (r.slot as usize, lsb, w, soff),
+            Res::Elem(e) => (r.slot as usize + e as usize * 2 * nws, 0, r.width, 0),
+            Res::ElemBits { e, lsb, w, soff } => (r.slot as usize + e as usize * 2 * nws, lsb, w, soff),
+        };
+        let nd = nw(sw);
+        let mut i = 0;
+        while i < w {
+            let len = (w - i).min(64);
+            let (va, xa) = (ops::get_bits(&self.mem, base, lsb + i, len), ops::get_bits(&self.mem, base + nws, lsb + i, len));
+            ops::set_bits(&mut self.mem, d, soff + i, len, va);
+            ops::set_bits(&mut self.mem, d + nd, soff + i, len, xa);
+            i += len;
+        }
+    }
+
+    /// d = a reference to the bits of target `t` (`Instr::SigRef`).
+    pub(super) fn sig_ref(&mut self, d: u32, t: &Target) {
+        let h = match self.resolve(t) {
+            Some((sig, res, sw)) => self.alloc_obj(HObj { sig: Some((sig, res, sw)), ..Default::default() }),
+            None => {
+                let w = match *t {
+                    Target::Part { w, .. } | Target::DynPart { w, .. } | Target::ElemPart { w, .. } | Target::ElemDynPart { w, .. } => w,
+                    Target::Whole { sig } | Target::Elem { sig, .. } | Target::ElemK { sig, .. } => self.sigs[sig as usize].width,
+                };
+                let mut data = vec![0; 2 * nw(w)];
+                ops::set_x(&mut data, 0, w);
+                self.alloc_obj(HObj { data, ..Default::default() })
+            }
+        };
+        self.put_handle(d, h);
+    }
+
     /// A run-time warning of a queue operation.
     pub(super) fn hwarn(&mut self, at: u32, msg: String) {
         if self.fileline {
@@ -530,6 +570,17 @@ impl Sim {
             v
         };
         let elem = |m: &[u64], s: u32| -> Vec<u64> { m[s as usize..s as usize + n].to_vec() };
+        // a reference to bits of a signal: those bits (a write: a blocking store)
+        let sig = if matches!(op, HeapOp::Get | HeapOp::Set) { self.hobj(a).and_then(|o| o.sig) } else { None };
+        if let Some((s, res, sw)) = sig {
+            if op == HeapOp::Get {
+                self.res_read(s, res, sw, d);
+            } else {
+                let v = self.mem[c as usize..c as usize + n].to_vec();
+                self.apply(s, res, &v, sw);
+            }
+            return;
+        }
         // a reference to an element of another array: that element
         let link = if matches!(op, HeapOp::Get | HeapOp::Set) { self.hobj(a).and_then(|o| o.link) } else { None };
         if let Some((ai, ei)) = link {
@@ -539,6 +590,12 @@ impl Sim {
                 self.mem[d as usize..d as usize + n].copy_from_slice(&v);
             } else if let Some(x) = arr.get_mut(ei * n..(ei + 1) * n) {
                 x.copy_from_slice(&self.mem[c as usize..c as usize + n]);
+                // (the array variable changed: its waiters wake)
+                if let Some(home) = self.hobj(a).and_then(|o| o.home) {
+                    let r = self.sigs[home as usize];
+                    let cur = if r.depth == 0 { lsb_code(&self.mem, r.slot, r.width) } else { 0 };
+                    self.notify(home, cur);
+                }
             }
             return;
         }
@@ -617,7 +674,17 @@ impl Sim {
             HeapOp::Ref => {
                 let i = int(&self.mem, b);
                 let len = self.harr(a).len() / n;
+                // a reference given on (`a` is one, its element 0): the same element
+                let same = self.hobj(a).filter(|o| (o.link.is_some() || o.sig.is_some()) && i == Some(0)).map(|o| (o.link, o.sig, o.home));
                 let h = match i {
+                    _ if same.is_some() => {
+                        let (link, sig, home) = same.unwrap();
+                        let r = self.alloc_obj(HObj { link, sig, home, ..Default::default() });
+                        if let Some((ai, _)) = link {
+                            self.heap[ai].as_mut().unwrap().refs.push(r as usize - 1);
+                        }
+                        r
+                    }
                     Some(i) if i >= 0 && (i as usize) < len => {
                         let ai = self.mem[a as usize] as usize - 1;
                         let r = self.alloc_obj(HObj { link: Some((ai, i as usize)), ..Default::default() });
@@ -632,6 +699,12 @@ impl Sim {
                 let len = self.harr(a).len() / n;
                 self.ref_edit(a, n, 0, len, 0);
                 let h = self.mem[a as usize];
+                // (a reference: no longer one of its array's)
+                if let Some((ai, _)) = self.hobj(a).and_then(|o| o.link) {
+                    if let Some(arr) = self.heap[ai].as_mut() {
+                        arr.refs.retain(|&r| r != h as usize - 1);
+                    }
+                }
                 if h != 0 && self.mem[a as usize + 1] == 0 {
                     if let Some(o) = self.heap.get_mut(h as usize - 1) {
                         if o.take().is_some() {

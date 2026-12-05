@@ -539,6 +539,16 @@ pub(crate) struct Subr<'a> {
     pub(crate) units: HashMap<(usize, String), u32>,
     /// per function: whether its body can be a shared subroutine
     pub(crate) unit_ok: HashMap<(*const SubroutineDecl, usize), bool>,
+    /// the `ref` formals of shared subroutines that are references (`unit.rs`): per unit
+    /// key, (port index, the variable holding the reference)
+    pub(crate) unit_refs: HashMap<(usize, String), Vec<(usize, u32)>>,
+    /// the variables of `unit_refs`
+    pub(crate) unit_ref_vars: HashSet<u32>,
+    /// a body being compiled as a unit waits on a reference of `unit_ref_vars` or writes
+    /// one with a nonblocking assignment: it is compiled again with copied `ref` arguments
+    pub(crate) unit_ref_bad: std::cell::Cell<bool>,
+    /// the units whose `ref` formals are copied (`unit_ref_bad`)
+    pub(crate) unit_no_refs: HashSet<(usize, String)>,
     /// the result types of functions by declaring scope (`Compiler::ret_ty`)
     pub(crate) ret_tys: HashMap<(*const SubroutineDecl, usize), Option<std::rc::Rc<crate::resolve::DeclTy>>>,
     /// no shared subroutines are made (compiling code that is dropped again)

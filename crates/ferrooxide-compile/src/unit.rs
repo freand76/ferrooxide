@@ -80,7 +80,9 @@ impl<'a> Compiler<'a> {
         self.subr.proc_base.push(self.subr.inline_stack.len());
         let (start, holes, procs) = (self.prog.mem.len() as u32, self.subr.static_mem.len(), self.prog.procs.len());
         let mut lo = start;
+        let outer_bad = self.subr.unit_ref_bad.replace(false);
         let r = self.unit_body(f, key, &mut lo);
+        let bad = self.subr.unit_ref_bad.replace(outer_bad);
         self.subr.proc_base.pop();
         let st = self.pop_pb();
         self.file = saved_file;
@@ -89,15 +91,22 @@ impl<'a> Compiler<'a> {
         self.code.forks = forks;
         self.code.open_blocks = blocks;
         self.code.scratch_top = scratch;
+        // (a reference the body waits on: compiled again with copies)
+        let again = bad && r.is_ok() && self.subr.unit_refs.contains_key(key);
         match r {
-            Ok(true) if !st.bad => {}
+            Ok(true) if !st.bad && !again => {}
             r => {
                 self.subr.units.remove(key);
+                self.subr.unit_refs.remove(key);
                 // (the fork branches it made are never started: the calls are compiled as
                 // before, with branches of their own)
                 for pd in &mut self.prog.procs[procs..] {
                     pd.code = vec![Instr::Halt];
                     pd.frame.clear();
+                }
+                if again {
+                    self.subr.unit_no_refs.insert(key.clone());
+                    return self.compile_unit(f, key);
                 }
                 if r.is_ok() {
                     self.subr.unit_ok.insert((f as *const SubroutineDecl, key.0), false);
@@ -151,6 +160,23 @@ impl<'a> Compiler<'a> {
         if !heap_out.is_empty() && !f.automatic {
             return Ok(false);
         }
+        // `ref` formals of bits: references made by the caller (IEEE 1800-2017 13.5.2), the
+        // formal's name standing for their element
+        let refs = if self.subr.unit_no_refs.contains(key) { Vec::new() } else { self.unit_ref_vars(f, key, fscope, &ports) };
+        let f: &'a SubroutineDecl = if refs.is_empty() {
+            f
+        } else {
+            let mut binds = HashMap::new();
+            for &(i, r) in &refs {
+                let pname = self.port_name(ports[i].1);
+                let k = format!("$refu:{pname}");
+                self.scopes[fscope].syms.insert(k.clone(), Sym::Sig(r));
+                let zero: Expr = ExprKind::Num(ferrooxide_front::ast::dec(0)).into();
+                binds.insert(pname, ExprKind::Index(Box::new(ExprKind::Ident(k).into()), Box::new(zero)).into());
+            }
+            self.subr.unit_refs.insert(key.clone(), refs.clone());
+            Box::leak(Box::new(crate::this::bind_refs(f, &binds)))
+        };
         self.subr.inline_stack.push((key.0, f.name.clone(), key.clone()));
         self.code.pb.last_mut().unwrap().rets.push((ret, Vec::new()));
         let level = self.code.pb.len();
@@ -174,8 +200,8 @@ impl<'a> Compiler<'a> {
             let s = self.sig(r);
             srcs.push((s.slot, 2 * rt::nw(s.width) as u32));
         }
-        for &(dir, ps) in &ports {
-            if dir == Dir::Output || dir == Dir::Inout {
+        for (i, &(dir, ps)) in ports.iter().enumerate() {
+            if (dir == Dir::Output || dir == Dir::Inout) && !refs.iter().any(|r| r.0 == i) {
                 let s = self.sig(ps);
                 srcs.push((s.slot, 2 * rt::nw(s.width) as u32));
             }
@@ -184,6 +210,26 @@ impl<'a> Compiler<'a> {
         // (subroutines of the unit itself: calls that are not shared)
         self.finish_subs()?;
         Ok(true)
+    }
+
+    /// The `ref` formals of `f` (unit `key`, its scope `fscope`) that are references: those of
+    /// a plain bits type, each with a variable of the frame holding the reference (an array
+    /// of one element, `HeapOp::Ref` / `Instr::SigRef`): (port index, variable).
+    fn unit_ref_vars(&mut self, f: &SubroutineDecl, key: &(usize, String), fscope: usize, ports: &[(Dir, u32)]) -> Vec<(usize, u32)> {
+        let mut out = Vec::new();
+        for (i, &(_, ps)) in ports.iter().enumerate() {
+            let pname = self.port_name(ps);
+            if !f.refs.contains(&pname) {
+                continue;
+            }
+            let Some(elem) = self.ref_elem(ps) else { continue };
+            let path = format!("{}.{}.$refu:{pname}", self.scopes[key.0].name, f.name);
+            let r = self.new_dyn_kind(path, &format!("$refu:{pname}"), elem, crate::types::DynKind::Darray, fscope);
+            self.sigs.automatic.insert(r);
+            self.subr.unit_ref_vars.insert(r);
+            out.push((i, r));
+        }
+        out
     }
 
     /// Compile the statements of a shared subroutine's body (`ret`: its result, `this_sig`: its

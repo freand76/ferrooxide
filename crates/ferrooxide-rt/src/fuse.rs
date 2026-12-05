@@ -184,6 +184,27 @@ pub fn fuse(prog: &mut Program) -> usize {
             }
         }
     }
+    // (a reference to a signal: another writer, whichever process writes through it)
+    for code in prog.procs.iter().map(|pd| &pd.code).chain(prog.units.iter().map(|ud| &ud.code)) {
+        for ins in code {
+            if let Instr::SigRef { t, .. } = ins {
+                let sig = match *t {
+                    Target::Whole { sig }
+                    | Target::Part { sig, .. }
+                    | Target::DynPart { sig, .. }
+                    | Target::Elem { sig, .. }
+                    | Target::ElemK { sig, .. }
+                    | Target::ElemPart { sig, .. }
+                    | Target::ElemDynPart { sig, .. } => sig,
+                };
+                let sig = prog.signals[sig as usize].alias_of.map(|a| a.0).unwrap_or(sig);
+                let w = writers.entry(sig).or_default();
+                if !w.contains(&u32::MAX) {
+                    w.push(u32::MAX);
+                }
+            }
+        }
+    }
     let sole_writer = |a: usize| writes[a].iter().all(|s| writers[s].len() == 1);
     let mut uf: Vec<u32> = (0..n as u32).collect();
     for a in 0..n {

@@ -1495,6 +1495,11 @@ struct HObj {
     refs: Vec<usize>,
     /// a reference: the array object and the element it refers to (None: it has its own)
     link: Option<(usize, usize)>,
+    /// a reference to bits of a signal (`Instr::SigRef`): the signal, the bits, their width
+    sig: Option<(u32, Res, u32)>,
+    /// a reference to an array element: the array variable a write through it changes
+    /// (`Instr::RefHome`)
+    home: Option<u32>,
 }
 
 /// An event object (`Instr::Ev`).

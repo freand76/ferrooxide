@@ -1038,8 +1038,19 @@ impl<'a> Compiler<'a> {
         if args.len() > ports.len() {
             return self.err(format!("too many arguments to '{}'", f.name));
         }
+        // `ref` formals that are references (`unit_refs`): how each actual is passed
+        let urefs = unit.and_then(|_| self.subr.unit_refs.get(&key).cloned()).unwrap_or_default();
+        let mut passed: Vec<(usize, u32, UnitRef)> = Vec::new();
+        for &(i, r) in &urefs {
+            let Some(a) = args.get(i).filter(|_| dflt.get(i) != Some(&true)) else {
+                return self.err(format!("a default for ref argument '{}' of '{}' is not supported", self.port_name(ports[i].1), f.name));
+            };
+            let how = self.unit_ref_kind(a, ports[i].1, sid)?;
+            passed.push((i, r, how));
+        }
         if !f.refs.is_empty() {
-            self.check_ref_args(f, fscope, &ports, args, &[], sid)?;
+            let bound: Vec<(usize, String, RefBind)> = passed.iter().filter(|p| !matches!(p.2, UnitRef::Copy)).map(|p| (p.0, String::new(), RefBind::Sel)).collect();
+            self.check_ref_args(f, fscope, &ports, args, &bound, sid)?;
         }
         if let Some(r) = ret {
             if self.sig(r).depth > 0 {
@@ -1065,8 +1076,44 @@ impl<'a> Compiler<'a> {
             self.emit(Instr::Copy { d: k, s: h, w: 64 });
             vals.push((t, k));
         }
+        // the references, made now (13.5.2: of what the actual names at the call)
+        let mut ref_vals: Vec<(u32, u32)> = Vec::new();
+        for (i, r, how) in &passed {
+            let (a, ps) = (&args[*i], ports[*i].1);
+            let elem = self.ref_elem(ps).unwrap();
+            // (it lives across the call, which may wait)
+            let k = self.ptmp(64);
+            match how {
+                UnitRef::Heap => {
+                    let ExprKind::Index(arr, ix) = &a.kind else { unreachable!("unit_ref_kind") };
+                    self.elem_ref(arr, ix, k, sid)?;
+                    if let Ok(Some(Base::Sig(home))) = self.resolve_base(arr, sid) {
+                        let home = self.redir(home);
+                        if !self.subr.unit_ref_vars.contains(&home) {
+                            self.emit(Instr::RefHome { d: k, sig: home });
+                        }
+                    }
+                }
+                UnitRef::Sig(t) => {
+                    self.emit(Instr::SigRef { d: k, t: *t });
+                }
+                UnitRef::Copy => {
+                    // (an element of its own, holding the actual's value: copied in and out)
+                    let one = self.const_slot(&Const::from_i64(1, 32, true));
+                    self.heap_op(rt::HeapOp::New, k, NONE, one, NONE, elem);
+                    let pl = self.layout(ps);
+                    let v = self.value_for(a, sid, elem.w, elem.ty(), pl.as_deref())?;
+                    let zero = self.const_slot(&Const::zero(32));
+                    self.heap_op(rt::HeapOp::Set, NONE, k, zero, v, elem);
+                }
+            }
+            ref_vals.push((*r, k));
+        }
         for (i, a) in args.iter().enumerate() {
             let (dir, ps) = ports[i];
+            if passed.iter().any(|p| p.0 == i) {
+                continue;
+            }
             if self.sig(ps).depth > 0 {
                 if dir != Dir::Input {
                     return self.err(format!("an array output or result of '{}', called as a subroutine (recursive or nested deeply), is not supported", f.name));
@@ -1113,7 +1160,7 @@ impl<'a> Compiler<'a> {
                 self.array_arg(ps, fscope, a, sid, true)?;
             }
         }
-        for (ps, k) in vals {
+        for (ps, k) in vals.into_iter().chain(ref_vals.iter().copied()) {
             self.emit(Instr::Store { t: Target::Whole { sig: ps }, s: k, mode: rt::StoreMode::Blocking });
         }
         self.default_args(args, dflt, &ports, fscope)?;
@@ -1124,7 +1171,7 @@ impl<'a> Compiler<'a> {
         }
         for (i, a) in args.iter().enumerate() {
             let (dir, ps) = ports[i];
-            if dir == Dir::Output || dir == Dir::Inout {
+            if (dir == Dir::Output || dir == Dir::Inout) && !passed.iter().any(|p| p.0 == i) {
                 let _ = a;
                 outs.push((ps, self.sig(ps).width));
             }
@@ -1137,11 +1184,22 @@ impl<'a> Compiler<'a> {
             self.subr.subs[si].saves.push(save);
             self.subr.subs[si].calls.push(call);
         }
+        // the references: an element of its own back to its actual; then gone
+        for (p, &(_, h)) in passed.iter().zip(&ref_vals) {
+            let elem = self.ref_elem(ports[p.0].1).unwrap();
+            if let UnitRef::Copy = p.2 {
+                let v = self.tmp(elem.w);
+                let zero = self.const_slot(&Const::zero(32));
+                self.heap_op(rt::HeapOp::Get, v, h, zero, NONE, elem);
+                self.store_value(&stmt::Lhs::Expr(&args[p.0], sid), v, elem.w, rt::StoreMode::Blocking)?;
+            }
+            self.heap_op(rt::HeapOp::Free, NONE, h, NONE, NONE, elem);
+        }
         // outputs to the caller's arguments
         let mut k = if ret.is_some() { 1 } else { 0 };
         for (i, a) in args.iter().enumerate() {
             let (dir, ps) = ports[i];
-            if dir == Dir::Output || dir == Dir::Inout {
+            if (dir == Dir::Output || dir == Dir::Inout) && !passed.iter().any(|p| p.0 == i) {
                 self.check_enum_arg(ps, a, sid, false)?;
                 let w = self.sig(ps).width;
                 self.store_value(&stmt::Lhs::Expr(a, sid), dsts[k], w, rt::StoreMode::Blocking)?;
@@ -1154,6 +1212,61 @@ impl<'a> Compiler<'a> {
                 (Some(dsts[0]), i.width, i.signed)
             }
             None => (None, 0, false),
+        })
+    }
+
+    /// The name of port variable `ps` (its last path part).
+    pub(crate) fn port_name(&self, ps: u32) -> String {
+        self.sig(ps).name.rsplit('.').next().unwrap_or_default().to_string()
+    }
+
+    /// The element type of the reference a shared subroutine's `ref` formal `ps` holds
+    /// (`unit_ref_vars`): None unless the formal is a variable of a plain bits type.
+    pub(crate) fn ref_elem(&self, ps: u32) -> Option<Elem> {
+        let p = self.sig(ps);
+        if p.depth > 0 || p.event || p.kind == SigKind::Wire || self.sig_type(ps) != Type::vec(p.width, p.signed) {
+            return None;
+        }
+        if !self.layout(ps).is_none_or(|l| l.fields.is_none() && l.enum_names.is_none()) {
+            return None;
+        }
+        Some(Elem { w: p.width, signed: p.signed, leaf: Leaf::Bits, two_state: self.sigs.two_state.contains(&ps), class: NONE, nested: NONE })
+    }
+
+    /// How actual `a` (scope `sid`) is passed to `ref` formal `ps` of a shared subroutine,
+    /// which holds a reference: to an element of a queue or dynamic array, to the bits of a
+    /// variable of the formal's type or a select of one, or to an element of its own that
+    /// is copied in and out (any other actual; an automatic variable of a shared
+    /// subroutine, whose frame a recursive call swaps).
+    fn unit_ref_kind(&mut self, a: &Expr, ps: u32, sid: usize) -> R<UnitRef> {
+        if self.ref_heap_ok(a, ps, sid)?.is_some() {
+            return Ok(UnitRef::Heap);
+        }
+        let mut root = a;
+        while let ExprKind::Index(b, _) | ExprKind::Range(b, ..) | ExprKind::IndexedRange(b, ..) | ExprKind::Member(b, _) = &root.kind {
+            root = b;
+        }
+        let Ok(Some(Base::Sig(s))) = self.resolve_base(root, sid) else { return Ok(UnitRef::Copy) };
+        let s = self.redir(s);
+        if self.sigs.automatic.contains(&s) && self.code.pb.last().is_some_and(|p| p.unit) {
+            return Ok(UnitRef::Copy);
+        }
+        let ok = if std::ptr::eq(root, a) {
+            let (x, p) = (self.sig(s), self.sig(ps));
+            let same = x.kind != SigKind::Wire && x.depth == 0 && !x.event && x.width == p.width && x.signed == p.signed;
+            let plain = self.layout(s).is_none_or(|l| l.fields.is_none() && l.enum_names.is_none());
+            same && plain && self.sigs.two_state.contains(&s) == self.sigs.two_state.contains(&ps) && self.sig_type(s) == self.sig_type(ps)
+        } else {
+            self.ref_select_ok(a, ps, sid)?
+        };
+        if !ok {
+            return Ok(UnitRef::Copy);
+        }
+        let mut ts = Vec::new();
+        self.targets(a, sid, &mut ts)?;
+        Ok(match ts[..] {
+            [(Some(t), w)] if w == self.sig(ps).width => UnitRef::Sig(t),
+            _ => UnitRef::Copy,
         })
     }
 
@@ -1283,6 +1396,16 @@ fn may_wait(st: &Stmt) -> bool {
         Stmt::While { body, .. } | Stmt::DoWhile { body, .. } | Stmt::Repeat { body, .. } | Stmt::Forever { body, .. } | Stmt::Foreach { body, .. } => may_wait(body),
         _ => false,
     }
+}
+
+/// How an actual is passed to a `ref` formal of a shared subroutine (`unit_ref_kind`).
+enum UnitRef {
+    /// a reference to an element of a queue or dynamic array variable (`HeapOp::Ref`)
+    Heap,
+    /// a reference to the bits of this target (`Instr::SigRef`)
+    Sig(Target),
+    /// an element of its own, copied in and out
+    Copy,
 }
 
 /// What a `ref` formal of an inlined call names (`ref_bindings`).

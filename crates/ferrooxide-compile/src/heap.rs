@@ -219,7 +219,7 @@ impl<'a> Compiler<'a> {
     }
 
     /// A heap operation on an array that is no variable's (a new or copied one).
-    fn heap_op(&mut self, op: HeapOp, d: u32, a: u32, b: u32, c: u32, elem: Elem) {
+    pub(crate) fn heap_op(&mut self, op: HeapOp, d: u32, a: u32, b: u32, c: u32, elem: Elem) {
         self.heap_op_t(op, d, a, b, c, elem, DynKind::Darray);
     }
 

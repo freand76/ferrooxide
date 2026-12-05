@@ -1216,6 +1216,13 @@ impl Sim {
                     self.notify(*sig, old.unwrap_or(cur));
                 }
                 Instr::Kick { sig } => self.kick(*sig),
+                Instr::SigRef { d, t } => self.sig_ref(*d, t),
+                Instr::RefHome { d, sig } => {
+                    let h = self.mem[*d as usize];
+                    if let Some(o) = self.heap.get_mut((h as usize).wrapping_sub(1)).and_then(Option::as_mut) {
+                        o.home = Some(*sig);
+                    }
+                }
                 Instr::SaveFrame { ranges } => {
                     // a runaway recursion stops the simulation instead of exhausting memory
                     let depth = self.frames.get(&p).map_or(0, |v| v.len());

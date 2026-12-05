@@ -44,7 +44,7 @@ impl<'a> Compiler<'a> {
     }
 
     /// Store targets of an lvalue, msb-first, with widths.
-    fn targets(&mut self, e: &Expr, sid: usize, out: &mut Vec<(Option<Target>, u32)>) -> R<()> {
+    pub(crate) fn targets(&mut self, e: &Expr, sid: usize, out: &mut Vec<(Option<Target>, u32)>) -> R<()> {
         if self.sigs.has_structs && matches!(&e.kind, ExprKind::Index(..) | ExprKind::Range(..) | ExprKind::IndexedRange(..) | ExprKind::Member(..)) {
             if let Some(Ok(w)) = self.struct_walk(e, sid, true) {
                 // (IEEE 1800-2017 7.3.2)
@@ -244,6 +244,18 @@ impl<'a> Compiler<'a> {
 
     /// Store a value (slot, width) into an lvalue.
     pub(crate) fn store_value(&mut self, lhs: &Lhs, mut slot: u32, w: u32, mode: StoreMode) -> R<()> {
+        // (a nonblocking write through a reference of a shared subroutine: see `unit_ref_bad`)
+        if let (Lhs::Expr(e, s), false) = (lhs, mode == StoreMode::Blocking || self.subr.unit_ref_vars.is_empty()) {
+            let mut base = *e;
+            while let ExprKind::Index(b, _) | ExprKind::Range(b, ..) | ExprKind::IndexedRange(b, ..) | ExprKind::Member(b, _) = &base.kind {
+                base = b;
+            }
+            if let ExprKind::Ident(n) = &base.kind {
+                if matches!(self.lookup(n, *s), Some(Sym::Sig(r)) if self.subr.unit_ref_vars.contains(&r)) {
+                    self.subr.unit_ref_bad.set(true);
+                }
+            }
+        }
         // a 2-state member of a 4-state unpacked struct (`s.i = x`): x and z bits become 0
         if let Lhs::Expr(e @ Expr { kind: ExprKind::Member(..) | ExprKind::Index(..), .. }, s) = lhs {
             if !self.sigs.two_state_parts.is_empty() && matches!(self.struct_walk(e, *s, true), Some(Ok(crate::types::Walk { ty: Some(ref t), .. })) if t.two_state && t.leaf == crate::types::Leaf::Bits && t.class.is_none()) {
@@ -1933,7 +1945,9 @@ impl<'a> Compiler<'a> {
         }
         // (a property through an automatic handle is in the object, not in the variable)
         let s = v.into_iter().find(|&s| self.sigs.automatic.contains(&s) && !(member && matches!(self.sig_type(s), Type::Class(_))))?;
-        Some(self.sig(s).name.rsplit('.').next().unwrap_or_default().to_string())
+        // (a reference of a shared subroutine: the formal's name)
+        let n = self.sig(s).name.rsplit('.').next().unwrap_or_default();
+        Some(n.strip_prefix("$refu:").unwrap_or(n).to_string())
     }
 
     /// Compile a system task call.

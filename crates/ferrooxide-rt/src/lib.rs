@@ -307,8 +307,8 @@ pub fn instr_sigs_mut(ins: &mut Instr, f: &mut impl FnMut(&mut u32)) {
         }
     }
     match ins {
-        Instr::Store { t, .. } | Instr::Unforce { t } => target(t, f),
-        Instr::ArrRead { sig, .. } | Instr::Kick { sig } | Instr::Touch { sig, .. } => f(sig),
+        Instr::Store { t, .. } | Instr::Unforce { t } | Instr::SigRef { t, .. } => target(t, f),
+        Instr::ArrRead { sig, .. } | Instr::Kick { sig } | Instr::Touch { sig, .. } | Instr::RefHome { sig, .. } => f(sig),
         Instr::SysF { f: SysFn::RandomSeed(sig) | SysFn::UrandomSeed(sig) | SysFn::Dist { seed: sig, .. }, .. } => f(sig),
         Instr::Sys(t) => match &mut **t {
             SysTask::ReadMem { sig, .. } | SysTask::WriteMem { sig, .. } => f(sig),
@@ -388,6 +388,16 @@ pub fn instr_slots(ins: &Instr) -> Vec<u32> {
         Instr::Proc { d, a, .. } => [*d, *a].into_iter().filter(|&x| x != NONE).collect(),
         Instr::Assert(AssertOp::Tick { leaves, pass, fail, start, .. }) => [*leaves, *pass, *fail, *start].into_iter().filter(|&x| x != NONE).collect(),
         Instr::Assert(_) => vec![],
+        Instr::RefHome { d, .. } => vec![*d],
+        Instr::SigRef { d, t } => {
+            let mut v = vec![*d];
+            match t {
+                Target::DynPart { ix, .. } | Target::Elem { ix, .. } | Target::ElemPart { ix, .. } => v.push(ix.slot),
+                Target::ElemDynPart { ix, bix, .. } => v.extend([ix.slot, bix.slot]),
+                _ => {}
+            }
+            v
+        }
         Instr::Unforce { t } => match t {
             Target::DynPart { ix, .. } | Target::Elem { ix, .. } | Target::ElemPart { ix, .. } => vec![ix.slot],
             Target::ElemDynPart { ix, bix, .. } => vec![ix.slot, bix.slot],
@@ -1770,6 +1780,24 @@ pub enum Instr {
         sig: u32,
         /// (see above)
         old: Option<u8>,
+    },
+    /// d (64 bits) = a reference to the bits of target `t` (as resolved now: its indexes are
+    /// read once): an array of one element (`HeapOp::Get`/`Set` with index 0, `w` = the
+    /// target's width) whose element is those bits; a write through it is a blocking store
+    /// (IEEE 1800-2017 13.5.2). Outside the signal: an element of its own, x
+    SigRef {
+        /// the reference
+        d: u32,
+        /// the bits referred to
+        t: Target,
+    },
+    /// a write through the reference to an array element in slot `d` (`HeapOp::Ref`) also
+    /// changes `sig`, the array variable: its waiters wake
+    RefHome {
+        /// the reference
+        d: u32,
+        /// the array variable
+        sig: u32,
     },
     /// release / deassign: the bits of the target are no longer forced
     Unforce {
