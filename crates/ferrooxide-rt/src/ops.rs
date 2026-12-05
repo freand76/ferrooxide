@@ -806,7 +806,8 @@ pub fn pow(m: &mut [u64], d: usize, a: usize, b: usize, w: u32, bw: u32, signed:
     }
     let n = nw(w);
     let base: Vec<u64> = m[a..a + n].to_vec();
-    let e_neg = signed && bw <= 64 && sext(m[b], bw) < 0;
+    // (an exponent of any width: its sign bit, then all its words)
+    let e_neg = signed && (m[b + ((bw - 1) / 64) as usize] >> ((bw - 1) % 64)) & 1 == 1;
     let mk = tmask(w);
     if e_neg {
         // a ** negative: 1 if a == 1, -1 if a == -1 (alternating), 0 otherwise, X if a == 0
@@ -835,19 +836,31 @@ pub fn pow(m: &mut [u64], d: usize, a: usize, b: usize, w: u32, bw: u32, signed:
         store_plane(m, d, w, &r, &[]);
         return;
     }
-    let mut e = m[b];
+    let ew: Vec<u64> = m[b..b + nw(bw)].to_vec();
     let mut result = vec![0u64; n];
     result[0] = 1;
     let mut bb = base;
-    while e > 0 {
-        if e & 1 == 1 {
+    let top = ew.iter().rposition(|&x| x != 0).map_or(0, |k| 64 * k as u32 + 64 - ew[k].leading_zeros());
+    for i in 0..top {
+        if (ew[(i / 64) as usize] >> (i % 64)) & 1 == 1 {
             result = w_mul(&result, &bb);
         }
+        // (a base whose powers are 0 at this width stays 0)
+        if w_is_zero(&bb) {
+            if !w_is_zero(&result) && ew_rest_nonzero(&ew, i + 1) {
+                result = vec![0u64; n];
+            }
+            break;
+        }
         bb = w_mul(&bb, &bb);
-        e >>= 1;
     }
     let _ = mk;
     store_plane(m, d, w, &result, &[]);
+}
+
+/// Whether exponent `ew` has a 1 bit at or above bit `from`.
+fn ew_rest_nonzero(ew: &[u64], from: u32) -> bool {
+    (from..64 * ew.len() as u32).any(|i| (ew[(i / 64) as usize] >> (i % 64)) & 1 == 1)
 }
 
 /// `Instr::Mux`: d = c ? t : f; an unknown c merges t and f (bits that differ are x).

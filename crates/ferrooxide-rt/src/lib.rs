@@ -821,7 +821,8 @@ pub enum FmtArg {
         s: u32,
     },
     /// a real value (f64 bits); without a format `%#g`, or with `fixed` decimals (a bare
-    /// `$realtime`: the digits of the module's time precision below its unit, as the reference)
+    /// `$realtime`: the digits of the module's time precision below its unit; 21.2.1.3 leaves
+    /// the default format open)
     Real {
         /// slot of the value
         s: u32,
@@ -2035,7 +2036,8 @@ pub enum ObjOp {
 pub struct HeapTy {
     /// the element type
     pub elem: ElemKind,
-    /// a queue (its operations warn about indexes outside it, as the reference does)
+    /// a queue (its operations warn about indexes outside it: 7.10.1 makes them no-ops, the
+    /// warning says so)
     pub queue: bool,
     /// the most elements a bounded queue (`[$:N]`, N + 1) holds; 0: unbounded
     pub bound: u32,

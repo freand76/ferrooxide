@@ -84,10 +84,11 @@ impl Sim {
     /// until nothing is left in them.
     pub(super) fn timestep(&mut self) {
         loop {
-            // Combinational processes settle before the next active process runs: continuous
-            // assignments propagate "immediately", as with Icarus's FIFO order in the common
-            // `data = x; clk = 1;` testbench race, and at time 0 every combinational process
-            // reaches its first wait before initial blocks change its inputs.
+            // Combinational processes settle before the next active process runs (4.7 leaves
+            // the order of active events open): continuous assignments propagate
+            // "immediately", which decides the common `data = x; clk = 1;` testbench race in
+            // the expected way, and at time 0 every combinational process reaches its first
+            // wait before initial blocks change its inputs.
             let front = self.active.front().map(|a| a.1).unwrap_or(u64::MAX);
             if self.comb_seq < front {
                 if self.settle() {
@@ -108,8 +109,8 @@ impl Sim {
                 continue;
             }
             if !self.kicks.is_empty() {
-                // the time-0 run of always_comb blocks: in the reference after the inactive
-                // events the first active pass scheduled
+                // the time-0 run of always_comb blocks (9.2.2.2.2): after the inactive events
+                // the first active pass scheduled
                 for p in std::mem::take(&mut self.kicks) {
                     self.delay(p, 0);
                 }
@@ -457,7 +458,7 @@ impl Sim {
                 self.push_active(p);
             }
             _ => {
-                // newest waiter first (Icarus order)
+                // newest waiter first (4.7: the order is open)
                 let mut buf = std::mem::take(&mut self.wake_buf);
                 buf.sort_unstable_by_key(|w| std::cmp::Reverse(w.0));
                 for &(_, p) in &buf {

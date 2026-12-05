@@ -1536,10 +1536,12 @@ impl<'a> Compiler<'a> {
                 self.store_value(&stmt::Lhs::Expr(&args[1], sid), val, vw, rt::StoreMode::Blocking)?;
             }
             "$fgets" => {
-                let vw = self.type_of(&args[0], sid)?.width();
-                let val = self.tmp(vw);
+                let t = self.type_of(&args[0], sid)?;
+                let vw = t.width();
+                let val = self.tmp(vw.max(64));
                 let src = fd_at(self, 1)?;
-                self.emit(sys(F::Gets { val, w: vw }, src));
+                // (into a string: the whole line, w 0)
+                self.emit(sys(F::Gets { val, w: if t.is_str() { 0 } else { vw } }, src));
                 let jz = self.emit(Instr::Jz { c: d, w: 32, to: 0 });
                 self.store_value(&stmt::Lhs::Expr(&args[0], sid), val, vw, rt::StoreMode::Blocking)?;
                 let h = self.here();

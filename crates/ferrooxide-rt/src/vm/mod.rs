@@ -60,8 +60,8 @@ struct ProcRt {
     pc: u32,
     /// the event control waited on (NONE: not waiting)
     wait: u32,
-    /// when the process started waiting (Hot::wseq): waiters woken together run newest first,
-    /// like Icarus (whose waiting lists are LIFO)
+    /// when the process started waiting (Hot::wseq): waiters woken together run newest first
+    /// (4.7: the order is open; the rule is fixed so runs repeat)
     wseq: u64,
     /// how and when it is started
     class: ProcClass,
@@ -300,8 +300,11 @@ pub struct Sim {
     /// (0 finished, 4 killed), and the processes awaiting one (target, its incarnation,
     /// waiter, the waiter's incarnation)
     proc_handles: bool,
-    /// how each process incarnation ended (see `proc_handles`)
+    /// how each process incarnation that a handle was made for ended (see `proc_handles`)
     proc_ends: HashMap<(u32, u32), u8>,
+    /// process incarnations a handle was made for (`process::self()`) that have not ended:
+    /// only their ends are recorded
+    handed: HashSet<(u32, u32)>,
     /// processes awaiting another one's end (see `proc_handles`)
     awaiters: Vec<(u32, u32, u32, u32)>,
     /// frames of instances that are not resident
@@ -365,7 +368,7 @@ pub struct Sim {
     /// for the next `apply`: the bits that keep their value (instead of the forced ones)
     keep_override: Option<Vec<u64>>,
     /// forced nets: the value their drivers give the forced bits (planes), which a release
-    /// restores at once (as the reference)
+    /// restores at once (10.6.2: a released net takes its drivers' value immediately)
     driven_shadow: HashMap<u32, Vec<u64>>,
     /// per group: run the members last to first next time
     group_rev: Vec<bool>,
@@ -502,8 +505,6 @@ const FRAME_FREE: u32 = NONE - 1;
 /// at most this many fork branch instances run at once: the process table must not move
 /// while JIT code runs (it holds a pointer to its record)
 const MAX_INSTANCES: usize = 1 << 16;
-
-
 
 impl Sim {
     /// A simulator for `prog`: fuses combinational processes, builds the fan-out tables and the
@@ -684,7 +685,7 @@ impl Sim {
                                 | Target::Elem { sig, .. }
                                 | Target::ElemK { sig, .. }
                                 | Target::ElemPart { sig, .. }
-                    | Target::ElemDynPart { sig, .. } => sig,
+                                | Target::ElemDynPart { sig, .. } => sig,
                             };
                             let v = m.entry(sig).or_default();
                             if !v.contains(&(p as u32)) {
@@ -707,6 +708,7 @@ impl Sim {
             any_swap: prog.procs.iter().any(|p| p.capture),
             proc_handles: false,
             proc_ends: HashMap::new(),
+            handed: HashSet::new(),
             awaiters: Vec::new(),
             saved_frames: HashMap::new(),
             binds: HashMap::new(),
@@ -791,7 +793,6 @@ impl Sim {
         sim
     }
 
-    /// Run until no events remain, $finish, or `max_time` is passed.
     /// Run until no events remain, $finish, or `max_time` is passed.
     pub fn run(&mut self, max_time: Option<u64>) {
         self.start();
@@ -900,7 +901,7 @@ impl Sim {
         self.finished = false;
         for p in finals {
             self.exec(p);
-            // `$finish` in a final block: the others do not run (as in the reference)
+            // `$finish` in a final block: the others do not run (9.2.3 leaves it open)
             if self.finished {
                 break;
             }
@@ -1044,9 +1045,7 @@ impl Sim {
             v.flush();
         }
         for f in self.files.values_mut() {
-            if let FileH::W(f) = f {
-                let _ = f.flush();
-            }
+            f.flush();
         }
     }
 
@@ -1118,7 +1117,7 @@ impl Sim {
         self.plusargs = args;
     }
 
-    /// Run-time warnings start with their source location (the reference's `-pfileline=1`).
+    /// Run-time warnings start with their source location (`-pfileline=1`).
     pub fn set_fileline(&mut self, on: bool) {
         self.fileline = on;
     }
@@ -1128,13 +1127,6 @@ impl Sim {
         self.finished
     }
 }
-
-
-
-
-
-
-
 
 /// The value an array element is sorted by (`HeapOp::Order`).
 #[derive(PartialEq, PartialOrd)]
@@ -1146,7 +1138,6 @@ enum SortKey {
     /// a string element
     Str(Rc<[u8]>),
 }
-
 
 /// Evaluate straight-line/branching code without a scheduler (constant expressions and
 /// constant functions at elaboration time). Stores update memory without notifications.
@@ -1195,8 +1186,8 @@ pub fn eval_const(code: &[Instr], mem: &mut [u64], sigs: &[SignalInfo]) -> Resul
                 }
             }
             Instr::Clog2 { d, s, w } => ops::clog2(m, *d as usize, *s as usize, *w),
-                Instr::Ones { d, s, w, mode } => ops::ones(m, *d as usize, *s as usize, *w, *mode),
-                Instr::CountBits { d, s, w, ctl } => ops::count_bits(m, *d as usize, *s as usize, *w, ctl),
+            Instr::Ones { d, s, w, mode } => ops::ones(m, *d as usize, *s as usize, *w, *mode),
+            Instr::CountBits { d, s, w, ctl } => ops::count_bits(m, *d as usize, *s as usize, *w, ctl),
             Instr::IToR { .. }
             | Instr::RToI { .. }
             | Instr::RBin { .. }
@@ -1302,8 +1293,6 @@ pub fn eval_const(code: &[Instr], mem: &mut [u64], sigs: &[SignalInfo]) -> Resul
     Ok(())
 }
 
-
-
 // ---------------------------------------------------------------------------------------------
 // callbacks from JIT-compiled code
 
@@ -1371,7 +1360,6 @@ unsafe extern "C" fn cb_gen(sim: *mut Sim, p: u32, pc: u32) -> u64 {
 
 /// JIT callback: process `p` is delayed by the ticks at slot `s`, continuing at `pc`.
 #[cfg(feature = "jit")]
-#[cfg(feature = "jit")]
 unsafe extern "C" fn cb_delay(sim: *mut Sim, p: u32, s: u32, pc: u32) {
     let sim = &mut *sim;
     let s = s as usize;
@@ -1390,28 +1378,74 @@ unsafe extern "C" fn cb_halt(sim: *mut Sim, p: u32, pc: u32) {
     sim.proc_done(p);
 }
 
-/// Convert a plusarg value for $value$plusargs.
 /// An open file: a writer, or the whole contents of a file opened for reading.
 enum FileH {
     /// a file opened for writing
     W(BufWriter<std::fs::File>),
-    /// a file opened for reading
+    /// a file opened for reading (and for writing with `r+`, `w+`, `a+`)
     R {
-        /// its contents
+        /// its contents (with the writes of a file opened for both)
         data: Vec<u8>,
-        /// the read position
+        /// the read (and write) position
         pos: usize,
         /// a read went past the end
         eof: bool,
+        /// opened for writing too: the file the contents are written back to
+        rw: Option<RwFile>,
     },
 }
 
+/// The file of a file opened for reading and writing; the contents are written back when
+/// they changed (at a flush or close).
+struct RwFile {
+    /// the file
+    file: std::fs::File,
+    /// `a+`: every write goes to the end
+    append: bool,
+    /// written since the last write-back
+    dirty: bool,
+}
 
+impl FileH {
+    /// Write `s` (to a file open for writing; nothing for one open for reading only).
+    fn write_bytes(&mut self, s: &[u8]) {
+        match self {
+            FileH::W(f) => {
+                let _ = f.write_all(s);
+            }
+            FileH::R { data, pos, rw: Some(rw), .. } => {
+                if rw.append {
+                    *pos = data.len();
+                }
+                let end = *pos + s.len();
+                if data.len() < end {
+                    data.resize(end, 0);
+                }
+                data[*pos..end].copy_from_slice(s);
+                *pos = end;
+                rw.dirty = true;
+            }
+            FileH::R { .. } => {}
+        }
+    }
 
-
-
-
-
+    /// Write out what is buffered.
+    fn flush(&mut self) {
+        match self {
+            FileH::W(f) => {
+                let _ = f.flush();
+            }
+            FileH::R { data, rw: Some(rw), .. } if rw.dirty => {
+                use std::io::Seek;
+                rw.dirty = false;
+                let _ = rw.file.set_len(0);
+                let _ = rw.file.rewind();
+                let _ = rw.file.write_all(data);
+            }
+            FileH::R { .. } => {}
+        }
+    }
+}
 
 /// A pending inertial update of a continuous assignment with a delay.
 struct PendingInertial {
@@ -1420,9 +1454,6 @@ struct PendingInertial {
     /// the value it writes
     val: Box<[u64]>,
 }
-
-
-
 
 /// A queue or dynamic array on the heap: its elements' words, `2 * nw(w)` per element; an
 /// associative array: its entries by key.

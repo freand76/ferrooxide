@@ -1,0 +1,4 @@
+WARNING: readmem_warnings.v:9: $readmemh(bad.hex): 'g3' is not a hexadecimal number (read as x).
+WARNING: readmem_warnings.v:9: $readmemh(bad.hex): bad address '@zz' (ignored).
+12 x3 34
+// 0x00000002

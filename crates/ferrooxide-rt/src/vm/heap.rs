@@ -360,7 +360,7 @@ impl Sim {
     }
 
     /// After an element went in at the front or the middle of a full bounded queue: its last
-    /// element goes, with the reference's warning (`what`: the operation).
+    /// element goes (7.10.5), with a warning (`what`: the operation).
     pub(super) fn drop_over_bound(&mut self, a: u32, n: usize, w: u32, t: HeapTy, at: u32, what: &str) {
         let bound = t.bound as usize;
         let len = self.harr(a).len() / n;
@@ -416,7 +416,7 @@ impl Sim {
         self.mem[d as usize + 1] = 0;
     }
 
-    /// A run-time warning of a queue operation (as the reference words it).
+    /// A run-time warning of a queue operation.
     pub(super) fn hwarn(&mut self, at: u32, msg: String) {
         if self.fileline {
             let loc = self.prog.locs.get(at as usize).cloned().unwrap_or_default();
@@ -501,7 +501,7 @@ impl Sim {
                 let len = self.harr(a).len() / n;
                 let fits = matches!(i, Some(i) if i >= 0 && ((i as usize) < len || (i as usize == len && (bound == 0 || len < bound))));
                 if !fits && t.queue {
-                    // (as in the reference, a failed write makes the queue's object)
+                    // (a failed write still makes the queue's object)
                     self.hobj_mut(a);
                 }
                 match i {
@@ -844,7 +844,6 @@ impl Sim {
             }
         }
     }
-
 
     /// The key in slot `b` (None: an unknown integer key).
     pub(super) fn akey(&mut self, b: u32, key: KeyKind) -> Option<AKey> {

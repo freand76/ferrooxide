@@ -167,7 +167,9 @@ impl Sim {
     /// Process `p` (its current incarnation) ended in `state`: its awaiters continue.
     pub(super) fn proc_end(&mut self, p: u32, state: u8) {
         let g = self.procs[p as usize].gen;
-        self.proc_ends.entry((p, g)).or_insert(state);
+        if self.handed.remove(&(p, g)) {
+            self.proc_ends.insert((p, g), state);
+        }
         let mut k = 0;
         while k < self.awaiters.len() {
             let (t, tg, w, wg) = self.awaiters[k];
@@ -200,6 +202,7 @@ impl Sim {
         };
         match op {
             ProcOp::Self_ => {
+                self.handed.insert((p, self.procs[p as usize].gen));
                 self.mem[d] = ((self.procs[p as usize].gen as u64) << 32) | (p as u64 + 1);
                 self.mem[d + 1] = 0;
             }
@@ -295,7 +298,7 @@ impl Sim {
         let no = self.procs[p as usize].forks.wrapping_add(1);
         self.procs[p as usize].forks = no;
         let bind = self.pending_bind.take();
-        // IEEE leaves the order open; Icarus starts the branches last to first
+        // IEEE leaves the order open (9.3.2); the branches start last to first
         for &d in children.iter().rev() {
             // a branch still running from an earlier fork: another instance of it
             let c = if self.procs[d as usize].done {
@@ -461,7 +464,8 @@ impl Sim {
         if p >= self.nprocs && p < self.inst_base {
             // an edge group: run every member (each from its wait), then wait again as a group
             // members run newest waiter first: they re-wait in the order they ran, so the order
-            // alternates from one activation to the next (Icarus's LIFO waiting lists)
+            // alternates from one activation to the next (newest waiter first, as for single
+            // processes)
             let g = (p - self.nprocs) as usize;
             let n = self.groups[g].len();
             let rev = self.group_rev[g];

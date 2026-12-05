@@ -41,8 +41,8 @@ impl Sim {
                             }
                             for k in 1..31 {
                                 if v & (1 << k) != 0 {
-                                    if let Some(FileH::W(f)) = self.files.get_mut(&(1 << k)) {
-                                        let _ = f.write_all(&s);
+                                    if let Some(f) = self.files.get_mut(&(1 << k)) {
+                                        f.write_bytes(&s);
                                     }
                                 }
                             }
@@ -51,8 +51,8 @@ impl Sim {
                         } else if v == 0x8000_0002 {
                             let _ = self.out.flush();
                             let _ = std::io::stderr().write_all(&s);
-                        } else if let Some(FileH::W(f)) = self.files.get_mut(&v) {
-                            let _ = f.write_all(&s);
+                        } else if let Some(f) = self.files.get_mut(&v) {
+                            f.write_bytes(&s);
                         }
                     }
                 }
@@ -234,8 +234,26 @@ impl Sim {
             }
             SysTask::FOpen { d, dw, file, mode } => {
                 let file = self.file_name(file);
-                let opened = if mode.starts_with('r') {
-                    std::fs::read(&file).map(|data| FileH::R { data, pos: 0, eof: false })
+                let opened = if mode.contains('+') {
+                    // reading and writing (IEEE 1800-2017 21.3.1, table 21-6): `r+` an existing
+                    // file, `w+` emptied, `a+` writes at the end
+                    let mut o = std::fs::OpenOptions::new();
+                    o.read(true).write(true);
+                    match mode.as_bytes()[0] {
+                        b'r' => {}
+                        b'w' => {
+                            o.create(true).truncate(true);
+                        }
+                        _ => {
+                            o.create(true);
+                        }
+                    }
+                    o.open(&file).and_then(|f| {
+                        let data = std::fs::read(&file)?;
+                        Ok(FileH::R { data, pos: 0, eof: false, rw: Some(RwFile { file: f, append: mode.starts_with('a'), dirty: false }) })
+                    })
+                } else if mode.starts_with('r') {
+                    std::fs::read(&file).map(|data| FileH::R { data, pos: 0, eof: false, rw: None })
                 } else {
                     let mut o = std::fs::OpenOptions::new();
                     if mode.starts_with('a') {
@@ -277,8 +295,8 @@ impl Sim {
                 // a multichannel descriptor closes every channel in it
                 let fds: Vec<u32> = if v & 0x8000_0000 == 0 { (1..31).map(|k| 1u32 << k).filter(|b| v & b != 0).collect() } else { vec![v] };
                 for fd in fds {
-                    if let Some(FileH::W(mut f)) = self.files.remove(&fd) {
-                        let _ = f.flush();
+                    if let Some(mut f) = self.files.remove(&fd) {
+                        f.flush();
                     }
                 }
             }
@@ -355,7 +373,7 @@ impl Sim {
         if let FileRead::FreadMem { sig, start, count } = kind {
             return self.fread_mem(fd, *sig, *start, *count, loc);
         }
-        let Some(FileH::R { data, pos, eof }) = self.files.get_mut(&fd) else {
+        let Some(FileH::R { data, pos, eof, .. }) = self.files.get_mut(&fd) else {
             self.file_err = 9; // EBADF
             return if matches!(kind, FileRead::Fread { .. }) { 0 } else { -1 };
         };
@@ -386,7 +404,8 @@ impl Sim {
                 0
             }
             FileRead::Gets { val, w } => {
-                let max = (*w / 8) as usize;
+                // (w 0: into a string, the whole line)
+                let max = if *w == 0 { usize::MAX } else { (*w / 8) as usize };
                 let start = *pos;
                 while *pos < data.len() && *pos - start < max {
                     *pos += 1;
@@ -399,8 +418,15 @@ impl Sim {
                     return 0;
                 }
                 let line = data[start..*pos].to_vec();
-                string_to_bits(&mut self.mem, *val as usize, *w, &line);
-                (*pos - start) as i32
+                let n = (*pos - start) as i32;
+                if *w == 0 {
+                    let h = self.intern(&line);
+                    self.mem[*val as usize] = h;
+                    self.mem[*val as usize + 1] = 0;
+                } else {
+                    string_to_bits(&mut self.mem, *val as usize, *w, &line);
+                }
+                n
             }
             FileRead::Fread { val, w } => {
                 let (n, eof) = (data.len(), &mut *eof);
@@ -440,7 +466,7 @@ impl Sim {
                 let (mut p, mut e) = (*pos, *eof);
                 let mut strs = Vec::new();
                 let r = scan(&mut self.mem, &data, &mut p, &mut e, fmt, outs, &mut strs, scope, &mut self.out, &format!("{loc}: $fscanf()"));
-                if let Some(FileH::R { data: d, pos, eof }) = self.files.get_mut(&fd) {
+                if let Some(FileH::R { data: d, pos, eof, .. }) = self.files.get_mut(&fd) {
                     *d = data;
                     *pos = p;
                     *eof = e;
@@ -590,7 +616,7 @@ impl Sim {
         for a in first..=last {
             let base = r.slot as usize + (a - lo) as usize * 2 * n;
             let mut v = self.mem[base..base + 2 * n].to_vec();
-            let Some(FileH::R { data, pos, eof }) = self.files.get_mut(&fd) else { break };
+            let Some(FileH::R { data, pos, eof, .. }) = self.files.get_mut(&fd) else { break };
             let got = fread_bits(&mut v, 0, r.width, &data[(*pos).min(data.len())..]);
             *pos += got;
             if got == 0 {
@@ -617,7 +643,7 @@ impl Sim {
         let text = match std::fs::read_to_string(file) {
             Ok(t) => t,
             Err(_) => {
-                // (as the reference prints it)
+                // (a warning; 21.4 does not say what happens)
                 let name = if hex { "$readmemh" } else { "$readmemb" };
                 let _ = writeln!(self.out, "ERROR: {loc}: {name}: Unable to open {file} for reading.");
                 return;
@@ -659,9 +685,16 @@ impl Sim {
         let step: i64 = if first > last { -1 } else { 1 };
         let past = |a: i64| if step > 0 { a > last } else { a < last };
         let mut addressed = false;
+        // (one warning for bad digits)
+        let mut bad_digit = false;
         for tok in clean.split_whitespace() {
             if let Some(a) = tok.strip_prefix('@') {
-                addr = i64::from_str_radix(a, 16).unwrap_or(addr);
+                match i64::from_str_radix(&a.replace('_', ""), 16) {
+                    Ok(v) => addr = v,
+                    Err(_) => {
+                        let _ = writeln!(self.out, "WARNING: {loc}: {}({file}): bad address '{tok}' (ignored).", if hex { "$readmemh" } else { "$readmemb" });
+                    }
+                }
                 addressed = true;
                 continue;
             }
@@ -681,7 +714,17 @@ impl Sim {
                     let (va, vb) = match ch.to_ascii_lowercase() {
                         'x' => (0xf, 0xf),
                         'z' => (0, 0xf),
-                        c => (c.to_digit(if hex { 16 } else { 2 }).unwrap_or(0) as u64, 0),
+                        c => match c.to_digit(if hex { 16 } else { 2 }) {
+                            Some(d) => (d as u64, 0),
+                            None => {
+                                // (read as x)
+                                if !bad_digit {
+                                    bad_digit = true;
+                                    let _ = writeln!(self.out, "WARNING: {loc}: {}({file}): '{tok}' is not a {} number (read as x).", if hex { "$readmemh" } else { "$readmemb" }, if hex { "hexadecimal" } else { "binary" });
+                                }
+                                (0xf, 0xf)
+                            }
+                        },
                     };
                     for k in 0..bits {
                         let bit = pos + k;
@@ -707,7 +750,7 @@ impl Sim {
     }
 
     /// $writememh/$writememb: one word per line from `start` to `end` (either direction),
-    /// after an address comment, like Icarus.
+    /// after a comment with the first address.
     pub(super) fn writemem(&mut self, hex: bool, file: &str, sig: u32, start: Option<u64>, end: Option<u64>) {
         let r = self.sigs[sig as usize];
         let lo = self.prog.signals[sig as usize].arr_lo;
@@ -715,7 +758,7 @@ impl Sim {
         let from = start.map(|s| s as i64).unwrap_or(lo);
         let to = end.map(|e| e as i64).unwrap_or(hi);
         let n = nw(r.width);
-        let mut out = String::from("// 0x00000000\n");
+        let mut out = format!("// 0x{:08x}\n", from);
         let step = if to >= from { 1 } else { -1 };
         let mut a = from;
         loop {

@@ -1,7 +1,8 @@
 //! VCD waveform writer ($dumpfile / $dumpvars, --vcd/--trace).
 //! Signals are recorded when they change (a dirty list collected by the scheduler) and written at
-//! the end of each time step. As in DigSim's writer: a value is written only when it differs from
-//! the last one written for the signal, and a timestamp only before the first value at that time.
+//! the end of each time step. A value is written only when it differs from the last one written
+//! for the signal, and a timestamp only before the first value at that time (IEEE 1800-2017
+//! 21.7.2: value changes only).
 
 use crate::{nw, Program, SigKind};
 use std::collections::BTreeMap;
@@ -132,7 +133,7 @@ impl Vcd {
         }
         emit(&mut out, &root, prog)?;
         writeln!(out, "$enddefinitions $end")?;
-        // (as Icarus: the parameter block, which is empty here)
+        // (a comment block for parameter values, empty here; 21.7.2 allows comments)
         writeln!(out, "$comment Show the parameter values. $end\n$dumpall\n$end")?;
         let mut last_off = vec![u32::MAX; ids.len()];
         let mut last_buf = Vec::new();
@@ -334,7 +335,8 @@ fn render_vector(line: &mut Vec<u8>, a: &[u64], b: &[u64], w: u32) {
     line.drain(start..k);
 }
 
-/// A real value as the reference writes it (C's %.16g).
+/// A real value as VCD text: C's %.16g (enough digits to read the same f64 back; 21.7.2
+/// leaves the format open).
 fn real_text(v: f64) -> String {
     if v.is_nan() {
         return "NaN".into();

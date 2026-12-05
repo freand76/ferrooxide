@@ -1,7 +1,7 @@
 //! The `$dist_*` and `$urandom` generators (IEEE 1800-2017 20.15, 18.13).
 
-
-/// IEEE 1364-2005 (17.9.3 / annex) `uniform`: the seed is a 32-bit long, as in Icarus.
+/// IEEE 1364-2005 (17.9.3 / annex) `uniform`: the seed is a 32-bit long (the standard's
+/// C code, with `long` taken as 32 bits).
 pub(super) fn uniform(seed: &mut i32, start: f64, end: f64) -> f64 {
     let d = 0.00000011920928955078125f64;
     if *seed == 0 {
@@ -114,7 +114,8 @@ pub(super) fn chi_square(seed: &mut i32, deg_of_free: i32) -> f64 {
     x
 }
 
-/// $urandom / $urandom_range as Icarus computes them: uniform over [start, end + 1).
+/// $urandom / $urandom_range: uniform over [start, end + 1) (18.13.1 and 18.13.2 leave the
+/// generator open; this one uses `uniform` on the seed).
 pub(super) fn urandom(seed: &mut i32, start: u32, end: u32) -> u32 {
     if start >= end {
         return start;

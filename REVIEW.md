@@ -91,29 +91,30 @@ definitions in `lib.rs`.
 
 ### Smaller issues
 
-- `$writememh`/`$writememb` always write the address comment `// 0x00000000`, whatever the
+- Fixed: `$writememh`/`$writememb` always write the address comment `// 0x00000000`, whatever the
   start address (`vm/systask.rs:703`).
-- `$readmemh`/`$readmemb`: a bad digit reads as 0 and a bad `@address` is ignored, without
+- Fixed: `$readmemh`/`$readmemb`: a bad digit reads as 0 and a bad `@address` is ignored, without
   a warning (`vm/systask.rs:669`, `:649`).
-- `$fopen` with `"r+"`/`"w+"`/`"a+"` opens the file in one direction only: `r+` cannot be
-  written, `w+` cannot be read (`vm/systask.rs:222`).
-- `**` uses only the low 64 bits of a wider exponent, and a negative signed exponent wider
+- Fixed: `$fopen` with `"r+"`/`"w+"`/`"a+"` opens the file in one direction only: `r+` cannot be
+  written, `w+` cannot be read (`vm/systask.rs:222`). (Found while fixing it: `$fgets` into a
+  `string` left it empty; fixed too.)
+- Fixed: `**` uses only the low 64 bits of a wider exponent, and a negative signed exponent wider
   than 64 bits is not noticed (`ops.rs:838`, `:809`).
-- `proc_ends` (`vm/mod.rs:304`) gains an entry for every process that ends once any
+- Fixed: `proc_ends` (`vm/mod.rs:304`) gains an entry for every process that ends once any
   `std::process` operation has run, and none is ever removed: it grows without limit in a
   test that forks in a loop.
-- `History::record` can stop in the middle of a time step when the budget runs out, so the
+- Fixed: `History::record` can stop in the middle of a time step when the budget runs out, so the
   last step recorded may be incomplete (`history.rs:84`).
-- `fmt_char` (`%c`) takes x/z bits as their value bit (`fmt.rs:278`); `%s` takes them as
+- Fixed: `fmt_char` (`%c`) takes x/z bits as their value bit (`fmt.rs:278`); `%s` takes them as
   0.
 
 ### Cleanup left by the split into modules (`0939a0a`)
 
-- `vm/mod.rs:794-795`: duplicated doc line `/// Run until no events remain…`.
-- `vm/mod.rs`: `/// Convert a plusarg value for $value$plusargs.` sits above
+- Fixed: `vm/mod.rs:794-795`: duplicated doc line `/// Run until no events remain…`.
+- Fixed: `vm/mod.rs`: `/// Convert a plusarg value for $value$plusargs.` sits above
   `enum FileH`'s own doc line (the function went to `systask.rs`).
-- `vm/mod.rs`: `#[cfg(feature = "jit")]` twice on `cb_delay`.
-- `vm/mod.rs`: runs of up to eight blank lines where code was moved out; misindented lines
+- Fixed: `vm/mod.rs`: `#[cfg(feature = "jit")]` twice on `cb_delay`.
+- Fixed: `vm/mod.rs`: runs of up to eight blank lines where code was moved out; misindented lines
   in `eval_const` (`Ones`, `CountBits`) and in the `writers` map in `Sim::new`.
 
 ### Against the "behaviour from the standard" rule
@@ -124,6 +125,9 @@ behaviour, e.g. `fmt.rs:1` ("compatible with Icarus Verilog output"), `vm/dist.r
 `grep -rn "Icarus\|DigSim\|the reference" crates/ferrooxide-rt/src` lists them. Where IEEE
 leaves the choice open, the comment can say so and give the rule (as CLAUDE.md's
 invariants do).
+
+Fixed: the comments now give the rule, or the standard's clause and that it leaves the choice
+open.
 
 ### Looked at, fine
 

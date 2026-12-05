@@ -1,4 +1,5 @@
-//! $display-style formatting, compatible with Icarus Verilog output.
+//! $display-style formatting (IEEE 1800-2017 21.2); where the standard leaves the text open, the
+//! choices are noted at each format.
 
 use crate::{nw, FmtArg};
 use std::cell::RefCell;
@@ -234,7 +235,7 @@ fn fmt_str(v: &Val) -> Vec<u8> {
         for i in 0..8 {
             let bit = k * 8 + i;
             if bit < v.w {
-                // x/z bits count as 0 (as in Icarus)
+                // x/z bits count as 0 (21.2.1.2 leaves them open)
                 let (a, b) = v.bit(bit);
                 byte |= ((a & !b & 1) as u32) << i;
             }
@@ -247,7 +248,7 @@ fn fmt_str(v: &Val) -> Vec<u8> {
 }
 
 /// %s: one character per byte, NUL (or unknown) bytes as spaces; without padding (%0s) the
-/// leading NUL bytes are dropped. As Icarus does it.
+/// leading NUL bytes are dropped (21.2.1.2 leaves NUL and unknown bytes open).
 fn fmt_disp_str(v: &Val, pad: bool) -> Vec<u8> {
     let mut s = Vec::new();
     let nbytes = v.w.div_ceil(8);
@@ -271,11 +272,12 @@ fn fmt_disp_str(v: &Val, pad: bool) -> Vec<u8> {
     s
 }
 
-/// %c: the low byte (as it is, also above 127).
+/// %c: the low byte (as it is, also above 127); x and z bits as 0, as for %s.
 fn fmt_char(v: &Val) -> Vec<u8> {
     let mut byte = 0u8;
     for i in 0..8.min(v.w) {
-        byte |= (v.bit(i).0 as u8) << i;
+        let (a, b) = v.bit(i);
+        byte |= ((a & !b & 1) as u8) << i;
     }
     vec![byte]
 }
@@ -520,7 +522,7 @@ pub fn format_args(args: &[FmtArg], mem: &[u64], scope: &str, cell: &str, defaul
                         Some(FmtArg::Lit(l)) => l.clone().into_bytes(),
                         _ => Vec::new(),
                     };
-                    // padding to an explicit width (in characters: bytes, as the reference)
+                    // padding to an explicit width (counted in bytes)
                     match explicit_w {
                         Some(wd) if wd > s.len() && !matches!(spec, 'u' | 'z') => {
                             let fill = wd - s.len();

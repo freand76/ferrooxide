@@ -26,7 +26,7 @@ pub struct History {
     index: Vec<SigIndex>,
     /// bytes used by the log and the step table
     pub bytes: usize,
-    /// recording stops when `bytes` reaches this
+    /// recording stops at the first time step starting with `bytes` at this or more
     pub budget: usize,
     /// the budget was reached at this time (later changes are not recorded)
     pub full_at: Option<u64>,
@@ -80,11 +80,13 @@ impl History {
         if nw == 0 || self.full_at.is_some() {
             return;
         }
-        if self.bytes >= self.budget {
-            self.full_at = Some(t);
-            return;
-        }
         if self.steps.last() != Some(&t) {
+            // (the budget is checked at a step's start: a step is recorded whole, so its
+            // last step can exceed the budget by one step's changes)
+            if self.bytes >= self.budget {
+                self.full_at = Some(t);
+                return;
+            }
             self.steps.push(t);
             self.starts.push(self.log.len());
             self.bytes += 16;
@@ -209,5 +211,18 @@ mod tests {
         assert_eq!(v, [3, 4]);
         // 6 bytes per 1-bit change, 16 per step
         assert_eq!(h.bytes, 3 * 16 + 2 * 6 + (4 + 16) + 2 * (4 + 32));
+    }
+
+    #[test]
+    fn budget_ends_at_a_step_boundary() {
+        // the budget runs out in the middle of step 0: the step is still recorded whole
+        let mut h = History::new(&[1, 1, 1], 16 + 6);
+        h.record(0, 0, &[1, 0]);
+        h.record(1, 0, &[1, 0]);
+        h.record(2, 0, &[1, 0]);
+        h.record(0, 3, &[0, 0]);
+        h.prepare(&[0, 1, 2]);
+        assert_eq!((h.count(0), h.count(1), h.count(2)), (1, 1, 1));
+        assert_eq!(h.full_at, Some(3));
     }
 }
