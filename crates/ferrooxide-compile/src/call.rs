@@ -2,7 +2,7 @@
 //! passing, process subroutines for deep calls.
 
 use crate::expr::{has_call, Base};
-use crate::types::Type;
+use crate::types::{Packed, Type};
 use crate::*;
 use ferrooxide_rt::Target;
 
@@ -483,9 +483,12 @@ impl<'a> Compiler<'a> {
         if args.len() > ports.len() {
             return self.err(format!("too many arguments to '{name}'"));
         }
-        // `ref` arguments that are whole variables: the formal names the actual while the body
-        // compiles (a reference, IEEE 1800-2017 13.5.2); the others are copied in and out
+        // `ref` arguments that are variables or selects of one: the formal names the actual
+        // while the body compiles (a reference, IEEE 1800-2017 13.5.2); the others are copied
+        // in and out
         let bound = if f.refs.is_empty() { Vec::new() } else { self.ref_bindings(f, &ports, args, &dflt, sid)? };
+        let mut saved: Vec<(String, Option<Sym>)> = Vec::new();
+        let mut sels = HashMap::new();
         if !f.refs.is_empty() {
             self.check_ref_args(f, fscope, &ports, args, &bound, sid)?;
         }
@@ -511,6 +514,14 @@ impl<'a> Compiler<'a> {
         let mut vals = Vec::new();
         for (i, a) in args.iter().enumerate() {
             let (dir, ps) = ports[i];
+            if let Some((_, n, RefBind::Sel)) = bound.iter().find(|b| b.0 == i) {
+                // (the select's indexes are evaluated here, once: the formal names the element
+                // the call was given, 13.5.2)
+                let path = format!("{}.{}", self.scopes[fs_def].name, f.name);
+                let x = self.ref_select(a, sid, fscope, &path, &mut saved)?;
+                sels.insert(n.clone(), x);
+                continue;
+            }
             if dflt.get(i) == Some(&true) && dir == Dir::Input && self.sig(ps).depth == 0 || bound.iter().any(|b| b.0 == i) {
                 continue;
             }
@@ -557,8 +568,8 @@ impl<'a> Compiler<'a> {
         let bpath = format!("{}.{}", self.scopes[fs_def].name, f.name);
         let reg = self.open_block(bpath);
         // (member chains of a struct name its flat storage, `$flat:x`: the same signal)
-        let mut saved: Vec<(String, Option<Sym>)> = Vec::new();
         for (_, n, a) in &bound {
+            let RefBind::Var(a) = a else { continue };
             for k in [n.clone(), format!("$flat:{n}")] {
                 if k == *n || self.scopes[fscope].syms.contains_key(&k) {
                     let old = self.scopes[fscope].syms.insert(k.clone(), Sym::Sig(*a));
@@ -566,6 +577,9 @@ impl<'a> Compiler<'a> {
                 }
             }
         }
+        // (a select: the body with the formal's name replaced by the frozen select; kept for
+        // the elaboration, as the declarations are)
+        let f: &'a SubroutineDecl = if sels.is_empty() { f } else { Box::leak(Box::new(crate::this::bind_refs(f, &sels))) };
         let r = self.auto_inits(f, fscope, fresh).and_then(|_| self.stmt(&f.body, fscope));
         for (n, old) in saved {
             match old {
@@ -611,15 +625,21 @@ impl<'a> Compiler<'a> {
         })
     }
 
-    /// The `ref` arguments of an inlined call that are whole variables of the formal's type:
-    /// (argument index, formal's name, the actual's signal). The body refers to the actual
-    /// itself through the formal's name.
-    fn ref_bindings(&mut self, f: &SubroutineDecl, ports: &[(Dir, u32)], args: &[Expr], dflt: &[bool], sid: usize) -> R<Vec<(usize, String, u32)>> {
+    /// The `ref` arguments of an inlined call that are variables of the formal's type, or
+    /// selects of one: (argument index, formal's name, what it binds to). The body refers to
+    /// the actual itself through the formal's name.
+    fn ref_bindings(&mut self, f: &SubroutineDecl, ports: &[(Dir, u32)], args: &[Expr], dflt: &[bool], sid: usize) -> R<Vec<(usize, String, RefBind)>> {
         let mut out = Vec::new();
         for (i, a) in args.iter().enumerate() {
             let ps = ports[i].1;
             let pname = self.sig(ps).name.rsplit('.').next().unwrap_or_default().to_string();
-            if !f.refs.contains(&pname) || dflt.get(i) == Some(&true) || !matches!(a.kind, ExprKind::Ident(_) | ExprKind::Hier(_)) {
+            if !f.refs.contains(&pname) || dflt.get(i) == Some(&true) {
+                continue;
+            }
+            if !matches!(a.kind, ExprKind::Ident(_) | ExprKind::Hier(_)) {
+                if self.ref_select_ok(a, ps, sid)? {
+                    out.push((i, pname, RefBind::Sel));
+                }
                 continue;
             }
             let Ok(Some(Base::Sig(s))) = self.resolve_base(a, sid) else { continue };
@@ -627,6 +647,7 @@ impl<'a> Compiler<'a> {
             let (x, p) = (self.sig(s), self.sig(ps));
             // (a net, an array or a type that differs: copied, as before)
             let same = x.kind != SigKind::Wire && x.depth == 0 && p.depth == 0 && x.width == p.width && x.signed == p.signed && !x.event;
+            let same = same && self.sigs.two_state.contains(&s) == self.sigs.two_state.contains(&ps);
             // (a declaration without a layout of its own: the type and width say it all)
             let layout = match (self.layout(s), self.layout(ps)) {
                 (None, None) => true,
@@ -634,10 +655,109 @@ impl<'a> Compiler<'a> {
                 (Some(l), None) | (None, Some(l)) => l.fields.is_none() && l.enum_names.is_none(),
             };
             if same && layout && self.sig_type(s) == self.sig_type(ps) {
-                out.push((i, pname, s));
+                out.push((i, pname, RefBind::Var(s)));
             }
         }
         Ok(out)
+    }
+
+    /// Whether actual `a` of `ref` formal `ps` is a select the formal can name: element and
+    /// bit or part selects (`m[i][j]`, `v[i]`, `v[k +: 4]`, constant part selects) of a
+    /// variable that is not a queue, dynamic or associative array, of the formal's type.
+    fn ref_select_ok(&mut self, a: &Expr, ps: u32, sid: usize) -> R<bool> {
+        // the variable under the selects, and the number of selects
+        let mut root = a;
+        let mut n = 0;
+        loop {
+            root = match &root.kind {
+                ExprKind::Index(b, _) | ExprKind::IndexedRange(b, _, _, _) => b,
+                ExprKind::Range(b, m, l) if self.is_const_expr(m, sid) && self.is_const_expr(l, sid) => b,
+                ExprKind::Ident(_) => break,
+                _ => return Ok(false),
+            };
+            n += 1;
+        }
+        if let ExprKind::IndexedRange(_, _, w, _) = &a.kind {
+            if !self.is_const_expr(w, sid) {
+                return Ok(false);
+            }
+        }
+        let Ok(Some(Base::Sig(s))) = self.resolve_base(root, sid) else { return Ok(false) };
+        let s = self.redir(s);
+        let (x, p) = (self.sig(s), self.sig(ps));
+        // (the number of unpacked dimensions)
+        let dims = if x.depth == 0 { 0 } else { self.sigs.md_dims.get(&s).map_or(1, Vec::len) };
+        if x.kind == SigKind::Wire || x.event || p.depth > 0 || matches!(self.sig_type(s), Type::Dyn { .. }) {
+            return Ok(false);
+        }
+        if self.sigs.two_state.contains(&s) != self.sigs.two_state.contains(&ps) || !matches!(self.type_of(a, sid), Ok(t) if t == self.sig_type(ps)) {
+            return Ok(false);
+        }
+        // an element (the array's packed type): the same layout; a select: plain bits
+        let plain = |l: &Option<Rc<Packed>>| l.as_ref().is_none_or(|l| l.fields.is_none() && l.enum_names.is_none());
+        Ok(match (self.layout(s), self.layout(ps)) {
+            (a, b) if n == dims => match (a, b) {
+                (Some(a), Some(b)) => a.same_shape(&b),
+                (a, b) => plain(&a) && plain(&b),
+            },
+            (_, b) => plain(&b),
+        })
+    }
+
+    /// Select `a` (`ref_select_ok`) as the formal's binding in the body (scope `fscope`): its
+    /// variable through a hidden name, each index that is not constant evaluated now into a
+    /// hidden variable of `path` (IEEE 1800-2017 13.5.2: the reference is to the element
+    /// selected at the call). The hidden names are added to `saved` for removal.
+    fn ref_select(&mut self, a: &Expr, sid: usize, fscope: usize, path: &str, saved: &mut Vec<(String, Option<Sym>)>) -> R<Expr> {
+        let b = |x: Expr| Box::new(x);
+        Ok(match &a.kind {
+            ExprKind::Ident(n) => {
+                let Ok(Some(Base::Sig(s))) = self.resolve_base(a, sid) else { return self.err(format!("cannot pass '{n}' by reference")) };
+                let k = format!("$ref:{}", saved.len());
+                let mut names = vec![(k.clone(), Sym::Sig(s))];
+                if let Some(fl) = self.lookup(&format!("$flat:{n}"), sid) {
+                    names.push((format!("$flat:{k}"), fl));
+                }
+                for (nm, sym) in names {
+                    let old = self.scopes[fscope].syms.insert(nm.clone(), sym);
+                    saved.push((nm, old));
+                }
+                ExprKind::Ident(k).into()
+            }
+            ExprKind::Index(x, i) => ExprKind::Index(b(self.ref_select(x, sid, fscope, path, saved)?), b(self.ref_index(i, sid, fscope, path, saved)?)).into(),
+            ExprKind::Range(x, m, l) => {
+                let (m, l) = (self.ref_index(m, sid, fscope, path, saved)?, self.ref_index(l, sid, fscope, path, saved)?);
+                ExprKind::Range(b(self.ref_select(x, sid, fscope, path, saved)?), b(m), b(l)).into()
+            }
+            ExprKind::IndexedRange(x, i, w, up) => {
+                let (i, w) = (self.ref_index(i, sid, fscope, path, saved)?, self.ref_index(w, sid, fscope, path, saved)?);
+                ExprKind::IndexedRange(b(self.ref_select(x, sid, fscope, path, saved)?), b(i), b(w), *up).into()
+            }
+            _ => return self.err("this ref argument cannot be passed by reference"),
+        })
+    }
+
+    /// Index `i` of a select bound to a `ref` formal (`ref_select`): a constant as a literal,
+    /// otherwise a hidden variable holding its value now.
+    fn ref_index(&mut self, i: &Expr, sid: usize, fscope: usize, path: &str, saved: &mut Vec<(String, Option<Sym>)>) -> R<Expr> {
+        if let Some(v) = if self.is_const_expr(i, sid) { self.const_index(i, sid)? } else { None } {
+            let lit: Expr = ExprKind::Num(dec(v.unsigned_abs())).into();
+            return Ok(if v < 0 { ExprKind::Unary(UnOp::Neg, Box::new(lit)).into() } else { lit });
+        }
+        let t = self.type_of(i, sid)?;
+        let (w, signed) = (t.width(), t.signed());
+        self.subr.auto_count += 1;
+        // (private to the process, as the call's own automatic variables are)
+        let lo = self.prog.mem.len() as u32;
+        let v = self.new_var(format!("{path}.$ref{}", self.subr.auto_count), w, signed);
+        self.note_frame(lo, self.prog.mem.len() as u32);
+        self.sigs.automatic.insert(v);
+        let x = self.value_for(i, sid, w, Type::vec(w, signed), None)?;
+        self.emit(Instr::Store { t: Target::Whole { sig: v }, s: x, mode: rt::StoreMode::Blocking });
+        let k = format!("$refi:{}", saved.len());
+        let old = self.scopes[fscope].syms.insert(k.clone(), Sym::Sig(v));
+        saved.push((k.clone(), old));
+        Ok(ExprKind::Ident(k).into())
     }
 
     /// `ref` arguments that are not bound to their actual (`bound`, see `ref_bindings`) are
@@ -646,7 +766,7 @@ impl<'a> Compiler<'a> {
     /// a task that can wait (unless the actual is a variable of the calling automatic
     /// subroutine, which nothing else sees while the caller waits), or a body that names the
     /// actual's variable itself. Those calls are rejected.
-    fn check_ref_args(&mut self, f: &SubroutineDecl, fscope: usize, ports: &[(Dir, u32)], args: &[Expr], bound: &[(usize, String, u32)], sid: usize) -> R<()> {
+    fn check_ref_args(&mut self, f: &SubroutineDecl, fscope: usize, ports: &[(Dir, u32)], args: &[Expr], bound: &[(usize, String, RefBind)], sid: usize) -> R<()> {
         if f.is_task && may_wait(&f.body) {
             for (i, a) in args.iter().enumerate() {
                 let pname = self.sig(ports[i].1).name.rsplit('.').next().unwrap_or_default().to_string();
@@ -1094,4 +1214,12 @@ fn may_wait(st: &Stmt) -> bool {
         Stmt::While { body, .. } | Stmt::DoWhile { body, .. } | Stmt::Repeat { body, .. } | Stmt::Forever { body, .. } | Stmt::Foreach { body, .. } => may_wait(body),
         _ => false,
     }
+}
+
+/// What a `ref` formal of an inlined call names (`ref_bindings`).
+enum RefBind {
+    /// a whole variable
+    Var(u32),
+    /// a select of a variable, the actual (`ref_select`)
+    Sel,
 }

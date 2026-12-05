@@ -4,10 +4,11 @@
 //! is called as one of the class, unless a local declaration (an argument, a variable, a
 //! block variable, a loop or pattern variable) hides the name. Done when a class is
 //! declared, from its members as the compiler knows them (also those of a base class given
-//! by a type parameter).
+//! by a type parameter). The same rewriting binds the `ref` arguments of an inlined call to
+//! the selects they were given (`bind_refs`).
 
 use ferrooxide_front::ast::*;
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 
 /// The names of a class's members its methods reach without an object.
 #[derive(Default, PartialEq)]
@@ -24,7 +25,7 @@ pub(crate) struct ClassNames {
 
 /// A class declaration with its members' names made explicit (`this.p`).
 pub(crate) fn class_decl(c: &ClassDecl, names: &ClassNames) -> ClassDecl {
-    let ctx = Ctx { names, obj: ExprKind::Ident("this".into()).into(), only: None };
+    let ctx = Ctx { names, obj: ExprKind::Ident("this".into()).into(), only: None, binds: None };
     let names = &ctx;
     let mut c = c.clone();
     for d in c.props.iter_mut().chain(c.static_props.iter_mut().filter_map(|i| if let Item::Decl(d) = i { Some(d) } else { None })) {
@@ -56,11 +57,29 @@ pub(crate) fn class_decl(c: &ClassDecl, names: &ClassNames) -> ClassDecl {
     c
 }
 
+/// A subroutine with its `ref` arguments named in `binds` replaced by the expressions they
+/// stand for, unless a local declaration of its body hides the name (IEEE 1800-2017 13.5.2:
+/// the argument is a reference to the actual).
+pub(crate) fn bind_refs(f: &SubroutineDecl, binds: &HashMap<String, Expr>) -> SubroutineDecl {
+    let names = ClassNames { props: binds.keys().cloned().collect(), ..Default::default() };
+    let ctx = Ctx { names: &names, obj: ExprKind::Null.into(), only: None, binds: Some(binds) };
+    let mut f = f.clone();
+    for d in &mut f.decls {
+        for n in &mut d.names {
+            if let Some(e) = &mut n.init {
+                this_expr(e, &ctx, &[]);
+            }
+        }
+    }
+    this_stmt(&mut f.body, &ctx, &mut Vec::new());
+    f
+}
+
 /// The constraints of `obj.randomize() with [(only)] {items}` with the names of the
 /// object's members (`names`, the static properties among `props`) bound to the object
 /// (IEEE 1800-2017 18.7); `local::x` names the caller's `x`.
 pub(crate) fn bind_with(vars: &mut [Expr], items: &mut [CItem], obj: &Expr, names: &ClassNames, only: Option<&[String]>) {
-    let ctx = Ctx { names, obj: obj.clone(), only };
+    let ctx = Ctx { names, obj: obj.clone(), only, binds: None };
     for v in vars.iter_mut() {
         this_expr(v, &ctx, &[]);
         strip_local(v);
@@ -100,12 +119,22 @@ struct Ctx<'c> {
     obj: Expr,
     /// `obj.randomize() with (list)`: only these names are the object's
     only: Option<&'c [String]>,
+    /// `bind_refs`: what each name stands for (instead of a member of the object)
+    binds: Option<&'c HashMap<String, Expr>>,
 }
 
 impl Ctx<'_> {
     /// The object, boxed.
     fn obj(&self) -> Box<Expr> {
         Box::new(self.obj.clone())
+    }
+
+    /// What name `n` of the object stands for: the object's member, or its binding.
+    fn named(&self, n: &str) -> Expr {
+        match self.binds.and_then(|b| b.get(n)) {
+            Some(x) => x.clone(),
+            None => ExprKind::Member(self.obj(), n.to_string()).into(),
+        }
     }
 
     /// `n` is a name the object has.
@@ -134,9 +163,13 @@ fn this_expr(e: &mut Expr, c: &Ctx, locals: &[String]) {
 /// (`this_expr` of an expression that is not a member chain)
 fn this_expr_here(e: &mut Expr, c: &Ctx, locals: &[String]) {
     match &mut e.kind {
-        ExprKind::Ident(n) if this_name(n, c, locals) => *e = ExprKind::Member(c.obj(), n.clone()).into(),
+        ExprKind::Ident(n) if this_name(n, c, locals) => *e = c.named(n),
         ExprKind::Hier(p) if crate::names::seg_split(&p[0]).is_some_and(|(n, _)| this_name(n, c, locals)) => {
-            if let Some(x) = crate::names::member_chain(*c.obj(), p) {
+            let head = crate::names::seg_split(&p[0]).map(|(n, i)| match i {
+                Some(i) => ExprKind::Index(Box::new(c.named(n)), Box::new(i)).into(),
+                None => c.named(n),
+            });
+            if let Some(x) = head.and_then(|h| crate::names::member_chain(h, &p[1..])) {
                 *e = x;
                 // (the indexes of the segments)
                 fn indexes(e: &mut Expr, c: &Ctx, locals: &[String]) {
@@ -224,7 +257,7 @@ fn this_expr_here(e: &mut Expr, c: &Ctx, locals: &[String]) {
             let c = match obj {
                 Some(o) => {
                     this_expr(o, c, locals);
-                    other = Ctx { names: c.names, obj: ExprKind::Ident(CALLER.into()).into(), only: None };
+                    other = Ctx { names: c.names, obj: ExprKind::Ident(CALLER.into()).into(), only: None, binds: None };
                     &other
                 }
                 None => c,
@@ -278,8 +311,10 @@ fn this_call(n: &str, c: &Ctx, locals: &[String]) -> Option<(Expr, String)> {
             }
             let mut x: Option<Expr> = None;
             for p in &parts {
-                let base = x.map_or_else(|| c.obj(), Box::new);
-                let mut e: Expr = ExprKind::Member(base, seg_name(p).to_string()).into();
+                let mut e: Expr = match x {
+                    Some(x) => ExprKind::Member(Box::new(x), seg_name(p).to_string()).into(),
+                    None => c.named(seg_name(p)),
+                };
                 // `q[i].m()`: an element of an array property (`name[@N]` / `name[N]`)
                 if let Some(i) = p.strip_suffix(']').and_then(|q| q.split_once('[')).map(|x| x.1) {
                     let mut k = match i.strip_prefix('@') {
