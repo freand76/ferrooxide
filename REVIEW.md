@@ -28,15 +28,15 @@ was seen; "reproduced" means a small design showed it.
 
 ### Smaller issues
 
-- `-pfileline=1` is lost on `restart` and in `--mcp`: `LoadOptions` has no field for it and
+- Fixed: `-pfileline=1` is lost on `restart` and in `--mcp`: `LoadOptions` has no field for it and
   `session::load` never calls `set_fileline`.
-- `restart` with `--cdsp -i` drops watches and breakpoints (`cdsp.rs:138` builds a fresh
+- Fixed: `restart` with `--cdsp -i` drops watches and breakpoints (`cdsp.rs:138` builds a fresh
   `Session`); plain `-i` keeps them by name.
-- `--cdsp` always exits with status 0, even after `$fatal` (the other modes check
+- Fixed: `--cdsp` always exits with status 0, even after `$fatal` (the other modes check
   `sim.fatal`).
-- `--max-time` is ignored with `-i` and `--cdsp`, without a warning.
-- A bad `--max-time` value (`--max-time abc`) exits with status 2 and no message.
-- `Session::status` prints the time twice: `time 100 (100 units of 1ns)` (`session.rs:204`).
+- Fixed: `--max-time` is ignored with `-i` and `--cdsp`, without a warning.
+- Fixed: A bad `--max-time` value (`--max-time abc`) exits with status 2 and no message.
+- Fixed: `Session::status` prints the time twice: `time 100 (100 units of 1ns)` (`session.rs:204`).
 
 ### Looked at, fine
 

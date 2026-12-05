@@ -40,7 +40,8 @@ fn tools() -> Value {
                     "include_dirs": arr("`include search directories"), "top": arr("top-level modules (default: all uninstantiated)"),
                     "plusargs": arr("plusargs without the leading + (name=value)"),
                     "verilog2005": {"type": "boolean", "description": "Verilog-2005 rules where SystemVerilog differs"},
-                    "specify": {"type": "boolean", "description": "apply specify path delays"}}), &["files"]),
+                    "specify": {"type": "boolean", "description": "apply specify path delays"},
+                    "fileline": {"type": "boolean", "description": "run-time warnings start with the source location"}}), &["files"]),
         tool("lint", "Check files without simulating: incomplete sensitivity lists (simulation/synthesis mismatches) and names that are SystemVerilog keywords.",
              json!({"files": arr("source files"), "defines": arr("macros: NAME or NAME=VALUE"), "include_dirs": arr("include directories")}), &["files"]),
         tool("run", "Run the simulation to a time (`100ns`, `5000` ticks, `+20us` relative) or, without `until`, until nothing is scheduled or $finish. Reports watched changes, breakpoint hits, the stop reason and the design's output.",
@@ -135,6 +136,7 @@ impl Server {
             },
             jit: true,
             fuse: true,
+            fileline: a.get("fileline").and_then(Value::as_bool).unwrap_or(false),
         };
         match name {
             "load_design" => {

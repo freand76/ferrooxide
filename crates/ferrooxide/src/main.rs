@@ -127,8 +127,12 @@ fn main() -> ExitCode {
                 }
                 None => return ExitCode::from(2),
             },
-            "--max-time" => match val("--max-time").and_then(|v| v.parse().ok()) {
-                Some(v) => max_time = Some(v),
+            "--max-time" => match val("--max-time").map(|v| (v.parse().ok(), v)) {
+                Some((Some(t), _)) => max_time = Some(t),
+                Some((None, v)) => {
+                    eprintln!("ferrooxide: bad --max-time value '{v}' (a number of simulation ticks)");
+                    return ExitCode::from(2);
+                }
                 None => return ExitCode::from(2),
             },
             "--stats" => stats = true,
@@ -187,6 +191,9 @@ fn main() -> ExitCode {
             _ => files.push(PathBuf::from(a)),
         }
     }
+    if max_time.is_some() && (mcp_mode || interactive || cdsp_addr.is_some()) {
+        eprintln!("ferrooxide: warning: --max-time is ignored with -i, --cdsp and --mcp (run to a time there)");
+    }
     if mcp_mode {
         let initial = (!files.is_empty()).then(|| session::LoadOptions {
             files: files.clone(),
@@ -197,6 +204,7 @@ fn main() -> ExitCode {
             dialect,
             jit,
             fuse,
+            fileline,
         });
         mcp::serve(initial);
         return ExitCode::SUCCESS;
@@ -351,15 +359,20 @@ fn main() -> ExitCode {
         dialect,
         jit,
         fuse,
+        fileline,
     };
     if let Some(addr) = &cdsp_addr {
         let r = cdsp::serve(sim, addr, interactive, Some(&reload), &started_traces);
         console::restore_terminal();
-        if let Err(e) = r {
-            eprintln!("ferrooxide: {e}");
-            return ExitCode::from(1);
-        }
-        return ExitCode::SUCCESS;
+        return match r {
+            Err(e) => {
+                eprintln!("ferrooxide: {e}");
+                ExitCode::from(1)
+            }
+            // ($fatal: as without --cdsp)
+            Ok(true) => ExitCode::from(1),
+            Ok(false) => ExitCode::SUCCESS,
+        };
     }
     if interactive {
         let mut ses = session::Session::from_sim(sim, precision, String::new());

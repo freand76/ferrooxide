@@ -25,6 +25,8 @@ pub struct LoadOptions {
     pub jit: bool,
     /// fuse combinational processes
     pub fuse: bool,
+    /// run-time warnings start with the source location (`-pfileline=1`)
+    pub fileline: bool,
 }
 
 /// A loaded design being simulated, with its watches, breakpoints and traces.
@@ -74,6 +76,7 @@ pub fn load(o: &LoadOptions) -> Result<Session, String> {
     let (nsig, nproc, precision) = (prog.signals.len(), prog.procs.len(), prog.precision);
     let mut sim = Sim::new(prog);
     sim.set_plusargs(o.plusargs.clone());
+    sim.set_fileline(o.fileline);
     let mut report = String::new();
     for w in &warnings {
         report.push_str(w);
@@ -146,10 +149,25 @@ impl Session {
             return Err("restart: the design's files are not known here".into());
         };
         let mut new = load(&o)?;
-        let mut notes = Vec::new();
+        let notes = self.carry_over(&mut new);
         // (the old simulation goes first: its VCD files are complete before they are written
         // anew)
         let traces = std::mem::take(&mut self.traces);
+        let report = std::mem::take(&mut new.load_report);
+        *self = new;
+        let mut out = format!("restarted: {report}");
+        out.push_str(&self.trace_again(traces));
+        for n in notes {
+            out.push('\n');
+            out.push_str(&n);
+        }
+        Ok(out)
+    }
+
+    /// Watches and breakpoints on any change set again in session `new` (of the design
+    /// loaded again), by name; notes on those that could not be.
+    pub fn carry_over(&self, new: &mut Session) -> Vec<String> {
+        let mut notes = Vec::new();
         for (name, _, radix, _) in &self.watches {
             if let Err(e) = new.watch(name, *radix) {
                 notes.push(format!("watch {name}: {e}"));
@@ -162,15 +180,7 @@ impl Session {
                 notes.push(format!("break {name}: {e}"));
             }
         }
-        let report = std::mem::take(&mut new.load_report);
-        *self = new;
-        let mut out = format!("restarted: {report}");
-        out.push_str(&self.trace_again(traces));
-        for n in notes {
-            out.push('\n');
-            out.push_str(&n);
-        }
-        Ok(out)
+        notes
     }
 
     /// The simulator was started by the caller (`Sim::start`).
@@ -204,8 +214,7 @@ impl Session {
     /// A line on the simulation's state.
     pub fn status(&self) -> String {
         format!(
-            "time {} ({} units of {}){}; {} watches, {} breakpoints, {} signals traced",
-            self.sim.now(),
+            "time {} (unit {}){}; {} watches, {} breakpoints, {} signals traced",
             self.sim.now(),
             unit_name(self.precision),
             if self.finished { ", $finish called" } else { "" },

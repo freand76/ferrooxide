@@ -144,9 +144,14 @@ impl Server {
             let ids: Vec<String> = ids.into_iter().filter(|i| fresh.items.contains_key(i)).collect();
             fresh.refs.insert(name, ids);
         }
+        // watches and breakpoints by name, as `restart` without --cdsp
+        let notes = self.ses.carry_over(&mut fresh.ses);
         // (the old simulation is dropped here: its VCD files are complete before they are
         // written anew)
         *self = fresh;
+        for n in notes {
+            println!("{n}");
+        }
         let report = self.ses.trace_again(traces);
         if !report.is_empty() {
             println!("{}", report.trim_start());
@@ -533,7 +538,7 @@ pub fn serve(
     console: bool,
     reload: Option<&crate::session::LoadOptions>,
     traces: &[(String, Vec<String>)],
-) -> Result<(), String> {
+) -> Result<bool, String> {
     let addr = if addr.contains(':') { addr.to_string() } else { format!("127.0.0.1:{addr}") };
     let listener = TcpListener::bind(&addr).map_err(|e| format!("cannot listen on {addr}: {e}"))?;
     // (port 0: the system picks one; report the real address)
@@ -563,12 +568,12 @@ pub fn serve(
             match rx.try_recv() {
                 Ok(m) => Some(m),
                 Err(mpsc::TryRecvError::Empty) => None,
-                Err(mpsc::TryRecvError::Disconnected) => return Ok(()),
+                Err(mpsc::TryRecvError::Disconnected) => return Ok(srv.ses.sim.fatal),
             }
         } else {
             match rx.recv() {
                 Ok(m) => Some(m),
-                Err(_) => return Ok(()),
+                Err(_) => return Ok(srv.ses.sim.fatal),
             }
         };
         match msg {
@@ -582,7 +587,7 @@ pub fn serve(
             Some(In::Closed(id)) if srv.out.as_ref().is_some_and(|o| o.0 == id) => srv.out = None,
             Some(In::ConsoleEof) => {
                 srv.ses.finish();
-                return Ok(());
+                return Ok(srv.ses.sim.fatal);
             }
             Some(In::Console(line)) if line.trim() == "restart" => {
                 // the design as it is now, at time 0, on the same connections
@@ -600,7 +605,7 @@ pub fn serve(
                 if !srv.console(&line) {
                     srv.ses.finish();
                     close_client(&mut srv);
-                    return Ok(());
+                    return Ok(srv.ses.sim.fatal);
                 }
             }
             Some(_) => {}

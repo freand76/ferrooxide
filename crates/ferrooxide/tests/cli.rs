@@ -284,6 +284,36 @@ fn cdsp_console_finish() {
     assert!(out.contains("r=2.25") && out.contains("final block ran"), "{out}");
 }
 
+/// `-i --cdsp`: `restart` keeps the watches; `$fatal` gives exit status 1; a bad
+/// `--max-time` is reported.
+#[test]
+fn cdsp_restart_and_status() {
+    use std::io::Write;
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let st = std::process::Command::new("cargo").args(["build", "--release", "-q"]).current_dir(&root).status().unwrap();
+    assert!(st.success());
+    let run = |args: &[&str], input: &[u8]| {
+        let mut child = std::process::Command::new(root.join("target/release/ferrooxide"))
+            .args(args)
+            .current_dir(&root)
+            .stdin(std::process::Stdio::piped())
+            .stdout(std::process::Stdio::piped())
+            .stderr(std::process::Stdio::piped())
+            .spawn()
+            .unwrap();
+        child.stdin.take().unwrap().write_all(input).unwrap();
+        child.wait_with_output().unwrap()
+    };
+    let out = run(&["-q", "-i", "--cdsp", "0", "tests/cdsp/counter.v"], b"watch tb.x\nrun 30ns\nrestart\nrun 30ns\nquit\n");
+    let text = String::from_utf8(out.stdout).unwrap();
+    assert_eq!(text.matches("22000: tb.x = 9").count(), 2, "{text}");
+    let out = run(&["-q", "-i", "--cdsp", "0", "tests/cdsp/fatal.v"], b"run\nquit\n");
+    assert_eq!(out.status.code(), Some(1));
+    let out = run(&["--max-time", "abc", "tests/cdsp/counter.v"], b"");
+    assert_eq!(out.status.code(), Some(2));
+    assert!(String::from_utf8_lossy(&out.stderr).contains("bad --max-time value 'abc'"));
+}
+
 /// Our own suite (tests/suite.sh): self-checking tests and tests with expected outputs, in
 /// all three modes; needs no other simulator.
 #[test]
