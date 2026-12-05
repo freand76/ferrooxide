@@ -72,13 +72,14 @@ wait machinery must not assume static targets (A3).
    list beside the static fan-out (`Sim::dyn_waiters`, filled by `Instr::WatchRef`) is
    used for unit refs only: also for other run-time targets; units to fast ops/JIT when
    hot; then decide on a precompiled UVM library.
-4. **UVM** (157 sv-tests, `-DUVM_NO_DPI`; reproduce with the command `tests/svtests.py`
-   builds for a `uvm` test). Library compiles (~2 s), first tests pass. Blockers: memory
-   (some reach ~1.7 GB, over the 2 GB cap they crash; processes >2000 ops are
-   interpreted), run phase never starts (`PH_TIMEOUT` at 9200 after connect:
-   16.7--sequence-uvm, 16.12--property-interface-uvm), covergroups; UVM 1.2 example
-   uvm_virt_seq_find_all passes but reports two failing `randomize()` (sum1, sum2); error lines in
-   the test file are reported past its end. One blocker at a time, each with a test.
+4. **UVM** (168 sv-tests, `-DUVM_NO_DPI`; reproduce with the command `tests/svtests.py`
+   builds for a `uvm` test). 156 pass. Left: covergroups (5 examples), DPI (2), a virtual
+   interface with parameter values (uvm_param_vif_config_db), a clock inside a sequence
+   (16.13--sequence-multiclock-uvm). Unwinnable: 16.7--sequence-and-uvm (the assertion
+   fails by the standard), uvm_alu_config_analysis (file list broken in its metadata),
+   uvm_tb_build_ss_tb (imports a package compiled after it, 26.3). UVM 1.2 example
+   uvm_virt_seq_find_all passes but reports two failing `randomize()` (sum1, sum2); error
+   lines in the test file are reported past its end.
 5. **Debug front ends**: Surfer bugs upstream (stale `cached_time_range`, `signal_id` for
    CXXRTL; fixed locally in `/projects/surfer`); MCP over HTTP and history queries; CDSP
    arrays, port directions, diagnostics; interactive watch/conditional breakpoints.
@@ -153,7 +154,7 @@ Data / testbench:
 - Classes: `->>` of event properties; events of subroutines/modules assigned to event
   properties; queues/darrays of events; `C::get().v = 1`; untyped `mailbox`; members of
   `P::f().p`; whole array properties as subroutine arguments or of more than one dimension; class handle ports; NBAs
-  to properties; constraints on elements of rand darrays/queues; real/string rand
+  to properties; real/string rand
   properties; rand arrays of handles; plus the randomization items in Next 1. A class
   declared in a class. A specialization (`C #(x)`, not the defaults) first used after a
   virtual call that could reach it was compiled (rejected).
@@ -163,7 +164,10 @@ Data / testbench:
   packed structs and unions, randc unpacked struct members, rand arrays of unpacked
   structs; a rand array member of a struct is one variable (constraints on its elements are
   only checked); `disable soft` under conditions on random variables; `rand_mode()` of
-  an element of a rand array.
+  an element of a rand array. Elements of rand darrays/queues: constraints only at
+  constant indexes or in a `foreach` over the array, not on arrays of handles; elements get
+  values in index order after the other variables (one naming a later element sees its old
+  value); the array keeps its new size and elements when there is no solution.
 - randsequence: productions returning values or recursive; `rand join` with arguments,
   alternatives, `return`; `rand join` weight ignored.
 - Programs run in Active region; no implicit `$finish` when programs end.

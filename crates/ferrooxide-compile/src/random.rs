@@ -82,10 +82,36 @@ struct RDyn {
     max: Option<u32>,
     /// of handles: their objects are randomized
     objs: bool,
+    /// the width of an element (not of handles)
+    w: u32,
+    /// signed elements
+    signed: bool,
     /// the signal holding its new size (a constraint names its size)
     size: Option<u32>,
+    /// constraints name its elements: the solving sizes it and gives them values
+    solved: bool,
     /// where its `rand_mode()` bit lives
     mode: Option<Home>,
+}
+
+/// The elements of a rand dynamic array or queue that constraints name: one random
+/// variable, the element at an index that a loop over the array moves, given its values
+/// after the other variables.
+struct Elems {
+    /// the array (`this.a`, in scope `sid`)
+    arr: Expr,
+    /// the scope of the class that declares it
+    sid: usize,
+    /// the signal of its new size (None: it keeps its size)
+    size: Option<u32>,
+    /// a queue (else a dynamic array)
+    queue: bool,
+    /// the loop's index (a variable of the compiler's own)
+    iv: Expr,
+    /// the element at the index
+    var: RVar,
+    /// the items on the element at the index
+    items: Vec<Item>,
 }
 
 /// A constraint item with the scope its expressions are compiled in.
@@ -138,10 +164,10 @@ fn bin(op: BinOp, a: Expr, b: Expr) -> Expr {
 }
 
 /// `e` with identifier `name` replaced by `v` (a `foreach` variable by its index).
-fn subst(e: &Expr, name: &str, v: i64) -> Expr {
-    let s = |x: &Expr| Box::new(subst(x, name, v));
+fn subst_to(e: &Expr, name: &str, v: &Expr) -> Expr {
+    let s = |x: &Expr| Box::new(subst_to(x, name, v));
     let k = match &e.kind {
-        ExprKind::Ident(n) if n == name => return num(v),
+        ExprKind::Ident(n) if n == name => return v.clone(),
         ExprKind::Index(a, b) => ExprKind::Index(s(a), s(b)),
         ExprKind::Range(a, b, c) => ExprKind::Range(s(a), s(b), s(c)),
         ExprKind::IndexedRange(a, b, c, up) => ExprKind::IndexedRange(s(a), s(b), s(c), *up),
@@ -150,11 +176,11 @@ fn subst(e: &Expr, name: &str, v: i64) -> Expr {
         ExprKind::Unary(op, a) => ExprKind::Unary(*op, s(a)),
         ExprKind::SizeCast { width, sign, e } => ExprKind::SizeCast { width: s(width), sign: *sign, e: s(e) },
         ExprKind::Member(a, m) => ExprKind::Member(s(a), m.clone()),
-        ExprKind::Concat(v2) => ExprKind::Concat(v2.iter().map(|x| subst(x, name, v)).collect()),
-        ExprKind::Call(f, v2) => ExprKind::Call(f.clone(), v2.iter().map(|x| subst(x, name, v)).collect()),
-        ExprKind::SysCall(f, v2) => ExprKind::SysCall(f.clone(), v2.iter().map(|x| subst(x, name, v)).collect()),
-        ExprKind::MethodCall(o, m, v2) => ExprKind::MethodCall(s(o), m.clone(), v2.iter().map(|x| subst(x, name, v)).collect()),
-        ExprKind::Repl(n, v2) => ExprKind::Repl(s(n), v2.iter().map(|x| subst(x, name, v)).collect()),
+        ExprKind::Concat(v2) => ExprKind::Concat(v2.iter().map(|x| subst_to(x, name, v)).collect()),
+        ExprKind::Call(f, v2) => ExprKind::Call(f.clone(), v2.iter().map(|x| subst_to(x, name, v)).collect()),
+        ExprKind::SysCall(f, v2) => ExprKind::SysCall(f.clone(), v2.iter().map(|x| subst_to(x, name, v)).collect()),
+        ExprKind::MethodCall(o, m, v2) => ExprKind::MethodCall(s(o), m.clone(), v2.iter().map(|x| subst_to(x, name, v)).collect()),
+        ExprKind::Repl(n, v2) => ExprKind::Repl(s(n), v2.iter().map(|x| subst_to(x, name, v)).collect()),
         _ => return e.clone(),
     };
     Expr::new(k, e.line)
@@ -162,8 +188,13 @@ fn subst(e: &Expr, name: &str, v: i64) -> Expr {
 
 /// A constraint item with `name` replaced by `v` (see `subst`).
 fn subst_item(it: &CItem, name: &str, v: i64) -> CItem {
-    let e = |x: &Expr| subst(x, name, v);
-    let items = |x: &[CItem]| x.iter().map(|i| subst_item(i, name, v)).collect::<Vec<_>>();
+    subst_item_to(it, name, &num(v))
+}
+
+/// A constraint item with identifier `name` replaced by `v`.
+fn subst_item_to(it: &CItem, name: &str, v: &Expr) -> CItem {
+    let e = |x: &Expr| subst_to(x, name, v);
+    let items = |x: &[CItem]| x.iter().map(|i| subst_item_to(i, name, v)).collect::<Vec<_>>();
     match it {
         CItem::Expr { soft, e: x } => CItem::Expr { soft: *soft, e: e(x) },
         CItem::Inside { soft, e: x, set } => CItem::Inside { soft: *soft, e: e(x), set: set.iter().map(|(a, b)| (e(a), b.as_ref().map(e))).collect() },
@@ -184,6 +215,61 @@ fn subst_item(it: &CItem, name: &str, v: i64) -> CItem {
         CItem::Unique(v2) => CItem::Unique(v2.iter().map(e).collect()),
         CItem::SolveBefore => CItem::SolveBefore,
         CItem::DisableSoft(x) => CItem::DisableSoft(e(x)),
+    }
+}
+
+/// Items equivalent to the comparisons in `it` (under its conditions, in its conjunctions)
+/// that have a sum or difference on one side, with one term moved to the other side:
+/// `a + b op c` gives `a op c - b` and `b op c - a`, `a - b op c` gives `a op c + b` and
+/// `b op' a - c` (`op'` the mirrored operator).
+fn moved_terms(it: &CItem) -> Vec<CItem> {
+    let flip = |op: BinOp| match op {
+        BinOp::Lt => BinOp::Gt,
+        BinOp::Le => BinOp::Ge,
+        BinOp::Gt => BinOp::Lt,
+        BinOp::Ge => BinOp::Le,
+        o => o,
+    };
+    match it {
+        CItem::Expr { soft, e } => {
+            let mut out = Vec::new();
+            let mut parts = vec![e];
+            while let Some(x) = parts.pop() {
+                let ExprKind::Binary(op, l, r) = &x.kind else { continue };
+                if *op == BinOp::LAnd {
+                    parts.push(l);
+                    parts.push(r);
+                    continue;
+                }
+                if !matches!(op, BinOp::Eq | BinOp::Lt | BinOp::Le | BinOp::Gt | BinOp::Ge) {
+                    continue;
+                }
+                for (op, l, r) in [(*op, l, r), (flip(*op), r, l)] {
+                    let new = |e: Expr| CItem::Expr { soft: *soft, e };
+                    match &l.kind {
+                        ExprKind::Binary(BinOp::Add, a, b) => {
+                            out.push(new(bin(op, (**a).clone(), bin(BinOp::Sub, (**r).clone(), (**b).clone()))));
+                            out.push(new(bin(op, (**b).clone(), bin(BinOp::Sub, (**r).clone(), (**a).clone()))));
+                        }
+                        ExprKind::Binary(BinOp::Sub, a, b) => {
+                            out.push(new(bin(op, (**a).clone(), bin(BinOp::Add, (**r).clone(), (**b).clone()))));
+                            out.push(new(bin(flip(op), (**b).clone(), bin(BinOp::Sub, (**a).clone(), (**r).clone()))));
+                        }
+                        _ => {}
+                    }
+                }
+            }
+            out
+        }
+        CItem::Implies(g, v) => {
+            let m: Vec<CItem> = v.iter().flat_map(moved_terms).collect();
+            if m.is_empty() { vec![] } else { vec![CItem::Implies(g.clone(), m)] }
+        }
+        CItem::If(g, a, b) => {
+            let (ma, mb): (Vec<CItem>, Vec<CItem>) = (a.iter().flat_map(moved_terms).collect(), b.iter().flat_map(moved_terms).collect());
+            if ma.is_empty() && mb.is_empty() { vec![] } else { vec![CItem::If(g.clone(), ma, mb)] }
+        }
+        _ => vec![],
     }
 }
 
@@ -234,7 +320,7 @@ impl<'a> Compiler<'a> {
                 rv.push(RVar { names: vec![key(v)], w, signed, home: Home::Var { e: v.clone(), sid }, cyc: None, mode: None });
             }
             let at = self.loc();
-            self.solve(&rv, &items, None, res, &at)?;
+            self.solve(&rv, &items, (&[], &[]), None, res, &at)?;
             return Ok(res);
         }
         // the object and the class of the handle
@@ -447,7 +533,7 @@ impl<'a> Compiler<'a> {
                     DynKind::Queue(m) => (true, (*m > 0).then_some(*m)),
                     _ => (false, None),
                 };
-                dyns.push(RDyn { name: n.clone(), sid: osid, queue, max, objs: elem.class != NONE, size: None, mode });
+                dyns.push(RDyn { name: n.clone(), sid: osid, queue, max, objs: elem.class != NONE, size: None, solved: false, w: elem.w, signed: elem.signed, mode });
                 continue;
             }
             let (w, signed) = match p.ty {
@@ -535,8 +621,12 @@ impl<'a> Compiler<'a> {
             let names_sub = |e: &Expr| Self::any_expr(e, &is_sub);
             early.push(items.iter().any(|i| names_sub(&Self::item_expr(&i.it))));
         }
-        // the random arrays: constraints may name their sizes only (one on their elements is
-        // not supported); a size is one more variable, at least 0
+        // the random arrays: a size the constraints name is one more variable, at least 0;
+        // elements they name are variables given values in a loop over the array, after the
+        // other variables (18.5.8.1: sizes first); the items naming an element outside a
+        // `foreach` are only checked at the end
+        let mut stages: Vec<Elems> = Vec::new();
+        let mut only_check: Vec<Item> = Vec::new();
         let this_e = |n: &str| Expr::from(ExprKind::Member(Box::new(ExprKind::Ident("this".into()).into()), n.into()));
         let size_e = |a: Expr| Expr::from(ExprKind::MethodCall(Box::new(a), "size".into(), vec![]));
         for dy in dyns.iter_mut() {
@@ -556,30 +646,17 @@ impl<'a> Compiler<'a> {
                     }
                 });
             }
+            if sized {
+                self.rand_size(dy, sid, &sizes, &mut items, &mut rv)?;
+            }
             if elems {
-                return self.err(format!("a constraint on the elements of the rand array '{}' is not supported (only on its size)", dy.name));
+                if dy.objs {
+                    return self.err(format!("a constraint on the elements of the rand array of handles '{}' is not supported", dy.name));
+                }
+                let el = self.rand_elems(dy, obj, &arr, &mut items, &mut only_check)?;
+                dy.solved = true;
+                stages.push(el);
             }
-            if !sized {
-                continue;
-            }
-            let (hn, hs) = self.rand_hidden(dy.sid, 32);
-            // (the constraints of `with` name it in the caller's scope)
-            self.scopes[sid].syms.insert(hn.clone(), Sym::Sig(hs));
-            // (it starts at the array's size: kept when there is no solution)
-            let st = Stmt::Assign { lhs: ExprKind::Ident(hn.clone()).into(), rhs: size_e(this_e(&dy.name)), nonblocking: false, timing: None, line: self.line };
-            self.stmt(&st, dy.sid)?;
-            let he = Expr::from(ExprKind::Ident(hn.clone()));
-            // (the constraints name the new size: the variable)
-            for i in items.iter_mut() {
-                i.it = map_item(&i.it, &|e| replace(e, &sizes, &he));
-            }
-            rv.push(RVar { names: vec![key(&he)], w: 32, signed: true, home: Home::Var { e: he.clone(), sid: dy.sid }, cyc: None, mode: dy.mode.clone() });
-            items.push(Item { it: CItem::Expr { soft: false, e: bin(BinOp::Ge, he.clone(), num(0)) }, sid: dy.sid });
-            // (a bounded queue holds at most its bound's elements)
-            if let Some(max) = dy.max {
-                items.push(Item { it: CItem::Expr { soft: false, e: bin(BinOp::Le, he, num(max as i64)) }, sid: dy.sid });
-            }
-            dy.size = Some(hs);
         }
         // (`a.sum()` and the other reductions of fixed-size arrays: their elements)
         let items = self.expand_reductions(items, &rv)?;
@@ -611,7 +688,7 @@ impl<'a> Compiler<'a> {
         }
         let outer = self.code.rand_obj.replace(h);
         let quiet = early.contains(&true);
-        let r = self.solve(&rv, &items, Some(h), res, if quiet { "" } else { &at });
+        let r = self.solve(&rv, &items, (&only_check, &stages), Some(h), res, if quiet { "" } else { &at });
         let r = r.and_then(|_| self.rand_arrays(&dyns, h, res));
         self.code.rand_obj = outer;
         r?;
@@ -679,6 +756,163 @@ impl<'a> Compiler<'a> {
         Ok(())
     }
 
+    /// The new size of rand array `dy` as one more random variable (its signal in
+    /// `dy.size`), which the items name in place of its `size()` (keys `sizes`).
+    fn rand_size(&mut self, dy: &mut RDyn, sid: usize, sizes: &[String], items: &mut Vec<Item>, rv: &mut Vec<RVar>) -> R<()> {
+        let this_e = |n: &str| Expr::from(ExprKind::Member(Box::new(ExprKind::Ident("this".into()).into()), n.into()));
+        let size_e = |a: Expr| Expr::from(ExprKind::MethodCall(Box::new(a), "size".into(), vec![]));
+        let (hn, hs) = self.rand_hidden(dy.sid, 32);
+        // (the constraints of `with` name it in the caller's scope)
+        self.scopes[sid].syms.insert(hn.clone(), Sym::Sig(hs));
+        // (it starts at the array's size: kept when there is no solution)
+        let st = Stmt::Assign { lhs: ExprKind::Ident(hn.clone()).into(), rhs: size_e(this_e(&dy.name)), nonblocking: false, timing: None, line: self.line };
+        self.stmt(&st, dy.sid)?;
+        let he = Expr::from(ExprKind::Ident(hn.clone()));
+        // (the constraints name the new size: the variable)
+        for i in items.iter_mut() {
+            i.it = map_item(&i.it, &|e| replace(e, sizes, &he));
+        }
+        rv.push(RVar { names: vec![key(&he)], w: 32, signed: true, home: Home::Var { e: he.clone(), sid: dy.sid }, cyc: None, mode: dy.mode.clone() });
+        items.push(Item { it: CItem::Expr { soft: false, e: bin(BinOp::Ge, he.clone(), num(0)) }, sid: dy.sid });
+        // (a bounded queue holds at most its bound's elements)
+        if let Some(max) = dy.max {
+            items.push(Item { it: CItem::Expr { soft: false, e: bin(BinOp::Le, he, num(max as i64)) }, sid: dy.sid });
+        }
+        dy.size = Some(hs);
+        Ok(())
+    }
+
+    /// The elements of rand array `dy` that the items name (keys of the array: `arr`): the
+    /// items on them move to the returned stage (a `foreach` over the array with its
+    /// variable as the stage's index); those naming an element at a constant index outside
+    /// one stay for the end's check (`only_check`) and count for that element in the stage.
+    fn rand_elems(&mut self, dy: &RDyn, obj: Option<&Expr>, arr: &[String], items: &mut Vec<Item>, only_check: &mut Vec<Item>) -> R<Elems> {
+        let (ivn, ivs) = self.rand_hidden(dy.sid, 32);
+        let iv = Expr::from(ExprKind::Ident(ivn.clone()));
+        let mut sids: Vec<usize> = items.iter().map(|i| i.sid).collect();
+        sids.dedup();
+        for s in sids {
+            self.scopes[s].syms.insert(ivn.clone(), Sym::Sig(ivs));
+        }
+        let this_a = Expr::from(ExprKind::Member(Box::new(ExprKind::Ident("this".into()).into()), dy.name.clone()));
+        let at = |a: &Expr| Expr::from(ExprKind::Index(Box::new(a.clone()), Box::new(iv.clone())));
+        let mut names = vec![key(&at(&this_a))];
+        if let Some(o) = obj {
+            names.push(key(&at(&ExprKind::Member(Box::new(o.clone()), dy.name.clone()).into())));
+        }
+        let mut rest = Vec::new();
+        let mut el = Vec::new();
+        for i in items.drain(..) {
+            let mut out: [Vec<CItem>; 3] = Default::default();
+            self.split_elems(&i.it, i.sid, arr, &iv, &dy.name, &mut out)?;
+            let [r, c, e] = out;
+            rest.extend(r.into_iter().map(|it| Item { it, sid: i.sid }));
+            only_check.extend(c.into_iter().map(|it| Item { it, sid: i.sid }));
+            el.extend(e.into_iter().map(|it| Item { it, sid: i.sid }));
+        }
+        *items = rest;
+        let var = RVar { names, w: dy.w, signed: dy.signed, home: Home::Var { e: at(&this_a), sid: dy.sid }, cyc: None, mode: dy.mode.clone() };
+        Ok(Elems { arr: this_a, sid: dy.sid, size: dy.size, queue: dy.queue, iv, var, items: el })
+    }
+
+    /// Item `it` (in scope `sid`) split for the elements of a rand array (keys `arr`, named
+    /// `name`, stage index `iv`) into `out`: [0] the items without them, [1] those naming
+    /// elements at constant indexes (checked only), [2] the items on the element at `iv`.
+    fn split_elems(&self, it: &CItem, sid: usize, arr: &[String], iv: &Expr, name: &str, out: &mut [Vec<CItem>; 3]) -> R<()> {
+        let unsupported = || self.err(format!("this constraint on the elements of the rand array '{name}' is not supported (only at constant indexes and in foreach)"));
+        match it {
+            CItem::Foreach { arr: a, vars, items } if arr.contains(&key(a)) => {
+                let [Some(v)] = vars.as_slice() else { return unsupported() };
+                out[2].extend(items.iter().map(|x| subst_item_to(x, v, iv)));
+            }
+            CItem::If(g, a, b) => {
+                if Self::names_elem(g, arr) {
+                    return unsupported();
+                }
+                let (mut oa, mut ob): ([Vec<CItem>; 3], [Vec<CItem>; 3]) = Default::default();
+                a.iter().try_for_each(|x| self.split_elems(x, sid, arr, iv, name, &mut oa))?;
+                b.iter().try_for_each(|x| self.split_elems(x, sid, arr, iv, name, &mut ob))?;
+                for (k, (xa, xb)) in oa.into_iter().zip(ob).enumerate() {
+                    if !xa.is_empty() || !xb.is_empty() {
+                        out[k].push(CItem::If(g.clone(), xa, xb));
+                    }
+                }
+            }
+            CItem::Implies(g, a) => {
+                if Self::names_elem(g, arr) {
+                    return unsupported();
+                }
+                let mut oa: [Vec<CItem>; 3] = Default::default();
+                a.iter().try_for_each(|x| self.split_elems(x, sid, arr, iv, name, &mut oa))?;
+                for (k, xa) in oa.into_iter().enumerate() {
+                    if !xa.is_empty() {
+                        out[k].push(CItem::Implies(g.clone(), xa));
+                    }
+                }
+            }
+            _ => {
+                let e = Self::item_expr(it);
+                if !Self::names_elem(&e, arr) {
+                    out[0].push(it.clone());
+                    return Ok(());
+                }
+                // the elements it names, at constant indexes (the array itself otherwise)
+                let mut idx: Vec<(String, i64)> = Vec::new();
+                let mut bad = false;
+                Self::walk_expr(&e, &mut |x| {
+                    if let ExprKind::Index(a, i) = &x.kind {
+                        if arr.contains(&key(a)) {
+                            match self.const_value(i, sid) {
+                                Some(k) => idx.push((key(x), k)),
+                                None => bad = true,
+                            }
+                        }
+                    }
+                });
+                let all: Vec<String> = idx.iter().map(|x| x.0.clone()).collect();
+                if bad || Self::names_elem(&replace(&e, &all, &num(0)), arr) {
+                    return unsupported();
+                }
+                out[1].push(it.clone());
+                // (for the element at each of them: that element at `iv`)
+                let mut done: Vec<i64> = Vec::new();
+                for &(_, k) in &idx {
+                    if done.contains(&k) {
+                        continue;
+                    }
+                    done.push(k);
+                    let keys: Vec<String> = idx.iter().filter(|x| x.1 == k).map(|x| x.0.clone()).collect();
+                    let at = |a: &Expr| -> Expr {
+                        match &a.kind {
+                            ExprKind::Index(b, _) if keys.contains(&key(a)) => ExprKind::Index(b.clone(), Box::new(iv.clone())).into(),
+                            _ => a.clone(),
+                        }
+                    };
+                    let moved = map_item(it, &|x| Self::map_expr(x, &at));
+                    out[2].push(CItem::If(bin(BinOp::Eq, iv.clone(), num(k)), vec![moved], vec![]));
+                }
+            }
+        }
+        Ok(())
+    }
+
+    /// Whether `e` names the array with one of the keys `arr`.
+    fn names_elem(e: &Expr, arr: &[String]) -> bool {
+        Self::any_expr(e, &|x| arr.contains(&key(x)))
+    }
+
+    /// `e` with `f` applied to each subexpression, outermost first (a replaced one is not
+    /// entered).
+    fn map_expr(e: &Expr, f: &dyn Fn(&Expr) -> Expr) -> Expr {
+        let r = f(e);
+        if key(&r) != key(e) {
+            return r;
+        }
+        let mut e = e.clone();
+        e.for_each_child_mut(&mut |c| *c = Self::map_expr(c, f));
+        e
+    }
+
     /// Whether `e` names the size of an array (one of the keys `sizes`) or the array (`arr`)
     /// otherwise.
     fn size_uses(e: &Expr, arr: &[String], sizes: &[String], sized: &mut bool, elems: &mut bool) {
@@ -715,7 +949,7 @@ impl<'a> Compiler<'a> {
         }
         let skip = self.emit(Instr::Jz { c: res, w: 32, to: 0 });
         let line = self.line;
-        for dy in dyns {
+        for dy in dyns.iter().filter(|d| !d.solved) {
             let off = self.mode_skip(dy.mode.as_ref(), Some(h))?;
             // (the object through a handle of its own: a randomize() of another object of a
             // class with the same base, called in the loop, sets that class's `this`)
@@ -727,16 +961,7 @@ impl<'a> Compiler<'a> {
             if let Some(hs) = dy.size {
                 let hn = self.sig(hs).name.rsplit('.').next().unwrap().to_string();
                 let n = Expr::from(ExprKind::Ident(hn));
-                if dy.queue {
-                    // (emptied, then as many elements as the size says)
-                    let call = |m: &str, args: Vec<Expr>| Stmt::MethodCall { obj: a.clone(), name: m.into(), args, line };
-                    self.stmt(&call("delete", vec![]), dy.sid)?;
-                    let fill = Stmt::Repeat { count: n, body: Box::new(call("push_back", vec![num(0)])), line };
-                    self.stmt(&fill, dy.sid)?;
-                } else {
-                    let new = Expr::from(ExprKind::NewArray(Box::new(n), None));
-                    self.stmt(&Stmt::Assign { lhs: a.clone(), rhs: new, nonblocking: false, timing: None, line }, dy.sid)?;
-                }
+                self.resize_rand(&a, n, dy.queue, dy.sid)?;
             }
             self.subr.auto_count += 1;
             let iv = format!("$ri{}", self.subr.auto_count);
@@ -1082,13 +1307,15 @@ impl<'a> Compiler<'a> {
     }
 
     /// The solving loop: values for `rv`, `res` = 1 on success, else the old values stay
-    /// and `res` = 0 (a warning is printed at `at`, unless it is empty).
-    fn solve(&mut self, rv: &[RVar], items: &[Item], h: Option<u32>, res: u32, at: &str) -> R<()> {
+    /// and `res` = 0 (a warning is printed at `at`, unless it is empty). The elements of rand
+    /// arrays: the items naming some only to check, the stages giving them values.
+    fn solve(&mut self, rv: &[RVar], items: &[Item], (only_check, stages): (&[Item], &[Elems]), h: Option<u32>, res: u32, at: &str) -> R<()> {
         let items = self.unroll(items)?;
+        let only_check = self.unroll(only_check)?;
         let items = self.disable_soft(items, rv)?;
         // no random variables (`randomize(null)`): whether the constraints hold, the soft
         // ones aside
-        if rv.is_empty() {
+        if rv.is_empty() && stages.is_empty() {
             let mut checks = Vec::new();
             for i in &items {
                 Self::checks(&i.it, None, i.sid, &mut checks);
@@ -1137,10 +1364,14 @@ impl<'a> Compiler<'a> {
         // soft constraints count for the first TRIES attempts
         let limit = self.const_slot(&Const::from_i64(TRIES, 32, true));
         self.emit(Instr::Cmp { op: rt::CmpOp::LtS, d: soft_on, a: tries, b: limit, w: 32 });
+        // (with the items that move a term of a sum or difference to the other side, for the
+        // rules only: `n == s - 1` gives `s == n + 1`)
+        let mut rule_items = items.clone();
+        rule_items.extend(items.iter().flat_map(|i| moved_terms(&i.it).into_iter().map(|it| Item { it, sid: i.sid })));
         let mut rules_of = Vec::new();
         for v in 0..rv.len() {
             let mut r = Vec::new();
-            Self::rules(&items, rv, v, &mut r);
+            Self::rules(&rule_items, rv, v, &mut r);
             rules_of.push(r);
         }
         let order = Self::rand_order(&rules_of);
@@ -1149,65 +1380,22 @@ impl<'a> Compiler<'a> {
             let v = &rv[vi];
             let before = &order[..pos];
             let rules: Vec<&Rule> = rules_of[vi].iter().filter(|r| r.deps.iter().all(|d| before.contains(d))).collect();
-            // (a variable whose rand_mode is off keeps its value: a state variable)
-            let off = self.mode_skip(v.mode.as_ref(), h)?;
-            let val = self.tmp(v.w.max(64));
-            let picked = self.tmp(1);
-            let z1 = self.const_slot(&Const::zero(1));
-            self.emit(Instr::Copy { d: picked, s: z1, w: 1 });
-            // the range the bounds leave (`v < e`, `v >= e`, `v == e`, ...)
-            let bounds = if v.w <= 64 { Some(self.rand_bounds(v, &rules, soft_on)?) } else { None };
-            // a set (inside, dist) whose conditions hold (an inside range within the bounds)
-            for r in rules.iter().copied().filter(|r| matches!(r.kind, RuleKind::Inside(_) | RuleKind::Dist(_))) {
-                let mut skips = vec![self.jump_if(picked)];
-                skips.extend(self.rule_guard(r, soft_on)?);
-                match r.kind {
-                    RuleKind::Inside(set) => self.pick_inside(set, r.sid, v, val, bounds)?,
-                    RuleKind::Dist(d) => self.pick_dist(d, r.sid, v, val)?,
-                    _ => unreachable!(),
-                }
-                let one = self.const_slot(&Const::from_i64(1, 1, false));
-                self.emit(Instr::Copy { d: picked, s: one, w: 1 });
-                self.patch_all(skips);
-            }
-            // otherwise a value in the range the bounds leave
-            let skip = self.jump_if(picked);
-            if let Some((lo, hi)) = bounds {
-                let obj = self.code.rand_obj.unwrap_or(NONE);
-                let f = match v.cyc {
-                    Some(key) => SysFn::RandcPick { lo, hi, w: v.w, signed: v.signed, obj, key },
-                    None => SysFn::RandRange { lo, hi, w: v.w, signed: v.signed, obj },
-                };
-                self.emit(Instr::SysF { d: val, f });
-            } else {
-                self.emit(Instr::SysF { d: val, f: SysFn::RandRange { lo: NONE, hi: NONE, w: v.w, signed: false, obj: self.code.rand_obj.unwrap_or(NONE) } });
-            }
-            self.patch_all(vec![skip]);
-            self.rvar_store(v, val, h)?;
-            self.patch_all(off.into_iter().collect());
+            self.pick(v, &rules, soft_on, h)?;
         }
-        // all constraints hold (the soft ones in the first phase)?
         let ok = self.tmp(1);
         let one = self.const_slot(&Const::from_i64(1, 1, false));
         self.emit(Instr::Copy { d: ok, s: one, w: 1 });
-        let mut checks = Vec::new();
-        for i in &items {
-            Self::checks(&i.it, None, i.sid, &mut checks);
-        }
-        for (e, soft, sid) in checks {
-            let c = self.truth(&e, sid)?;
-            let c1 = self.tmp(1);
-            self.emit(Instr::Red { op: rt::RedOp::Bool, d: c1, s: c.0, w: c.1 });
-            // (x: false)
-            let known = self.tmp(1);
-            self.emit(Instr::Un { op: rt::UnOp::To2, d: known, s: c1, w: 1 });
-            if soft {
-                // soft: (!soft_on || c)
-                let ns = self.tmp(1);
-                self.emit(Instr::Un { op: rt::UnOp::Not, d: ns, s: soft_on, w: 1 });
-                self.emit(Instr::Bin { op: rt::BinOp::Or, d: known, a: known, b: ns, w: 1 });
+        // all constraints hold (the soft ones in the first phase)? first those without
+        // elements of rand arrays; then these elements, one after the other (the arrays first
+        // sized), and the rest
+        self.check_items(items.iter(), soft_on, ok)?;
+        if !stages.is_empty() {
+            let skip = self.emit(Instr::Jz { c: ok, w: 1, to: 0 });
+            for st in stages {
+                self.rand_stage(st, soft_on, h, ok)?;
             }
-            self.emit(Instr::Bin { op: rt::BinOp::And, d: ok, a: ok, b: known, w: 1 });
+            self.check_items(only_check.iter(), soft_on, ok)?;
+            self.patch_all(vec![skip]);
         }
         // the randc variables' values not given yet in their cycles, in the first half of
         // each phase (then a value of a cycle that constraints leave no value of starts a
@@ -1267,6 +1455,116 @@ impl<'a> Compiler<'a> {
         let one32 = self.const_slot(&Const::from_i64(1, 32, true));
         self.emit(Instr::Copy { d: res, s: one32, w: 32 });
         self.patch_all(vec![fail_end]);
+        Ok(())
+    }
+
+    /// A value for variable `v` from `rules` (their variables have theirs) into its home,
+    /// unless its rand_mode is off.
+    fn pick(&mut self, v: &RVar, rules: &[&Rule], soft_on: u32, h: Option<u32>) -> R<()> {
+        // (a variable whose rand_mode is off keeps its value: a state variable)
+        let off = self.mode_skip(v.mode.as_ref(), h)?;
+        let val = self.tmp(v.w.max(64));
+        let picked = self.tmp(1);
+        let z1 = self.const_slot(&Const::zero(1));
+        self.emit(Instr::Copy { d: picked, s: z1, w: 1 });
+        // the range the bounds leave (`v < e`, `v >= e`, `v == e`, ...)
+        let bounds = if v.w <= 64 { Some(self.rand_bounds(v, rules, soft_on)?) } else { None };
+        // a set (inside, dist) whose conditions hold (an inside range within the bounds)
+        for r in rules.iter().copied().filter(|r| matches!(r.kind, RuleKind::Inside(_) | RuleKind::Dist(_))) {
+            let mut skips = vec![self.jump_if(picked)];
+            skips.extend(self.rule_guard(r, soft_on)?);
+            match r.kind {
+                RuleKind::Inside(set) => self.pick_inside(set, r.sid, v, val, bounds)?,
+                RuleKind::Dist(d) => self.pick_dist(d, r.sid, v, val)?,
+                _ => unreachable!(),
+            }
+            let one = self.const_slot(&Const::from_i64(1, 1, false));
+            self.emit(Instr::Copy { d: picked, s: one, w: 1 });
+            self.patch_all(skips);
+        }
+        // otherwise a value in the range the bounds leave
+        let skip = self.jump_if(picked);
+        if let Some((lo, hi)) = bounds {
+            let obj = self.code.rand_obj.unwrap_or(NONE);
+            let f = match v.cyc {
+                Some(key) => SysFn::RandcPick { lo, hi, w: v.w, signed: v.signed, obj, key },
+                None => SysFn::RandRange { lo, hi, w: v.w, signed: v.signed, obj },
+            };
+            self.emit(Instr::SysF { d: val, f });
+        } else {
+            self.emit(Instr::SysF { d: val, f: SysFn::RandRange { lo: NONE, hi: NONE, w: v.w, signed: false, obj: self.code.rand_obj.unwrap_or(NONE) } });
+        }
+        self.patch_all(vec![skip]);
+        self.rvar_store(v, val, h)?;
+        self.patch_all(off.into_iter().collect());
+        Ok(())
+    }
+
+    /// `ok` (1 bit) and-ed with whether the items hold (the soft ones only while `soft_on`).
+    fn check_items<'i>(&mut self, items: impl Iterator<Item = &'i Item>, soft_on: u32, ok: u32) -> R<()> {
+        let mut checks = Vec::new();
+        for i in items {
+            Self::checks(&i.it, None, i.sid, &mut checks);
+        }
+        for (e, soft, sid) in checks {
+        let c = self.truth(&e, sid)?;
+        let c1 = self.tmp(1);
+        self.emit(Instr::Red { op: rt::RedOp::Bool, d: c1, s: c.0, w: c.1 });
+        // (x: false)
+        let known = self.tmp(1);
+        self.emit(Instr::Un { op: rt::UnOp::To2, d: known, s: c1, w: 1 });
+        if soft {
+            // soft: (!soft_on || c)
+            let ns = self.tmp(1);
+            self.emit(Instr::Un { op: rt::UnOp::Not, d: ns, s: soft_on, w: 1 });
+            self.emit(Instr::Bin { op: rt::BinOp::Or, d: known, a: known, b: ns, w: 1 });
+        }
+        self.emit(Instr::Bin { op: rt::BinOp::And, d: ok, a: ok, b: known, w: 1 });
+    }
+        Ok(())
+    }
+
+    /// The elements of a rand array (stage `st`): the array gets its new size, then each
+    /// element a value from the stage's items and `ok` and-ed with whether they hold for it.
+    fn rand_stage(&mut self, st: &Elems, soft_on: u32, h: Option<u32>, ok: u32) -> R<()> {
+        let line = self.line;
+        if let Some(hs) = st.size {
+            let off = self.mode_skip(st.var.mode.as_ref(), h)?;
+            let hn = self.sig(hs).name.rsplit('.').next().unwrap().to_string();
+            let n = Expr::from(ExprKind::Ident(hn));
+            self.resize_rand(&st.arr, n, st.queue, st.sid)?;
+            self.patch_all(off.into_iter().collect());
+        }
+        let ExprKind::Ident(ivn) = &st.iv.kind else { unreachable!() };
+        let set = |v: Expr| Stmt::Assign { lhs: ExprKind::Ident(ivn.clone()).into(), rhs: v, nonblocking: false, timing: None, line };
+        self.stmt(&set(num(0)), st.sid)?;
+        let top = self.here();
+        let size = Expr::from(ExprKind::MethodCall(Box::new(st.arr.clone()), "size".into(), vec![]));
+        let (c, cw) = self.truth(&bin(BinOp::Lt, st.iv.clone(), size), st.sid)?;
+        let exit = self.emit(Instr::Jz { c, w: cw, to: 0 });
+        let mut rules = Vec::new();
+        Self::rules(&st.items, std::slice::from_ref(&st.var), 0, &mut rules);
+        let rules: Vec<&Rule> = rules.iter().collect();
+        self.pick(&st.var, &rules, soft_on, h)?;
+        self.check_items(st.items.iter(), soft_on, ok)?;
+        self.stmt(&set(bin(BinOp::Add, st.iv.clone(), num(1))), st.sid)?;
+        self.emit(Instr::Jmp { to: top });
+        self.patch_all(vec![exit]);
+        Ok(())
+    }
+
+    /// Rand array `a` (in scope `sid`) resized to `n` elements (a queue emptied first).
+    fn resize_rand(&mut self, a: &Expr, n: Expr, queue: bool, sid: usize) -> R<()> {
+        let line = self.line;
+        if queue {
+            let call = |m: &str, args: Vec<Expr>| Stmt::MethodCall { obj: a.clone(), name: m.into(), args, line };
+            self.stmt(&call("delete", vec![]), sid)?;
+            let fill = Stmt::Repeat { count: n, body: Box::new(call("push_back", vec![num(0)])), line };
+            self.stmt(&fill, sid)?;
+        } else {
+            let new = Expr::from(ExprKind::NewArray(Box::new(n), None));
+            self.stmt(&Stmt::Assign { lhs: a.clone(), rhs: new, nonblocking: false, timing: None, line }, sid)?;
+        }
         Ok(())
     }
 
