@@ -803,7 +803,6 @@ pub(super) fn scan(m: &mut [u64], inp: &[u8], pos: &mut usize, eof: &mut bool, f
         }
     };
     let mut ret_eof = false;
-    let pos0 = *pos;
     while fi < f.len() {
         let c = f[fi];
         if ws(c) {
@@ -820,7 +819,7 @@ pub(super) fn scan(m: &mut [u64], inp: &[u8], pos: &mut usize, eof: &mut bool, f
                 fi += 1;
             }
             if at_end(*pos, eof) {
-                ret_eof = n == 0 && *pos == pos0;
+                ret_eof = n == 0;
                 break;
             }
             if inp[*pos] != c {
@@ -910,7 +909,7 @@ pub(super) fn scan(m: &mut [u64], inp: &[u8], pos: &mut usize, eof: &mut bool, f
             }
         }
         if at_end(*pos, eof) {
-            ret_eof = n == 0 && *pos == pos0;
+            ret_eof = n == 0;
             break;
         }
         let start = *pos;

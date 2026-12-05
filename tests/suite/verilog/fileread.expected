@@ -5,7 +5,7 @@ fgets 1: '
 fgets 12: 'hello world
 '
 fscanf 3: ab1z 000010x1 2.500000
-at end: 0 feof 1
+at end: -1 feof 1
 rewound: '12 0x3f -7
 '
 seek: 0
