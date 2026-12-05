@@ -2,7 +2,7 @@
 //! passing, process subroutines for deep calls.
 
 use crate::expr::{has_call, Base};
-use crate::types::{Packed, Type};
+use crate::types::{DynKind, Elem, Leaf, Packed, Type};
 use crate::*;
 use ferrooxide_rt::Target;
 
@@ -514,6 +514,29 @@ impl<'a> Compiler<'a> {
         let mut vals = Vec::new();
         for (i, a) in args.iter().enumerate() {
             let (dir, ps) = ports[i];
+            if let Some((_, n, RefBind::Heap(kind, elem))) = bound.iter().find(|b| b.0 == i) {
+                // an element of a queue or dynamic array: a reference to it, made now (it
+                // follows the element while it is in the array, 7.10.3), private to the
+                // process
+                let ExprKind::Index(arr, ix) = &a.kind else { unreachable!("ref_bindings") };
+                let Ok(Some(Base::Sig(home))) = self.resolve_base(arr, sid) else { unreachable!("ref_bindings") };
+                let k = format!("$refq:{}", saved.len());
+                let old = self.scopes[fscope].syms.get(&k).cloned();
+                self.subr.auto_count += 1;
+                let path = format!("{}.{}.$ref{}", self.scopes[fs_def].name, f.name, self.subr.auto_count);
+                let lo = self.prog.mem.len() as u32;
+                let r = self.new_dyn_kind(path, &k, *elem, *kind, fscope);
+                self.note_frame(lo, self.prog.mem.len() as u32);
+                self.sigs.automatic.insert(r);
+                let home = self.redir(home);
+                self.sigs.ref_homes.insert(r, home);
+                saved.push((k.clone(), old));
+                let slot = self.sig(r).slot;
+                self.elem_ref(arr, ix, slot, sid)?;
+                let zero: Expr = ExprKind::Num(dec(0)).into();
+                sels.insert(n.clone(), ExprKind::Index(Box::new(ExprKind::Ident(k).into()), Box::new(zero)).into());
+                continue;
+            }
             if let Some((_, n, RefBind::Sel)) = bound.iter().find(|b| b.0 == i) {
                 // (the select's indexes are evaluated here, once: the formal names the element
                 // the call was given, 13.5.2)
@@ -637,7 +660,9 @@ impl<'a> Compiler<'a> {
                 continue;
             }
             if !matches!(a.kind, ExprKind::Ident(_) | ExprKind::Hier(_)) {
-                if self.ref_select_ok(a, ps, sid)? {
+                if let Some((kind, elem)) = self.ref_heap_ok(a, ps, sid)? {
+                    out.push((i, pname, RefBind::Heap(kind, elem)));
+                } else if self.ref_select_ok(a, ps, sid)? {
                     out.push((i, pname, RefBind::Sel));
                 }
                 continue;
@@ -702,6 +727,26 @@ impl<'a> Compiler<'a> {
             },
             (_, b) => plain(&b),
         })
+    }
+
+    /// Whether actual `a` of `ref` formal `ps` is an element of a queue or dynamic array
+    /// variable (`q[i]`), of the formal's type: the array's kind and element type.
+    fn ref_heap_ok(&mut self, a: &Expr, ps: u32, sid: usize) -> R<Option<(DynKind, Elem)>> {
+        let ExprKind::Index(arr, _) = &a.kind else { return Ok(None) };
+        if !matches!(arr.kind, ExprKind::Ident(_) | ExprKind::Hier(_)) {
+            return Ok(None);
+        }
+        let Ok(Some(Base::Sig(s))) = self.resolve_base(arr, sid) else { return Ok(None) };
+        let s = self.redir(s);
+        let Type::Dyn { kind, elem } = self.sig_type(s) else { return Ok(None) };
+        let p = self.sig(ps);
+        if matches!(kind, DynKind::Assoc(_)) || elem.nested != NONE || p.depth > 0 || p.event {
+            return Ok(None);
+        }
+        let bits = elem.leaf == Leaf::Bits && elem.class == NONE;
+        let plain = self.layout(ps).is_none_or(|l| l.fields.is_none() && l.enum_names.is_none());
+        let same = elem.ty() == self.sig_type(ps) && plain && (!bits || elem.two_state == self.sigs.two_state.contains(&ps));
+        Ok(same.then_some((kind, elem)))
     }
 
     /// Select `a` (`ref_select_ok`) as the formal's binding in the body (scope `fscope`): its
@@ -1222,4 +1267,6 @@ enum RefBind {
     Var(u32),
     /// a select of a variable, the actual (`ref_select`)
     Sel,
+    /// an element of a queue or dynamic array variable of this kind and element type
+    Heap(DynKind, Elem),
 }

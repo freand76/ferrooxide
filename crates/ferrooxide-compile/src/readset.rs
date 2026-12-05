@@ -60,7 +60,11 @@ impl<'a> Compiler<'a> {
             }
             ExprKind::Ident(n) => {
                 if let Some(Sym::Sig(s)) = self.lookup(n, sid) {
-                    out.push((s, NONE))
+                    out.push((s, NONE));
+                    // (a reference to an element: also the array, whose writes change it)
+                    if let Some(&h) = self.sigs.ref_homes.get(&s) {
+                        out.push((h, NONE));
+                    }
                 }
             }
             ExprKind::Hier(p) => {

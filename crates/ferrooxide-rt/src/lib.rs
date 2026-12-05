@@ -1256,6 +1256,11 @@ pub enum HeapOp {
     Delete,
     /// d = a new array of the elements b..=c of a (those inside it)
     Slice,
+    /// d = a reference to element b of a (IEEE 1800-2017 13.5.2): an array of one element
+    /// whose element is that of a (`Get`/`Set` with index 0) while it is in a; when it leaves
+    /// a (a method removes it, a is freed) the reference keeps its value (7.10.3). Outside
+    /// a: an element of its own with the default value
+    Ref,
     /// append the elements of array c
     Append,
     /// d (1 bit) = arrays a and b have the same size and elements

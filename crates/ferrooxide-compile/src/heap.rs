@@ -240,6 +240,15 @@ impl<'a> Compiler<'a> {
         self.emit(Instr::Heap { op, d, a, b, c, w: elem.w, t, at });
     }
 
+    /// d (64 bits) = a reference to element `i` of queue or dynamic array `arr`
+    /// (`HeapOp::Ref`).
+    pub(crate) fn elem_ref(&mut self, arr: &Expr, i: &Expr, d: u32, sid: usize) -> R<()> {
+        let Some(a) = self.dyn_arr(arr, sid)? else { return self.err("not a queue or dynamic array") };
+        let ix = self.dyn_index(arr, i, sid)?;
+        self.arr_op(&a, HeapOp::Ref, d, ix, NONE);
+        Ok(())
+    }
+
     /// A copy of the array whose handle is in slot `h`: the slot of the new handle.
     pub(crate) fn dyn_copy(&mut self, h: u32, kind: DynKind, elem: Elem) -> u32 {
         // (also for an associative array)
@@ -328,6 +337,9 @@ impl<'a> Compiler<'a> {
         match a.home {
             DynHome::Sig(s) => {
                 self.emit(Instr::Touch { sig: s, old: None });
+                if let Some(&h) = self.sigs.ref_homes.get(&s) {
+                    self.emit(Instr::Touch { sig: h, old: None });
+                }
             }
             DynHome::Prop { h, off } => {
                 self.emit(Instr::Obj { op: rt::ObjOp::Set, d: NONE, a: h, b: a.slot, off, w: 64 });

@@ -655,6 +655,10 @@ pub(crate) struct Sigs {
     pub(crate) member_homes: Vec<(Expr, usize)>,
     /// the arrays holding arrays elements of which are being changed (`DynHome::Elem`)
     pub(crate) outers: Vec<(heap::DynArr, u32)>,
+    /// references to elements of queues and dynamic arrays bound to `ref` arguments
+    /// (`HeapOp::Ref`): the array variable each refers into (a write through the reference
+    /// changes it, a wait on the reference waits on it)
+    pub(crate) ref_homes: HashMap<u32, u32>,
 }
 
 /// Compile parsed modules into a runnable program. `top`: explicit top-level module(s).

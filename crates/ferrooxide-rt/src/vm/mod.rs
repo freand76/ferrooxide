@@ -1491,6 +1491,10 @@ struct HObj {
     rng: i32,
     /// a class object: the values the current cycle of each `randc` property has given
     randc: HashMap<u32, HashSet<u64>>,
+    /// an array: the references to its elements (`HeapOp::Ref`, their objects)
+    refs: Vec<usize>,
+    /// a reference: the array object and the element it refers to (None: it has its own)
+    link: Option<(usize, usize)>,
 }
 
 /// An event object (`Instr::Ev`).

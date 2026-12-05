@@ -59,7 +59,8 @@ wait machinery must not assume static targets (A3).
      store instructions; 7.10.3 needs elements to outlive their removal (queue storage);
      (d) units compile the body once, so every `ref` formal there is (c)-style. Copy
      in/out stays for what a step does not cover, with today's rejections.
-   Then: `ref` (a), (b) done (not yet struct members `s.f`, `a[i].f`), (c)-(d), recursion from `join_any/none` with shared variables, waits on
+   Then: `ref` (a), (b), (c) for queue/darray variables done (not yet struct members
+   `s.f`, `a[i].f`, assoc. elements, properties), (d), recursion from `join_any/none` with shared variables, waits on
    run-time targets (`vif.clk`), VPI callbacks, MCP conditional breakpoints. Left: module
    tasks shared between processes (and disabling a call by name), module functions with
    fork (branches of a call repeated from the same place see the newer call's automatics);
@@ -121,11 +122,12 @@ Data / testbench:
 - Function results with several unpacked dims; unpacked array result in a continuous
   assignment or method call; multi-dim arrays as subroutine arguments; array arguments of
   recursive calls; `static` at top level of an automatic subroutine.
-- `ref` in an inlined call is a reference when given a whole variable, or an element, bit
-  or part select of one (indexes frozen at the call); other actuals (queue, dynamic and
-  associative array elements, struct members, unpacked arrays, nets) and calls through
-  units or process subroutines are copied in and out, and calls where that differs are
-  rejected (steps (c)-(d) of the A3 note).
+- `ref` in an inlined call is a reference when given a whole variable, an element, bit or
+  part select of one (indexes frozen at the call), or an element of a queue or dynamic
+  array variable; other actuals (associative array elements, elements of array properties
+  or of arrays of arrays, struct members, unpacked arrays, nets) and calls through units or
+  process subroutines are copied in and out, and calls where that differs are rejected
+  (steps (c)-(d) of the A3 note).
 - `process`: `process::self().kill();` as a statement.
 - Recursive call from its own `join_any/none` fork: inner branches get a copy of the
   call's variables; blocks with variables around the fork or static fork-block variables are

@@ -371,10 +371,55 @@ impl Sim {
         if bound == 0 || len <= bound {
             return;
         }
+        self.ref_edit(a, n, bound, len, 0);
         let last = self.hmut(a).split_off(bound * n);
         let ls = self.hval(&last[..n], w, t);
         let ty = Self::htype(w, t, false);
         self.hwarn(at, format!("{what} removed {ls} from already full bounded {ty} [{bound}]."));
+    }
+
+    /// Before elements `lo..hi` of the array at `a` (`n` words each) are removed and `ins`
+    /// elements put in their place: the references to its elements (`HeapOp::Ref`) follow
+    /// theirs; those to removed elements get their values as their own (IEEE 1800-2017
+    /// 7.10.3).
+    pub(super) fn ref_edit(&mut self, a: u32, n: usize, lo: usize, hi: usize, ins: usize) {
+        let Some(o) = self.hobj(a).filter(|o| !o.refs.is_empty()) else { return };
+        let refs = o.refs.clone();
+        let ai = self.mem[a as usize] as usize - 1;
+        let mut keep = Vec::new();
+        for r in refs {
+            let Some((_, ei)) = self.heap[r].as_ref().and_then(|x| x.link).filter(|l| l.0 == ai) else { continue };
+            if (lo..hi).contains(&ei) {
+                let v = self.heap[ai].as_ref().unwrap().data[ei * n..(ei + 1) * n].to_vec();
+                let x = self.heap[r].as_mut().unwrap();
+                x.data = v;
+                x.link = None;
+                continue;
+            }
+            if ei >= hi {
+                self.heap[r].as_mut().unwrap().link = Some((ai, ei - (hi - lo) + ins));
+            }
+            keep.push(r);
+        }
+        self.heap[ai].as_mut().unwrap().refs = keep;
+    }
+
+    /// After the elements of the array at `a` were reordered (`perm[new] = old`): the
+    /// references to them follow their elements.
+    pub(super) fn ref_perm(&mut self, a: u32, perm: &[usize]) {
+        let Some(o) = self.hobj(a).filter(|o| !o.refs.is_empty()) else { return };
+        let refs = o.refs.clone();
+        let ai = self.mem[a as usize] as usize - 1;
+        let mut new_of = vec![0; perm.len()];
+        for (k, &old) in perm.iter().enumerate() {
+            new_of[old] = k;
+        }
+        for r in refs {
+            if let Some(x) = self.heap[r].as_mut().filter(|x| x.link.is_some_and(|l| l.0 == ai && l.1 < perm.len())) {
+                let (_, ei) = x.link.unwrap();
+                x.link = Some((ai, new_of[ei]));
+            }
+        }
     }
 
     /// The words of the array at `slot`, to change in place (an empty array gets an object).
@@ -485,6 +530,18 @@ impl Sim {
             v
         };
         let elem = |m: &[u64], s: u32| -> Vec<u64> { m[s as usize..s as usize + n].to_vec() };
+        // a reference to an element of another array: that element
+        let link = if matches!(op, HeapOp::Get | HeapOp::Set) { self.hobj(a).and_then(|o| o.link) } else { None };
+        if let Some((ai, ei)) = link {
+            let arr = &mut self.heap[ai].as_mut().unwrap().data;
+            if op == HeapOp::Get {
+                let v = arr.get(ei * n..(ei + 1) * n).map_or_else(|| dflt(w), <[u64]>::to_vec);
+                self.mem[d as usize..d as usize + n].copy_from_slice(&v);
+            } else if let Some(x) = arr.get_mut(ei * n..(ei + 1) * n) {
+                x.copy_from_slice(&self.mem[c as usize..c as usize + n]);
+            }
+            return;
+        }
         match op {
             HeapOp::Size => {
                 let len = (self.harr(a).len() / n) as i64;
@@ -557,7 +614,23 @@ impl Sim {
                 };
                 self.put_handle(d, h);
             }
+            HeapOp::Ref => {
+                let i = int(&self.mem, b);
+                let len = self.harr(a).len() / n;
+                let h = match i {
+                    Some(i) if i >= 0 && (i as usize) < len => {
+                        let ai = self.mem[a as usize] as usize - 1;
+                        let r = self.alloc_obj(HObj { link: Some((ai, i as usize)), ..Default::default() });
+                        self.heap[ai].as_mut().unwrap().refs.push(r as usize - 1);
+                        r
+                    }
+                    _ => self.alloc_obj(HObj { data: dflt(w), ..Default::default() }),
+                };
+                self.put_handle(d, h);
+            }
             HeapOp::Free => {
+                let len = self.harr(a).len() / n;
+                self.ref_edit(a, n, 0, len, 0);
                 let h = self.mem[a as usize];
                 if h != 0 && self.mem[a as usize + 1] == 0 {
                     if let Some(o) = self.heap.get_mut(h as usize - 1) {
@@ -578,6 +651,7 @@ impl Sim {
             }
             HeapOp::PushFront => {
                 let v = elem(&self.mem, c);
+                self.ref_edit(a, n, 0, 0, 1);
                 self.hmut(a).splice(0..0, v.clone());
                 let what = format!("push_front({})", self.hval(&v, w, t));
                 self.drop_over_bound(a, n, w, t, at, &what);
@@ -591,8 +665,10 @@ impl Sim {
                     }
                     dflt(w)
                 } else if op == HeapOp::PopBack {
+                    self.ref_edit(a, n, len / n - 1, len / n, 0);
                     self.hmut(a).split_off(len - n)
                 } else {
+                    self.ref_edit(a, n, 0, 1, 0);
                     self.hmut(a).drain(0..n).collect()
                 };
                 self.mem[d as usize..d as usize + n].copy_from_slice(&v);
@@ -607,6 +683,7 @@ impl Sim {
                 }
                 match i {
                     Some(i) if i >= 0 && i as usize <= len && (bound == 0 || (i as usize) < bound) => {
+                        self.ref_edit(a, n, i as usize, i as usize, 1);
                         self.hmut(a).splice(i as usize * n..i as usize * n, v.clone());
                         let what = format!("insert({i}, {})", self.hval(&v, w, t));
                         self.drop_over_bound(a, n, w, t, at, &what);
@@ -630,6 +707,8 @@ impl Sim {
             HeapOp::Delete => {
                 if b == NONE {
                     if !self.harr(a).is_empty() {
+                        let len = self.harr(a).len() / n;
+                        self.ref_edit(a, n, 0, len, 0);
                         self.hmut(a).clear();
                     }
                     return;
@@ -637,6 +716,7 @@ impl Sim {
                 let len = self.harr(a).len() / n;
                 match int(&self.mem, b) {
                     Some(i) if i >= 0 && (i as usize) < len => {
+                        self.ref_edit(a, n, i as usize, i as usize + 1, 0);
                         self.hmut(a).drain(i as usize * n..(i as usize + 1) * n);
                     }
                     _ if !t.queue => {}
@@ -652,6 +732,7 @@ impl Sim {
                 if bound != 0 && len > bound {
                     let st = Self::htype(w, t, true);
                     self.hwarn(at, format!("{st} is bounded to have at most {bound} elements, source has {len} elements."));
+                    self.ref_edit(a, n, bound, len, 0);
                     self.hmut(a).truncate(bound * n);
                 }
             }
@@ -792,12 +873,18 @@ impl Sim {
                     return;
                 }
                 let mut items: Vec<&[u64]> = arr.chunks(n).collect();
+                // (the old position of each element, for the references to them)
+                let mut perm: Vec<usize> = (0..items.len()).collect();
                 match o {
-                    OrderOp::Reverse => items.reverse(),
+                    OrderOp::Reverse => {
+                        items.reverse();
+                        perm.reverse();
+                    }
                     OrderOp::Shuffle => {
                         for i in (1..items.len()).rev() {
                             let j = urandom(&mut self.rngs[self.cur_proc as usize], 0, i as u32) as usize;
                             items.swap(i, j);
+                            perm.swap(i, j);
                         }
                     }
                     OrderOp::Sort { desc, signed } | OrderOp::SortBy { desc, signed, .. } => {
@@ -816,11 +903,13 @@ impl Sim {
                             let o = keys[p].partial_cmp(&keys[q]).unwrap_or(std::cmp::Ordering::Equal);
                             if desc { o.reverse() } else { o }
                         });
-                        items = ix.into_iter().map(|k| items[k]).collect();
+                        items = ix.iter().map(|&k| items[k]).collect();
+                        perm = ix;
                     }
                 }
                 let out = items.concat();
                 *self.hmut(a) = out;
+                self.ref_perm(a, &perm);
             }
         }
     }
