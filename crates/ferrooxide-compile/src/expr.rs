@@ -929,7 +929,8 @@ impl<'a> Compiler<'a> {
             }
             ExprKind::Range(a, m, l) => {
                 let (Some(mv), Some(lv)) = (self.select_bound(m, sid)?, self.select_bound(l, sid)?) else {
-                    // an x/z bound: all x (also in a wider context, like Icarus)
+                    // an x/z bound: x (IEEE 1800-2017 11.5.1), over the whole context width,
+                    // since the select has no known width
                     let n = rt::nw(w);
                     let mut a = vec![u64::MAX; n];
                     if !w.is_multiple_of(64) {

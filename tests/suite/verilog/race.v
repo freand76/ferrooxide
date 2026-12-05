@@ -1,5 +1,6 @@
 // expected
-// Scheduling order that testbenches rely on (matches Icarus's FIFO event order):
+// Scheduling order that testbenches rely on (IEEE 1800-2017 4.7 leaves it open; it is
+// fixed as FIFO between active wakes and the combinational settle):
 // - always @* reaches its wait before initial blocks change its inputs
 // - data changed before the clock in the same step: the flop sees the new combinational value
 // - clock changed before the data in the same step: the flop sees the old value

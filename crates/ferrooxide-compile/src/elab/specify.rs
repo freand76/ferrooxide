@@ -118,7 +118,8 @@ impl<'a> Compiler<'a> {
                 }
                 tmax = ExprKind::Cond(newer, Box::new(tvar(src)), Box::new(tmax)).into();
             }
-            // a multi-bit output: the LSB's transition picks the delay for all bits (as Icarus)
+            // a multi-bit output: the LSB's transition picks the delay for all bits (each bit
+            // should take the delay of its own transition: hence the warning)
             let multi = info.width > 1;
             if multi {
                 let w = "sorry: multi-bit module path delays are currently not fully supported.\n     : using the LSB delay for all bits.".to_string();

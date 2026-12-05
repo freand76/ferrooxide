@@ -335,7 +335,8 @@ impl<'a> Compiler<'a> {
             // goes on waiting for its inputs
             let ds = self.delays3(d, sid)?;
             self.store_value(&lhs, v, lw, StoreMode::Inertial(ds))?;
-            // the driven net reads x until the first delayed update (as in Icarus)
+            // the driven net reads x until the first delayed update: the driver has no value
+            // yet, which is unknown, not the undriven net's z
             for (t, _) in self.lhs_targets(&lhs)? {
                 if let Some(Target::Whole { sig }) = t {
                     let i = self.sig(sig).clone();

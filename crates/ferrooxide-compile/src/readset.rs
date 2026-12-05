@@ -130,8 +130,9 @@ impl<'a> Compiler<'a> {
                     }
                 }
                 // signals a function reads besides its arguments: they do not count for
-                // sensitivity (Icarus's continuous assignments and @* follow the arguments
-                // only), but the lint check (synthesis view) includes them
+                // sensitivity (IEEE 1800-2017 9.4.2.2: `@*` takes the identifiers of the
+                // statement, so a call's arguments; a continuous assignment its operands), but
+                // the lint check (synthesis view) includes them
                 if let (ExprKind::Call(name, _), true) = (&e.kind, self.subr.func_reads.get()) {
                     if let Some((f, fs)) = self.lookup_func(name, sid) {
                         // (functions calling each other: each is followed once)

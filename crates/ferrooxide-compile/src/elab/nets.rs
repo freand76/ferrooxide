@@ -432,8 +432,8 @@ impl<'a> Compiler<'a> {
     /// Linked nets form islands (connected through links). One process per island computes all
     /// its nets at once: each net starts from its own drivers, then the links exchange values
     /// (resolve the two sides; a tranif with an unknown control blends) until every path is
-    /// covered. Solving the island in one activation (as Icarus does) avoids the oscillation of
-    /// separate per-link processes in loops. Returns the island nets (they get no resolver).
+    /// covered. Solving the island in one activation avoids the oscillation of separate
+    /// per-link processes in loops. Returns the island nets (they get no resolver).
     pub(crate) fn link_islands(&mut self) -> R<HashSet<u32>> {
         let links = std::mem::take(&mut self.nets.links);
         let mut nets_done = HashSet::new();

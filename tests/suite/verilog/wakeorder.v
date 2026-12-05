@@ -1,5 +1,6 @@
 // expected
-// Order in which processes woken by the same change run (Icarus: newest waiter first).
+// Order in which processes woken by the same change run: newest waiter first (IEEE
+// 1800-2017 4.7 leaves it open; fixed so that runs repeat).
 module tb;
   reg clk = 0;
   always @(posedge clk) $display("%0t flop 1", $time);

@@ -1,5 +1,6 @@
 // expected
-// Function calls in continuous assignments and @* are sensitive to the arguments only (Icarus)
+// Function calls in continuous assignments and @* are sensitive to the arguments only
+// (IEEE 1800-2017 9.4.2.2: not to what the function body reads)
 module top;
   reg g, a;
   reg o;

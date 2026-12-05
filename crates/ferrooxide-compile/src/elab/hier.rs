@@ -284,7 +284,7 @@ impl<'a> Compiler<'a> {
             }
         }
         if let Some(ps) = parent_scope {
-            // after the instance's own children, as Icarus orders them
+            // after the instance's own children: the deepest instance's warnings come first
             self.port_width_warnings(m, sid, ps, &port_conns, &saved_file, inst_line)?;
         }
         self.file = saved_file;
@@ -399,7 +399,8 @@ impl<'a> Compiler<'a> {
         self.code.jobs.push(j);
     }
 
-    /// Icarus's warnings for port connections whose width differs from the port's.
+    /// Warnings for port connections whose width differs from the port's: legal (the value
+    /// is extended or truncated, IEEE 1800-2017 23.3.3), but usually a mistake.
     pub(crate) fn port_width_warnings(
         &mut self,
         m: &'a Module,

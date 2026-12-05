@@ -369,7 +369,8 @@ impl<'a> Compiler<'a> {
                 let n = ((l - r).abs() + 1) as u32;
                 let pws = self.port_widths(m, &ovs)?;
                 self.hier.inst_arrays.insert((sid, inst.name.clone()), (l, r));
-                // elaborated lowest index first, like Icarus
+                // elaborated lowest index first (the standard leaves the order open; a fixed
+                // one makes the time-0 order of the instances' processes repeat)
                 for i in l.min(r)..=l.max(r) {
                     let k = (i - l).unsigned_abs() as u32;
                     let mut conns = Vec::new();
