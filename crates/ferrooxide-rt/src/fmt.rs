@@ -307,6 +307,12 @@ fn binary_words(v: &Val, z: bool) -> Vec<u8> {
     out
 }
 
+/// Whether `c` is a format letter of $display & co. (either case, IEEE 1800-2017 21.2.1.2),
+/// or `%`.
+pub fn is_format_letter(c: char) -> bool {
+    "bodhxsctuzvefgmlp%".contains(c.to_ascii_lowercase())
+}
+
 /// Format the argument list of a $display-family call.
 /// `get(slot, w)` returns the planes of a value.
 /// `texp`: %t prints a time in module units multiplied by 10^texp (simulation ticks).
@@ -332,6 +338,7 @@ pub fn format_args(args: &[FmtArg], mem: &[u64], scope: &str, cell: &str, defaul
                         k += 1;
                         continue;
                     }
+                    let pct = k;
                     k += 1;
                     if k >= chars.len() {
                         break;
@@ -359,6 +366,13 @@ pub fn format_args(args: &[FmtArg], mem: &[u64], scope: &str, cell: &str, defaul
                     }
                     if k >= chars.len() {
                         break;
+                    }
+                    // a letter that is no format (IEEE 1800-2017 21.2.1.2 lists them): printed as
+                    // written, taking no argument (the compiler warns)
+                    if !is_format_letter(chars[k]) {
+                        out.extend(chars[pct..=k].iter().collect::<String>().bytes());
+                        k += 1;
+                        continue;
                     }
                     let upper = matches!(chars[k], 'E' | 'G');
                     let spec = chars[k].to_ascii_lowercase();

@@ -87,7 +87,8 @@ definitions in `lib.rs`.
 
 6. **Fixed (`aa7b698`): `%l` takes an argument** (reproduced). `$display("[%l] [%d]", 7)` prints
    `[          7] []`: `%l`/`%L` (library binding, IEEE 1800-2017 21.2.1.1) takes no argument,
-   like `%m`. `fmt.rs:367` handles only `%m`; an unknown letter also takes one silently.
+   like `%m`. `fmt.rs:367` handles only `%m`; an unknown letter also takes one silently. (Unknown
+   letters: now printed as written, taking no argument, with a compile-time warning.)
 
 ### Smaller issues
 

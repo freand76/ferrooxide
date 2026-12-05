@@ -1754,6 +1754,29 @@ impl<'a> Compiler<'a> {
         }
     }
 
+    /// The first format in string `s` (`%`, flags, width, then a letter) whose letter is no
+    /// format letter: the text after the `%`.
+    fn unknown_format(s: &str) -> Option<String> {
+        let c: Vec<char> = s.chars().collect();
+        let mut k = 0;
+        while k < c.len() {
+            if c[k] != '%' {
+                k += 1;
+                continue;
+            }
+            let st = k + 1;
+            k = st;
+            while k < c.len() && (c[k] == '-' || c[k] == '.' || c[k].is_ascii_digit()) {
+                k += 1;
+            }
+            if k < c.len() && !rt::fmt::is_format_letter(c[k]) {
+                return Some(c[st..=k].iter().collect());
+            }
+            k += 1;
+        }
+        None
+    }
+
     /// The arguments of a formatting system task.
     pub(crate) fn fmt_args(&mut self, args: &[Option<Expr>], sid: usize) -> R<Vec<FmtArg>> {
         let mut v = Vec::new();
@@ -1767,7 +1790,12 @@ impl<'a> Compiler<'a> {
             }
             v.push(match a {
                 None => FmtArg::Empty,
-                Some(Expr { kind: ExprKind::Str(s), .. }) => FmtArg::Lit(s.clone()),
+                Some(Expr { kind: ExprKind::Str(s), .. }) => {
+                    if let Some(bad) = Self::unknown_format(s) {
+                        self.warn(format!("'%{bad}' is no format (IEEE 1800-2017 21.2.1.2): printed as written"));
+                    }
+                    FmtArg::Lit(s.clone())
+                }
                 Some(e) if self.type_of(e, sid)?.is_str() => FmtArg::SVar { s: self.str_expr(e, sid)? },
                 Some(e) if self.type_of(e, sid)?.is_real() => {
                     let fixed = matches!(&e.kind, ExprKind::SysCall(n, a) if n == "$realtime" && a.is_empty())
