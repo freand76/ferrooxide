@@ -39,10 +39,27 @@ wait machinery must not assume static targets (A3).
 2. **Known bugs**: none listed.
 3. **A3 real calls, dynamic waiters** (gate for UVM). First, file splits (pure moves, one
    commit each, suite + clippy): `rt/vm.rs` -> `vm/`, read sets -> `readset.rs`, functions
-   & tasks -> `call.rs` done; real numbers -> `real.rs` when that code changes. Then a
-   review of calls, units and the scheduler's waiters, giving a short design note here (not style
-   fixes). Then: `ref` as a reference,
-   recursion from `join_any/none` with shared variables, waits on
+   & tasks -> `call.rs` done; real numbers -> `real.rs` when that code changes.
+
+   Design note (review of calls, units and waiters, 2026-12-05):
+   - Calls today, three kinds: inlined per call site (static variables: one instance per
+     declaring scope; automatics re-initialized per call); deeper than `SUB_DEPTH` a process
+     subroutine (`CallSub`, temporaries saved); methods, recursion and deep calls of eligible
+     bodies a shared unit (code once, one fixed frame in memory, swapped per activation,
+     interpreted; a waiting call keeps its chain in `unit_susp`). Module tasks are never
+     units (disable by name).
+   - Waiters: static fan-out (signal -> process, ctl, edge; a process wakes when its `wait`
+     equals the ctl); dynamic lists beside it: `unit_waiters` per ctl (triggers still fixed
+     signals), event-object waiters (`Arm`), `awaiters`, suspended processes. A wait on a
+     run-time target (`vif.clk`) needs a per-signal dynamic list filled at the wait.
+   - `ref`, in steps: (a) inlined call, actual a whole variable: bind the formal's name to
+     the actual's signal while the body compiles (no copy); (b) a select with a run-time
+     index: a new symbol kind, base signal + index frozen at the call; (c) heap actuals
+     (queue/array elements, properties): a run-time reference (handle, index) with load and
+     store instructions; 7.10.3 needs elements to outlive their removal (queue storage);
+     (d) units compile the body once, so every `ref` formal there is (c)-style. Copy
+     in/out stays for what a step does not cover, with today's rejections.
+   Then: `ref` (a)-(d), recursion from `join_any/none` with shared variables, waits on
    run-time targets (`vif.clk`), VPI callbacks, MCP conditional breakpoints. Left: module
    tasks shared between processes (and disabling a call by name), module functions with
    fork (branches of a call repeated from the same place see the newer call's automatics);
