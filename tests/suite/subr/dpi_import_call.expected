@@ -1,0 +1,3 @@
+before
+FATAL: dpi_import_call.v:6: DPI-C function c_add has no implementation: no foreign code is loaded
+       Time: 2  Scope: top.add

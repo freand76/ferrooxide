@@ -1,0 +1,22 @@
+module m ();
+  // file scope imports $unit::*
+  function automatic int f;
+    input var int a;
+    input var int arg#2;
+    $fatal("DPI-C function c_f has no implementation: no foreign code is loaded");
+  endfunction
+  function automatic void g;
+    input var int arg#1;
+    input var bit[7:0] arg#2;
+    input var s_t arg#3;
+    output var int y;
+    $fatal("DPI-C function g has no implementation: no foreign code is loaded");
+  endfunction
+  task automatic t;
+    input var string s;
+    $fatal("DPI-C task t has no implementation: no foreign code is loaded");
+  endtask
+endmodule
+package $unit ();
+  typedef struct packed { logic[3:0] a; } s_t;
+endpackage

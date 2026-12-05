@@ -45,6 +45,8 @@ pub struct Parser {
     block_label: Option<String>,
     /// the package being parsed and the index of its scope (`p::T` inside `p`)
     in_package: Option<(String, usize)>,
+    /// in the ports of a prototype: a port may have a type and no name
+    in_proto: bool,
 }
 
 /// What a parser carries from one file to the next of the same compilation unit.
@@ -71,7 +73,7 @@ impl Parser {
             classes.entry(t.to_string()).or_default();
         }
         let file_idx = crate::file_index(&file);
-        Parser { toks, pos: 0, attrs: Attrs::new(), file, file_idx, scopes: vec![unit], packages, classes, in_constraint: false, in_generate: 0, block_label: None, in_package: None }
+        Parser { toks, pos: 0, attrs: Attrs::new(), file, file_idx, scopes: vec![unit], packages, classes, in_constraint: false, in_generate: 0, block_label: None, in_package: None, in_proto: false }
     }
 
     /// What the next file of the compilation unit carries on.

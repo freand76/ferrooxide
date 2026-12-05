@@ -1,8 +1,8 @@
 # ferrooxide — plan
 
 ## Status (2026-12-05)
-- sv-tests 5089/5112 (99.5%), baseline `target/svtests-baseline.res`; chapters 5, 6, 11, 20
-  complete outside UVM. 23 left, ~11 unwinnable (need what the standard forbids, or files
+- sv-tests 5094/5112 (99.6%), baseline `target/svtests-baseline.res`; chapters 5, 6, 11, 20
+  complete outside UVM. 18 left, ~11 unwinnable (need what the standard forbids, or files
   missing).
 - Speed vs Icarus (cycles, `speed` profile): cpuish 13x, mixed 19x, real design 10-13x.
 - Debug: `-i`, `--mcp` (JSON-RPC stdio), `--cdsp` (CXXRTL protocol, value history in
@@ -35,7 +35,7 @@ wait machinery must not assume static targets (A3).
    - `ref` of waiting tasks (needs item 3).
    - checkers, `extern [forkjoin]` tasks of interfaces and `task port.t()` (all parsed, not
      elaborated), covergroups.
-   - DPI (7, needs a C interface): last.
+   - DPI beyond declarations: see item 10.
 2. **Known bugs**: none listed.
 3. **A3 real calls, dynamic waiters** (gate for UVM). First, file splits (pure moves, one
    commit each, suite + clippy): `rt/vm.rs` -> `vm/`, read sets -> `readset.rs`, functions
@@ -73,7 +73,7 @@ wait machinery must not assume static targets (A3).
    used for unit refs only: also for other run-time targets; units to fast ops/JIT when
    hot; then decide on a precompiled UVM library.
 4. **UVM** (168 sv-tests, `-DUVM_NO_DPI`; reproduce with the command `tests/svtests.py`
-   builds for a `uvm` test). 156 pass. Left: covergroups (5 examples), DPI (2),
+   builds for a `uvm` test). 157 pass. Left: covergroups (6 examples),
    uvm_param_vif_config_db (a static property of a class not found), a clock inside a
    sequence (16.13--sequence-multiclock-uvm). Unwinnable: 16.7--sequence-and-uvm (the
    assertion fails by the standard), uvm_alu_config_analysis (file list broken in its
@@ -102,6 +102,94 @@ wait machinery must not assume static targets (A3).
      elaboration/codegen on a large netlist.
 9. **Multi-threading** (A5): per-thread scratch (base pointer in JIT ABI), per-thread NBA
    queues merged in fixed order, only processes without system tasks. Last.
+10. **DPI-C** (IEEE 1800-2017 clause 35, annexes H and I). Wanted for testbenches with C
+    models; sv-tests gain little (the runner builds no C code).
+
+    Done (level 1, declarations): `import "DPI-C"` at file scope, in packages, modules,
+    interfaces and generate blocks, with `pure`/`context`, `c_name =`, and prototype
+    arguments without names (named `arg#N`, see `TfPort::name`). The lowering
+    (`lower/items.rs` `dpi_import`) makes each import an automatic subroutine whose body
+    is `$fatal` "DPI-C function X has no implementation"; `export "DPI-C"` is ignored.
+    Tests: `subr/dpi_import.v`, `subr/dpi_import_call.v`, `subr/dpi_export.v`; parser
+    snapshot `parse/dpi_import`.
+
+    Level 1 checks still missing (all compile-time errors from 35.5): return types
+    other than void, byte, shortint, int, longint, real, shortreal, chandle, string,
+    scalar bit/logic; `pure` with output/inout arguments or on a task; an import and an
+    export of the same C name with different signatures (35.5.4); an export naming a
+    subroutine not declared in that scope (35.7); constant-function calls of imports.
+
+    Level 2, calling C (about a week):
+    - Loading: `-sv_lib name` / `-sv_root dir` (IEEE 1800-2017 35.3 command-line
+      convention), `dlopen`ed with `RTLD_GLOBAL` (`libc` is already a dependency of the
+      CLI); each import's C name resolved with `dlsym` at elaboration end: a missing
+      symbol is an error at the first call only (an uncalled import needs no code), as
+      now. Keeping the single-command goal: `.c`/`.cc`/`.cpp` files on the command line
+      are compiled with `cc -shared -fPIC -I<svdpi.h dir>` into a temporary library.
+    - Lowering: keep the `$fatal` body only as the fallback; carry the import (C name,
+      `pure`/`context`, task or function) on `SubroutineDecl` (new field) instead, so the
+      compiler emits a call instruction instead of inlining the body.
+    - Compiler/runtime: a new generic-path `Instr::DpiCall { import, args, ret }`
+      (not in fast ops or the JIT: those fall back as for other generic instructions);
+      the VM converts arguments, calls through a per-signature stub, converts results
+      and copies outputs back. Stubs: Cranelift-made (the `jit` feature is the default;
+      `--no-jit` is a run-time switch, so stubs can still be made there) or a small set
+      of hand-written signature classes (on x86-64 SysV and AArch64, integer and float
+      arguments use separate register files, so a stub per (ints, floats, return
+      class) count covers all small-value signatures up to the register limits).
+    - Argument mapping (annex H.7): input small values by value (byte/shortint/int/
+      longint as C ints, real double, shortreal float, chandle `void*` = the 64-bit
+      value, string `const char*`, scalar bit/logic `svBit`/`svLogic` u8 with 0,1,2=z,
+      3=x); output/inout by pointer; packed bit vectors `svBitVecVal*` (32-bit chunks),
+      packed logic `svLogicVecVal*` ({aval, bval} per 32 bits: same encoding as our
+      value/unknown planes, 00=0 10=1 01=z 11=x, so only regrouping 64-bit plane words
+      into interleaved 32-bit pairs); fixed unpacked arrays and unpacked structs as C
+      arrays/structs of those element layouts. Strings are interned heap handles: pass
+      a NUL-terminated copy that lives until the call returns; a returned `const char*`
+      is copied and interned. Results with x/z in a 2-state destination become 0.
+    - `svdpi.h` (annex I) shipped in the repo (own declarations), and the functions it
+      declares exported from the `ferrooxide` binary as `#[no_mangle] extern "C"`, with
+      `-Wl,--export-dynamic` (build.rs `rustc-link-arg-bins`) so loaded libraries
+      resolve them: bit/part selects (`svGetBitselBit`, `svGetPartselLogic`, ...),
+      `svDpiVersion`, `svGetNameFromScope`/`svGetScopeFromName`.
+    - Tests: suite tests need a C compiler at test time: either `.c` files beside the
+      `.v` (picked up through a `// c: x.c` header in `tests/suite.sh`) or a `cli` area
+      test that builds its library first.
+
+    Level 3, the rest (weeks):
+    - Open arrays (`int a[]`, `bit [] a` in an import, 35.5.6.1): `svOpenArrayHandle`
+      with the H.12 query/access functions (`svLow`, `svSize`, `svGetArrElemPtr`,
+      `svGetBitArrElem`, ...). Our dynamic arrays and queues are heap handles: the handle
+      points at a descriptor (element type, bounds, data pointer) built for the call;
+      writes through it must reach the heap array (copy back after the call, or expose
+      the heap storage directly when its layout matches).
+    - `context` imports: `svGetScope`/`svSetScope`/`svPutUserData`/`svGetUserData`
+      (35.5.3); the scope is the instance of the import's declaration, so a call site
+      needs its scope id (already known for `%m`).
+    - Exports (35.7): C calls a function of the design synchronously. The loaded library
+      references the exported names, so the symbols must exist before `dlopen`: generate
+      a small C shim per design (each export forwards through a function-pointer table to
+      the VM) and build/load it first with `RTLD_GLOBAL`. The VM must be re-entrant: an
+      exported function runs as a shared unit (`unit.rs`, own frame) to completion inside
+      the foreign call, with `svSetScope` choosing the instance.
+    - Exported tasks that consume time, called from an imported task (35.6): the C stack
+      must be suspended at the wait. Run each imported task call on its own stack (a
+      coroutine crate such as corosensei, or a thread with hand-off) and park it like a
+      waiting unit (`unit_susp`). Needs item 3 (real calls, dynamic waiters) first.
+      Also `disable` of such a call: `svIsDisabledState`/`svAckDisabledState` (35.9).
+    - UVM's own C code (`uvm_dpi.cc`: regex matching, `uvm_hdl_*` backdoor through VPI,
+      `uvm_dpi_get_tool_name`): needs exports, `context`, and VPI handle lookup (item 7,
+      A4) for the HDL backdoor; until then UVM keeps `-DUVM_NO_DPI`.
+
+    sv-tests: level 1 won basejump `*_dma`, `*_dpi_clock_gen`, `*_dramsim3`,
+    `*_ramulator_hbm` and `generated/easyUVM/top` (its import is never called).
+    `uvm_c_stimulus_bl_example` now stops at a covergroup; its C code is never built by
+    the runner, so it cannot pass even with level 3. `cva6_tb_cv64a6_imafdc_sv39` gets
+    past its imports and then aborts ("memory allocation of 2147483648 bytes failed"):
+    `tc_sram`'s `init_val` needs ~2 GB, the runner caps the address space at 2 GB and
+    our own cap (`FX_MAX_MEM_MB`, 2048) lets the allocation through; it elaborates with
+    more memory. Fix: sparse storage for large unpacked arrays, or at least a clean
+    error instead of the abort (the cap should leave room for the rest of the process).
 
 ## Testing pitfalls
 - Fork branches start last to first (trigger another branch after `#0`); `join_any` leaves
@@ -201,7 +289,8 @@ Data / testbench:
   module items: no automatic variables, not in classes or packages); without one outside
   an assertion (not inferred from the procedure). `$inferred_clock`/`$inferred_disable`
   defaults of property arguments.
-- DPI; compound assignment in an expression to a target with side effects.
+- DPI-C calls (declarations only; calling an import ends the simulation, see Next item
+  10); compound assignment in an expression to a target with side effects.
 - Streaming: fixed-size unpacked arrays, assoc arrays, queues/darrays of real/string/handle
   as items; `with` after the first queue/darray of a target.
 - Tagged unions: `unique case matches`, `unique/priority if` with pattern, patterns in case

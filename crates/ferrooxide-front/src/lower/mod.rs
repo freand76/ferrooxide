@@ -374,7 +374,7 @@ impl Lower {
                 }
                 Ok(())
             }
-            t::Item::Typedef(_) | t::Item::Subroutine(_) => self.unit_scoped(it, rest),
+            t::Item::Typedef(_) | t::Item::Subroutine(_) | t::Item::Dpi(_) => self.unit_scoped(it, rest),
             // (IEEE 1800-2017 11.12: in the compilation unit after it)
             t::Item::Let(d) => {
                 self.unit_lets.insert(d.name.clone(), Rc::new((**d).clone()));

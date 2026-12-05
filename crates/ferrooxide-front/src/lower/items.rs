@@ -90,6 +90,10 @@ impl Lower {
             // `export "DPI-C" function f;`: f callable from foreign code, of which there is none
             // (IEEE 1800-2017 35.7)
             t::Item::Dpi(d) if !d.import => {}
+            t::Item::Dpi(d) => {
+                let s = self.dpi_import(d)?;
+                items.push(Item::Subroutine(Box::new(s)));
+            }
             t::Item::Directive(d, _) => self.directive(d),
             t::Item::Timeunits { unit, precision, loc } => {
                 let (u, p) = self.timeunits(*unit, *precision, *loc)?;
@@ -538,6 +542,23 @@ impl Lower {
         r
     }
 
+    /// An imported DPI function or task (IEEE 1800-2017 35.5): a subroutine whose body ends
+    /// the simulation, as no foreign code is loaded.
+    fn dpi_import(&mut self, d: &t::DpiDecl) -> Result<SubroutineDecl> {
+        if d.spec != "DPI-C" && d.spec != "DPI" {
+            return self.err(d.loc, format!("unknown foreign language \"{}\" (expected \"DPI-C\")", d.spec));
+        }
+        // (an imported subroutine has no static state: it may be called again before it
+        // returns, IEEE 1800-2017 35.5.2)
+        let proto = t::Subroutine { lifetime: Some(t::Lifetime::Automatic), body: Some((vec![], vec![])), ..d.proto.clone() };
+        let mut s = self.subroutine_in(&proto, false)?;
+        let c_name = d.c_name.as_deref().unwrap_or(&s.name);
+        let msg = format!("DPI-C {} {c_name} has no implementation: no foreign code is loaded", if s.is_task { "task" } else { "function" });
+        let args = vec![Some(ExprKind::Str(msg).into())];
+        s.body = Stmt::SysTask { name: "$fatal".into(), args, line: d.loc };
+        Ok(s)
+    }
+
     /// Lower a function or task (`method`: of a class).
     fn subroutine_here(&mut self, s: &t::Subroutine, method: bool) -> Result<SubroutineDecl> {
         let line = s.loc;
@@ -607,7 +628,7 @@ impl Lower {
         if let Some(ports) = &s.ports {
             let mut cur: Option<Decl> = None;
             let mut cur_ref = false;
-            for p in ports {
+            for (i, p) in ports.iter().enumerate() {
                 if p.dir.is_some() || p.ty.is_some() || p.var || cur.is_none() {
                     let dir = match p.dir {
                         Some(t::Dir::Ref) => {
@@ -631,7 +652,8 @@ impl Lower {
                     }
                     cur = Some(d);
                 }
-                let n = self.name(&p.name, p.loc);
+                // (a port of a prototype without a name: one no source text can name)
+                let n = if p.name.is_empty() { format!("arg#{}", i + 1) } else { self.name(&p.name, p.loc) };
                 if cur_ref {
                     refs.push(n.clone());
                 }

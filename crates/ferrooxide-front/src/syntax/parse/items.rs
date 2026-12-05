@@ -858,7 +858,10 @@ impl Parser {
 
     /// A subroutine prototype `function int f(int a);` (no body).
     pub(crate) fn subroutine_proto(&mut self) -> Result<Subroutine> {
-        let (mut s, _) = self.subroutine_head(vec![])?;
+        self.in_proto = true;
+        let r = self.subroutine_head(vec![]);
+        self.in_proto = false;
+        let (mut s, _) = r?;
         self.expect_p(";")?;
         s.body = None;
         Ok(s)
@@ -1008,14 +1011,19 @@ impl Parser {
             let var = !self.soft_name_here() && self.eat_kw(Kw::Var);
             // property/sequence ports: `local input`, `untyped`, `sequence`, `property`
             self.eat_kw(Kw::Local);
-            let ty = if self.is_ident() && !self.is_type_start() && matches!(self.peek_at(1), T::Punct("," | ")" | "=" | "[")) && !self.is_ident_at(1)
-                || self.soft_name_here()
+            // `int,` in a prototype: a type without a name (IEEE 1800-2017 A.2.7 note 17)
+            let proto_type = self.in_proto && self.is_type_start() && matches!(self.peek_at(1), T::Punct("," | ")"));
+            let ty = if !proto_type
+                && (self.is_ident() && !self.is_type_start() && matches!(self.peek_at(1), T::Punct("," | ")" | "=" | "[")) && !self.is_ident_at(1)
+                    || self.soft_name_here())
             {
                 None
             } else if matches!(self.kw(), Some(Kw::Untyped | Kw::Sequence | Kw::Property)) {
                 let l = self.loc();
                 self.bump();
                 Some(DataType { kind: TypeKind::Implicit, signed: None, packed: vec![], loc: l })
+            } else if proto_type {
+                Some(self.data_type_or_implicit()?)
             } else {
                 Some(self.decl_type()?)
             };
@@ -1024,7 +1032,7 @@ impl Parser {
                 Some(t) if matches!(t.kind, TypeKind::Implicit) && t.signed.is_none() && t.packed.is_empty() && dir.is_none() && !var => None,
                 t => t,
             };
-            let name = self.ident()?;
+            let name = if self.in_proto && ty.is_some() && matches!(self.peek(), T::Punct("," | ")")) { String::new() } else { self.ident()? };
             let dims = self.unpacked_dims()?;
             let default = if self.eat_p("=") { Some(self.expr()?) } else { None };
             v.push(TfPort { dir, var, ty, name, dims, default, loc });

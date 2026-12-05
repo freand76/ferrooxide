@@ -821,7 +821,7 @@ pub struct TfPort {
     pub var: bool,
     /// as written (inherits from the previous port when it has no type and no direction)
     pub ty: Option<DataType>,
-    /// its name
+    /// its name (empty: none, in a prototype)
     pub name: String,
     /// its unpacked dimensions
     pub dims: Vec<Dim>,
