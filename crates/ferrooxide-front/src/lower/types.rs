@@ -370,11 +370,10 @@ impl Lower {
             }
             // a handle of an interface instance (IEEE 1800-2017 25.9), typed like a class
             // handle of the pseudo class `virtual X` (the compiler's `Compiler::vif_class`);
-            // a modport only restricts access, parameters must match the instances'
-            t::TypeKind::VirtualInterface { name, params, .. } => {
-                if params.is_some() {
-                    return self.unsupported(ty.loc, "a virtual interface with parameter values");
-                }
+            // a modport only restricts access; parameter values (25.9: the instances' must
+            // match) are not checked: an access through the handle is compiled for each
+            // instance of the interface, whatever its parameters
+            t::TypeKind::VirtualInterface { name, .. } => {
                 let dt = DataType::of(TypeKind::VirtualInterface(name.clone()), ty.loc);
                 Ok(Some((dt, TypeName::class())))
             }
