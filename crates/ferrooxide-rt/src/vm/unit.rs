@@ -181,6 +181,16 @@ impl Sim {
                             self.unit_resident(cur, top.prev);
                         }
                         self.unit_chain.pop();
+                        // (the results go to the caller's frame: its activation in memory,
+                        // not another one that ran while this call waited)
+                        match self.unit_chain.last() {
+                            Some(c) => self.unit_resident(c.unit, c.act),
+                            None => {
+                                if let Some(&(bu, bact)) = self.ubinds.get(&p) {
+                                    self.unit_resident(bu, bact);
+                                }
+                            }
+                        }
                         let ds: &[u32] = match self.unit_chain.last() {
                             None => dsts,
                             Some(c) => match &code.units[c.unit as usize][c.pc as usize - 1] {
