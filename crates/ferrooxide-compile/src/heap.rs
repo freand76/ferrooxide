@@ -383,7 +383,8 @@ impl<'a> Compiler<'a> {
     #[allow(clippy::too_many_arguments)] // the operands of one instruction
     /// Emit an operation on an associative array with keys of kind `key`.
     fn assoc_op(&mut self, op: AssocOp, d: u32, a: u32, b: u32, c: u32, elem: Elem, key: KeyKind) {
-        self.emit(Instr::Assoc { op, d, a, b, c, w: elem.w, key, x: elem.x() });
+        let at = if op == AssocOp::Get { self.loc_id() } else { 0 };
+        self.emit(Instr::Assoc { op, d, a, b, c, w: elem.w, key, x: elem.x(), at });
     }
 
     /// The key type of associative array `a` (None: not one).

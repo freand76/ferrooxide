@@ -1899,6 +1899,8 @@ pub enum Instr {
         key: KeyKind,
         /// 4-state elements
         x: bool,
+        /// source location for warnings (`Program::locs`)
+        at: u32,
     },
     /// an operation on class objects; unused operands are NONE
     Obj {

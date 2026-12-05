@@ -929,7 +929,7 @@ impl Sim {
 
     /// An operation on an associative array (`Instr::Assoc`).
     #[allow(clippy::too_many_arguments)]
-    pub(super) fn exec_assoc(&mut self, op: AssocOp, d: u32, a: u32, b: u32, c: u32, w: u32, key: KeyKind, x: bool) {
+    pub(super) fn exec_assoc(&mut self, op: AssocOp, d: u32, a: u32, b: u32, c: u32, w: u32, key: KeyKind, x: bool, at: u32) {
         let n = 2 * nw(w);
         let dflt = || -> Vec<u64> {
             let k = nw(w);
@@ -955,8 +955,14 @@ impl Sim {
                     Some(k) => o.and_then(|o| o.map.get(k)),
                     None => None,
                 };
+                // (IEEE 1800-2017 7.8.6: a read of a key without an entry warns, unless the
+                // array has a default value of its own, 7.9.11)
+                let missing = v.is_none() && o.is_none_or(|o| o.dflt.is_none());
                 let v = v.or_else(|| o.and_then(|o| o.dflt.as_ref())).cloned().unwrap_or_else(dflt);
                 self.mem[d as usize..d as usize + n].copy_from_slice(&v);
+                if missing {
+                    self.hwarn(at, "read of an associative array entry that does not exist: the default value.".into());
+                }
             }
             AssocOp::SetDefault => {
                 let v = self.mem[c as usize..c as usize + n].to_vec();

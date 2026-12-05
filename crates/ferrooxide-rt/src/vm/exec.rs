@@ -965,8 +965,8 @@ impl Sim {
             self.exec_heap(*op, *d, *a, *b, *c, *w, *t, *at);
             return false;
         }
-        if let Instr::Assoc { op, d, a, b, c, w, key, x } = ins {
-            self.exec_assoc(*op, *d, *a, *b, *c, *w, *key, *x);
+        if let Instr::Assoc { op, d, a, b, c, w, key, x, at } = ins {
+            self.exec_assoc(*op, *d, *a, *b, *c, *w, *key, *x, *at);
             return false;
         }
         if let Instr::Obj { op, d, a, b, off, w } = ins {
