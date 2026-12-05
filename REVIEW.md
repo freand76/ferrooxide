@@ -192,12 +192,12 @@ mode except the cases below.
 
 ### Smaller issues
 
-- `$unit::name` is rejected ("this scoped name is not supported", IEEE 1800-2017 3.12.1),
-  correctly reported but missing from PLAN.md "Unsupported (known)".
-- Lint: a variable the block writes is never counted as an input, also when it is read
+- Fixed: `$unit::name` is rejected ("this scoped name is not supported", IEEE 1800-2017 3.12.1),
+  correctly reported but missing from PLAN.md "Unsupported (known)". (Now listed there.)
+- Fixed: Lint: a variable the block writes is never counted as an input, also when it is read
   before it is written (`always @(a) begin y = b; b = a; end` gives no finding for `b`)
   (`lint.rs:36-41`).
-- `Const::to_i64` (`konst.rs:76`) says it saturates at the bounds of i64; it takes the
+- Fixed: `Const::to_i64` (`konst.rs:76`) says it saturates at the bounds of i64; it takes the
   low word (a 65-bit `2**64` gives 0, a 64-bit value ≥ 2**63 a negative number). Wide
   constants in generate conditions and comparisons are right (checked), so the callers
   seem to avoid it there.

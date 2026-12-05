@@ -32,13 +32,16 @@ impl<'a> Compiler<'a> {
         self.subr.func_reads.set(true);
         self.reads_stmt(body, sid, &mut reads);
         self.subr.func_reads.set(false);
-        // variables the block computes itself (temporaries) are not inputs
+        // variables the block computes itself (temporaries) are not inputs, unless they are
+        // read before the block writes them
         let mut written = Vec::new();
         self.blocking_writes(body, sid, &mut written);
+        let mut early = Vec::new();
+        self.read_before_write(body, sid, &mut HashSet::new(), &mut early);
         let mut missing: Vec<String> = reads
             .into_iter()
             .map(|(s, _)| s)
-            .filter(|s| !listed.contains(s) && !written.contains(s))
+            .filter(|s| !listed.contains(s) && (!written.contains(s) || early.contains(s)))
             .map(|s| self.short_name(s, sid))
             .collect();
         missing.sort();
@@ -88,7 +91,80 @@ impl<'a> Compiler<'a> {
         full.clone()
     }
 
-    /// Signals written with blocking assignments anywhere in a statement.
+    /// The signals `st` reads before it has written them with a blocking assignment on every
+    /// path (`done`: those written on every path so far), in `out`.
+    fn read_before_write(&self, st: &Stmt, sid: usize, done: &mut HashSet<u32>, out: &mut Vec<u32>) {
+        let reads = |c: &Self, e: &Expr, done: &HashSet<u32>, out: &mut Vec<u32>| {
+            let mut r = Vec::new();
+            c.reads_expr(e, sid, &mut r);
+            out.extend(r.into_iter().map(|x| x.0).filter(|s| !done.contains(s)));
+        };
+        match st {
+            Stmt::Assign { lhs, rhs, nonblocking: false, timing: None, .. } => {
+                reads(self, rhs, done, out);
+                let mut w = Vec::new();
+                self.lvalue_bases(lhs, sid, &mut w);
+                // (a whole variable: a part-select write leaves the other bits as they were)
+                if matches!(lhs.kind, ExprKind::Ident(_) | ExprKind::Hier(_)) {
+                    done.extend(w);
+                }
+            }
+            Stmt::Block { stmts, fork: None, .. } => {
+                for s in stmts {
+                    self.read_before_write(s, sid, done, out);
+                }
+            }
+            Stmt::If { cond, then_s, else_s, .. } => {
+                reads(self, cond, done, out);
+                let mut a = done.clone();
+                self.read_before_write(then_s, sid, &mut a, out);
+                let mut b = done.clone();
+                if let Some(e) = else_s {
+                    self.read_before_write(e, sid, &mut b, out);
+                }
+                *done = a.intersection(&b).copied().collect();
+            }
+            Stmt::Case { expr, arms, default, .. } => {
+                reads(self, expr, done, out);
+                let mut all: Option<HashSet<u32>> = None;
+                for (labels, b) in arms {
+                    for l in labels {
+                        reads(self, l, done, out);
+                    }
+                    let mut d = done.clone();
+                    self.read_before_write(b, sid, &mut d, out);
+                    all = Some(match all {
+                        Some(x) => x.intersection(&d).copied().collect(),
+                        None => d,
+                    });
+                }
+                let mut d = done.clone();
+                if let Some(df) = default {
+                    self.read_before_write(df, sid, &mut d, out);
+                }
+                *done = match all {
+                    Some(x) => x.intersection(&d).copied().collect(),
+                    None => d,
+                };
+            }
+            Stmt::For { init, cond, step, body, .. } => {
+                self.read_before_write(init, sid, done, out);
+                reads(self, cond, done, out);
+                // (the body may not run: what it writes is not written on every path)
+                let mut d = done.clone();
+                self.read_before_write(body, sid, &mut d, out);
+                self.read_before_write(step, sid, &mut d, out);
+            }
+            // anything else: all its reads count, its writes after them
+            _ => {
+                let mut r = Vec::new();
+                self.reads_stmt(st, sid, &mut r);
+                out.extend(r.into_iter().map(|x| x.0).filter(|s| !done.contains(s)));
+            }
+        }
+    }
+
+    /// The signals `st` writes with blocking assignments, in `out`.
     pub(crate) fn blocking_writes(&self, st: &Stmt, sid: usize, out: &mut Vec<u32>) {
         match st {
             Stmt::Assign { lhs, nonblocking: false, .. } => self.lvalue_bases(lhs, sid, out),

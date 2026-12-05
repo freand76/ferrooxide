@@ -82,7 +82,14 @@ impl Const {
             let sh = 64 - self.w;
             return Some(((v << sh) as i64) >> sh);
         }
-        Some(v as i64)
+        let neg = self.signed && self.bit(self.w - 1).0 == 1;
+        // bits 63 and up: all equal to the sign for the value to fit
+        let fits = (63..self.w).all(|i| (self.bit(i).0 == 1) == neg);
+        Some(match (fits, neg) {
+            (true, _) => v as i64,
+            (false, true) => i64::MIN,
+            (false, false) => i64::MAX,
+        })
     }
 
     /// Known and nonzero.
@@ -228,5 +235,29 @@ impl Const {
         }
         r.signed = n.signed;
         Ok(r)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::Const;
+
+    /// A constant of `w` bits with value words `a`.
+    fn k(w: u32, signed: bool, a: &[u64]) -> Const {
+        let mut c = Const::zero(w);
+        c.a[..a.len()].copy_from_slice(a);
+        c.signed = signed;
+        c
+    }
+
+    #[test]
+    fn to_i64_saturates() {
+        assert_eq!(k(65, false, &[0, 1]).to_i64(), Some(i64::MAX));
+        assert_eq!(k(64, false, &[1 << 63]).to_i64(), Some(i64::MAX));
+        assert_eq!(k(64, true, &[u64::MAX]).to_i64(), Some(-1));
+        assert_eq!(k(65, true, &[u64::MAX, 1]).to_i64(), Some(-1));
+        assert_eq!(k(65, true, &[0, 1]).to_i64(), Some(i64::MIN));
+        assert_eq!(k(65, true, &[5, 0]).to_i64(), Some(5));
+        assert_eq!(k(8, true, &[0xff]).to_i64(), Some(-1));
     }
 }
