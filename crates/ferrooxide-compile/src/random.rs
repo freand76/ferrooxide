@@ -97,6 +97,7 @@ struct RDyn {
 /// The elements of a rand dynamic array or queue that constraints name: one random
 /// variable, the element at an index that a loop over the array moves, given its values
 /// after the other variables.
+#[derive(Clone)]
 struct Elems {
     /// the array (`this.a`, in scope `sid`)
     arr: Expr,
@@ -114,6 +115,16 @@ struct Elems {
     items: Vec<Item>,
 }
 
+/// A soft constraint, made a hard one under a bit of its own.
+struct SoftBit {
+    /// the signal of its bit (1: it counts)
+    sig: u32,
+    /// whether it holds, as an expression in a scope (None: not followed)
+    holds: Option<(Expr, usize)>,
+    /// a slot (1 bit): it was on and did not hold in an attempt of this round
+    viol: u32,
+}
+
 /// A constraint item with the scope its expressions are compiled in.
 #[derive(Clone)]
 struct Item {
@@ -129,8 +140,6 @@ struct Rule<'r> {
     guards: Vec<(&'r Expr, bool, usize)>,
     /// what it says
     kind: RuleKind<'r>,
-    /// a `soft` constraint
-    soft: bool,
     /// the scope its expressions are compiled in
     sid: usize,
     /// the other random variables it reads (indexes into the variables)
@@ -600,16 +609,10 @@ impl<'a> Compiler<'a> {
                 }
             }
         }
-        // (with `disable soft`: by priority, IEEE 1800-2017 18.5.14.1: a base class's before
-        // a derived class's, each class's in their order, `with` last)
-        let mut disable = false;
-        for it in own.iter().flat_map(|(_, k)| k.items.iter()).chain(with.iter().flat_map(|w| w.iter())) {
-            Self::visit(it, &mut |x| disable |= matches!(x, CItem::DisableSoft(_)));
-        }
-        if disable {
-            let rank = |c: u32| chain.iter().position(|&x| x == c).unwrap_or(0);
-            own.sort_by_key(|(c, k)| (rank(*c), self.classes.list[*c as usize].decl.constraints.iter().position(|x| std::ptr::eq(x, *k)).unwrap_or(0)));
-        }
+        // (by priority, IEEE 1800-2017 18.5.14.1: a base class's before a derived class's,
+        // each class's in their order, `with` last)
+        let rank = |c: u32| chain.iter().position(|&x| x == c).unwrap_or(0);
+        own.sort_by_key(|(c, k)| (rank(*c), self.classes.list[*c as usize].decl.constraints.iter().position(|x| std::ptr::eq(x, *k)).unwrap_or(0)));
         for (c, k) in own {
             // (under its constraint_mode() bit)
             let mode = format!("{CONSTRAINT_MODE}{}", k.name);
@@ -1127,9 +1130,9 @@ impl<'a> Compiler<'a> {
                 }
                 Some(d)
             };
-            let rule = |kind: RuleKind<'r>, soft: bool, guards: &Guards<'r>, deps: Vec<usize>| Rule { guards: guards.clone(), kind, soft, sid, deps };
+            let rule = |kind: RuleKind<'r>, guards: &Guards<'r>, deps: Vec<usize>| Rule { guards: guards.clone(), kind, sid, deps };
             match it {
-                CItem::Expr { soft, e } => {
+                CItem::Expr { e, .. } => {
                     // (a conjunction: each part)
                     let mut parts = vec![e];
                     while let Some(x) = parts.pop() {
@@ -1163,20 +1166,20 @@ impl<'a> Compiler<'a> {
                             _ => continue,
                         };
                         if let Some(d) = deps(&[other]) {
-                            out.push(rule(kind, *soft, guards, d));
+                            out.push(rule(kind, guards, d));
                         }
                     }
                 }
                 CItem::Inside { soft, e, set } if is_v(e) => {
                     let es: Vec<&Expr> = set.iter().flat_map(|(a, b)| std::iter::once(a).chain(b.iter())).collect();
                     if let Some(d) = deps(&es) {
-                        out.push(rule(RuleKind::Inside(set), *soft, guards, d));
+                        out.push(rule(RuleKind::Inside(set), guards, d));
                     }
                 }
                 CItem::Dist { soft, e, items } if is_v(e) => {
                     let es: Vec<&Expr> = items.iter().flat_map(|x| std::iter::once(&x.lo).chain(x.hi.iter()).chain(std::iter::once(&x.weight))).collect();
                     if let Some(d) = deps(&es) {
-                        out.push(rule(RuleKind::Dist(items), *soft, guards, d));
+                        out.push(rule(RuleKind::Dist(items), guards, d));
                     }
                 }
                 CItem::Implies(g, items) => {
@@ -1218,17 +1221,14 @@ impl<'a> Compiler<'a> {
         placed
     }
 
-    /// The truth (1 bit) of a rule's conditions and `soft_ok` (soft rules count only in the
-    /// first phase): a jump over the rule's code when it is off. Returns the patch list.
-    fn rule_guard(&mut self, r: &Rule, soft_on: u32) -> R<Vec<usize>> {
+    /// The truth (1 bit) of a rule's conditions (a soft constraint's: its bit among them):
+    /// a jump over the rule's code when it is off. Returns the patch list.
+    fn rule_guard(&mut self, r: &Rule) -> R<Vec<usize>> {
         let mut skips = Vec::new();
         for &(g, pol, gs) in &r.guards {
             let e = if pol { g.clone() } else { ExprKind::Unary(UnOp::LNot, Box::new(g.clone())).into() };
             let (c, cw) = self.truth(&e, gs)?;
             skips.push(self.emit(Instr::Jz { c, w: cw, to: 0 }));
-        }
-        if r.soft {
-            skips.push(self.emit(Instr::Jz { c: soft_on, w: 1, to: 0 }));
         }
         Ok(skips)
     }
@@ -1368,14 +1368,29 @@ impl<'a> Compiler<'a> {
                 p
             })
             .collect();
+        // the soft constraints: hard ones under bits of their own, all on at first; after
+        // each TRIES attempts without a solution, the one of lowest priority (IEEE 1800-2017
+        // 18.5.14.1: first in `items`) that did not hold is off (all are, if none such)
+        let mut softs = Vec::new();
+        let items = self.soft_bits(&items, true, &mut softs);
+        let only_check = self.soft_bits(&only_check, true, &mut softs);
+        let stages: Vec<Elems> = stages
+            .iter()
+            .map(|st| Elems { items: self.soft_bits(&st.items, false, &mut softs), ..st.clone() })
+            .collect();
+        let one1 = self.const_slot(&Const::from_i64(1, 1, false));
+        let zero1 = self.const_slot(&Const::zero(1));
+        for sb in &softs {
+            self.emit(Instr::Store { t: Target::Whole { sig: sb.sig }, s: one1, mode: rt::StoreMode::Blocking });
+            self.emit(Instr::Copy { d: sb.viol, s: zero1, w: 1 });
+        }
         let tries = self.ptmp(32);
         let zero = self.const_slot(&Const::zero(32));
         self.emit(Instr::Copy { d: tries, s: zero, w: 32 });
-        let soft_on = self.ptmp(1);
         let top = self.here();
-        // soft constraints count for the first TRIES attempts
-        let limit = self.const_slot(&Const::from_i64(TRIES, 32, true));
-        self.emit(Instr::Cmp { op: rt::CmpOp::LtS, d: soft_on, a: tries, b: limit, w: 32 });
+        if !softs.is_empty() {
+            self.soft_round(&softs, tries)?;
+        }
         // (with the items that move a term of a sum or difference to the other side, for the
         // rules only: `n == s - 1` gives `s == n + 1`)
         let mut rule_items = items.clone();
@@ -1414,7 +1429,7 @@ impl<'a> Compiler<'a> {
                         _ => continue,
                     };
                     let guards = r.guards.iter().chain(&q.guards).copied().collect();
-                    more.push(Rule { guards, kind, soft: r.soft || q.soft, sid: q.sid, deps: vec![] });
+                    more.push(Rule { guards, kind, sid: q.sid, deps: vec![] });
                 }
             }
             rules_of[vi].extend(more);
@@ -1424,7 +1439,7 @@ impl<'a> Compiler<'a> {
             let v = &rv[vi];
             let before = &order[..pos];
             let rules: Vec<&Rule> = rules_of[vi].iter().filter(|r| r.deps.iter().all(|d| before.contains(d))).collect();
-            self.pick(v, &rules, soft_on, h)?;
+            self.pick(v, &rules, h)?;
         }
         let ok = self.tmp(1);
         let one = self.const_slot(&Const::from_i64(1, 1, false));
@@ -1432,14 +1447,26 @@ impl<'a> Compiler<'a> {
         // all constraints hold (the soft ones in the first phase)? first those without
         // elements of rand arrays; then these elements, one after the other (the arrays first
         // sized), and the rest
-        self.check_items(items.iter(), soft_on, ok)?;
+        self.check_items(items.iter(), ok)?;
         if !stages.is_empty() {
             let skip = self.emit(Instr::Jz { c: ok, w: 1, to: 0 });
-            for st in stages {
-                self.rand_stage(st, soft_on, h, ok)?;
+            for st in &stages {
+                self.rand_stage(st, h, ok)?;
             }
-            self.check_items(only_check.iter(), soft_on, ok)?;
+            self.check_items(only_check.iter(), ok)?;
             self.patch_all(vec![skip]);
+        }
+        // (the soft constraints that are on and do not hold)
+        for sb in &softs {
+            let Some((e, sid)) = &sb.holds else { continue };
+            let (c, cw) = self.truth(e, *sid)?;
+            let c1 = self.tmp(1);
+            self.emit(Instr::Red { op: rt::RedOp::Bool, d: c1, s: c, w: cw });
+            self.emit(Instr::Un { op: rt::UnOp::To2, d: c1, s: c1, w: 1 });
+            self.emit(Instr::Un { op: rt::UnOp::Not, d: c1, s: c1, w: 1 });
+            let on = self.sig(sb.sig).slot;
+            self.emit(Instr::Bin { op: rt::BinOp::And, d: c1, a: c1, b: on, w: 1 });
+            self.emit(Instr::Bin { op: rt::BinOp::Or, d: sb.viol, a: sb.viol, b: c1, w: 1 });
         }
         // the randc variables' values not given yet in their cycles, in the first half of
         // each phase (then a value of a cycle that constraints leave no value of starts a
@@ -1468,7 +1495,7 @@ impl<'a> Compiler<'a> {
         // another attempt
         let one32 = self.const_slot(&Const::from_i64(1, 32, true));
         self.emit(Instr::Bin { op: rt::BinOp::Add, d: tries, a: tries, b: one32, w: 32 });
-        let all = self.const_slot(&Const::from_i64(2 * TRIES, 32, true));
+        let all = self.const_slot(&Const::from_i64((softs.len().max(1) as i64 + 1) * TRIES, 32, true));
         let more = self.tmp(1);
         self.emit(Instr::Cmp { op: rt::CmpOp::LtS, d: more, a: tries, b: all, w: 32 });
         let again = self.emit(Instr::Jz { c: more, w: 1, to: 0 });
@@ -1499,6 +1526,88 @@ impl<'a> Compiler<'a> {
         let one32 = self.const_slot(&Const::from_i64(1, 32, true));
         self.emit(Instr::Copy { d: res, s: one32, w: 32 });
         self.patch_all(vec![fail_end]);
+        Ok(())
+    }
+
+    /// The items with each soft constraint a hard one under a new bit of its own
+    /// (`SoftBit`, appended to `softs` in the items' order; `follow`: whether it holds is
+    /// recorded).
+    fn soft_bits(&mut self, items: &[Item], follow: bool, softs: &mut Vec<SoftBit>) -> Vec<Item> {
+        /// `it` (under conditions `guards`) with its soft constraints replaced.
+        fn walk(me: &mut Compiler, it: &CItem, sid: usize, guards: &mut Vec<Expr>, follow: bool, softs: &mut Vec<SoftBit>) -> CItem {
+            let hard = match it {
+                CItem::Expr { soft: true, e } => CItem::Expr { soft: false, e: e.clone() },
+                CItem::Inside { soft: true, e, set } => CItem::Inside { soft: false, e: e.clone(), set: set.clone() },
+                CItem::Dist { soft: true, e, items } => CItem::Dist { soft: false, e: e.clone(), items: items.clone() },
+                CItem::Implies(g, v) => {
+                    guards.push(g.clone());
+                    let v = v.iter().map(|x| walk(me, x, sid, guards, follow, softs)).collect();
+                    guards.pop();
+                    return CItem::Implies(g.clone(), v);
+                }
+                CItem::If(g, a, b) => {
+                    guards.push(g.clone());
+                    let a = a.iter().map(|x| walk(me, x, sid, guards, follow, softs)).collect();
+                    guards.pop();
+                    guards.push(ExprKind::Unary(UnOp::LNot, Box::new(g.clone())).into());
+                    let b = b.iter().map(|x| walk(me, x, sid, guards, follow, softs)).collect();
+                    guards.pop();
+                    return CItem::If(g.clone(), a, b);
+                }
+                _ => return it.clone(),
+            };
+            let (n, sig) = me.rand_hidden(sid, 1);
+            let holds = follow.then(|| {
+                let e = Compiler::item_expr(&hard);
+                let e = match guards.iter().cloned().reduce(|a, b| bin(BinOp::LAnd, a, b)) {
+                    Some(g) => bin(BinOp::LOr, ExprKind::Unary(UnOp::LNot, Box::new(g)).into(), e),
+                    None => e,
+                };
+                (e, sid)
+            });
+            let viol = me.ptmp(1);
+            softs.push(SoftBit { sig, holds, viol });
+            CItem::If(ExprKind::Ident(n).into(), vec![hard], vec![])
+        }
+        items.iter().map(|i| Item { it: walk(self, &i.it, i.sid, &mut Vec::new(), follow, softs), sid: i.sid }).collect()
+    }
+
+    /// At the start of an attempt: after each TRIES attempts (`tries`) without a solution,
+    /// the soft constraint of lowest priority that was on and did not hold is off (all are,
+    /// if none such), and none counts as not holding.
+    fn soft_round(&mut self, softs: &[SoftBit], tries: u32) -> R<()> {
+        let t = self.const_slot(&Const::from_i64(TRIES, 32, true));
+        let z32 = self.const_slot(&Const::zero(32));
+        let ph = self.tmp(32);
+        self.emit(Instr::Bin { op: rt::BinOp::Mod, d: ph, a: tries, b: t, w: 32 });
+        let (at, started) = (self.tmp(1), self.tmp(1));
+        self.emit(Instr::Cmp { op: rt::CmpOp::Eq, d: at, a: ph, b: z32, w: 32 });
+        self.emit(Instr::Cmp { op: rt::CmpOp::Ne, d: started, a: tries, b: z32, w: 32 });
+        self.emit(Instr::Bin { op: rt::BinOp::And, d: at, a: at, b: started, w: 1 });
+        let skip = self.emit(Instr::Jz { c: at, w: 1, to: 0 });
+        let (one1, zero1) = (self.const_slot(&Const::from_i64(1, 1, false)), self.const_slot(&Const::zero(1)));
+        let found = self.ptmp(1);
+        self.emit(Instr::Copy { d: found, s: zero1, w: 1 });
+        let off = |me: &mut Self, sig: u32| me.emit(Instr::Store { t: Target::Whole { sig }, s: zero1, mode: rt::StoreMode::Blocking });
+        let mut done = Vec::new();
+        for sb in softs.iter().filter(|sb| sb.holds.is_some()) {
+            let on = self.sig(sb.sig).slot;
+            let c = self.tmp(1);
+            self.emit(Instr::Bin { op: rt::BinOp::And, d: c, a: on, b: sb.viol, w: 1 });
+            let next = self.emit(Instr::Jz { c, w: 1, to: 0 });
+            off(self, sb.sig);
+            self.emit(Instr::Copy { d: found, s: one1, w: 1 });
+            done.push(self.emit(Instr::Jmp { to: 0 }));
+            self.patch_all(vec![next]);
+        }
+        for sb in softs {
+            off(self, sb.sig);
+        }
+        self.patch_all(done);
+        for sb in softs {
+            self.emit(Instr::Copy { d: sb.viol, s: zero1, w: 1 });
+        }
+        self.patch_all(vec![skip]);
         Ok(())
     }
 
@@ -1588,7 +1697,7 @@ impl<'a> Compiler<'a> {
 
     /// A value for variable `v` from `rules` (their variables have theirs) into its home,
     /// unless its rand_mode is off.
-    fn pick(&mut self, v: &RVar, rules: &[&Rule], soft_on: u32, h: Option<u32>) -> R<()> {
+    fn pick(&mut self, v: &RVar, rules: &[&Rule], h: Option<u32>) -> R<()> {
         // (a variable whose rand_mode is off keeps its value: a state variable)
         let off = self.mode_skip(v.mode.as_ref(), h)?;
         let val = self.tmp(v.w.max(64));
@@ -1596,11 +1705,11 @@ impl<'a> Compiler<'a> {
         let z1 = self.const_slot(&Const::zero(1));
         self.emit(Instr::Copy { d: picked, s: z1, w: 1 });
         // the range the bounds leave (`v < e`, `v >= e`, `v == e`, ...)
-        let bounds = if v.w <= 64 { Some(self.rand_bounds(v, rules, soft_on)?) } else { None };
+        let bounds = if v.w <= 64 { Some(self.rand_bounds(v, rules)?) } else { None };
         // a set (inside, dist) whose conditions hold (an inside range within the bounds)
         for r in rules.iter().copied().filter(|r| matches!(r.kind, RuleKind::Inside(_) | RuleKind::Dist(_))) {
             let mut skips = vec![self.jump_if(picked)];
-            skips.extend(self.rule_guard(r, soft_on)?);
+            skips.extend(self.rule_guard(r)?);
             match r.kind {
                 RuleKind::Inside(set) => self.pick_inside(set, r.sid, v, val, bounds)?,
                 RuleKind::Dist(d) => self.pick_dist(d, r.sid, v, val)?,
@@ -1628,33 +1737,26 @@ impl<'a> Compiler<'a> {
         Ok(())
     }
 
-    /// `ok` (1 bit) and-ed with whether the items hold (the soft ones only while `soft_on`).
-    fn check_items<'i>(&mut self, items: impl Iterator<Item = &'i Item>, soft_on: u32, ok: u32) -> R<()> {
+    /// `ok` (1 bit) and-ed with whether the items hold.
+    fn check_items<'i>(&mut self, items: impl Iterator<Item = &'i Item>, ok: u32) -> R<()> {
         let mut checks = Vec::new();
         for i in items {
             Self::checks(&i.it, None, i.sid, &mut checks);
         }
-        for (e, soft, sid) in checks {
-        let c = self.truth(&e, sid)?;
-        let c1 = self.tmp(1);
-        self.emit(Instr::Red { op: rt::RedOp::Bool, d: c1, s: c.0, w: c.1 });
-        // (x: false)
-        let known = self.tmp(1);
-        self.emit(Instr::Un { op: rt::UnOp::To2, d: known, s: c1, w: 1 });
-        if soft {
-            // soft: (!soft_on || c)
-            let ns = self.tmp(1);
-            self.emit(Instr::Un { op: rt::UnOp::Not, d: ns, s: soft_on, w: 1 });
-            self.emit(Instr::Bin { op: rt::BinOp::Or, d: known, a: known, b: ns, w: 1 });
+        for (e, _, sid) in checks {
+            let c = self.truth(&e, sid)?;
+            let c1 = self.tmp(1);
+            self.emit(Instr::Red { op: rt::RedOp::Bool, d: c1, s: c.0, w: c.1 });
+            // (x: false)
+            self.emit(Instr::Un { op: rt::UnOp::To2, d: c1, s: c1, w: 1 });
+            self.emit(Instr::Bin { op: rt::BinOp::And, d: ok, a: ok, b: c1, w: 1 });
         }
-        self.emit(Instr::Bin { op: rt::BinOp::And, d: ok, a: ok, b: known, w: 1 });
-    }
         Ok(())
     }
 
     /// The elements of a rand array (stage `st`): the array gets its new size, then each
     /// element a value from the stage's items and `ok` and-ed with whether they hold for it.
-    fn rand_stage(&mut self, st: &Elems, soft_on: u32, h: Option<u32>, ok: u32) -> R<()> {
+    fn rand_stage(&mut self, st: &Elems, h: Option<u32>, ok: u32) -> R<()> {
         let line = self.line;
         if let Some(hs) = st.size {
             let off = self.mode_skip(st.var.mode.as_ref(), h)?;
@@ -1673,8 +1775,8 @@ impl<'a> Compiler<'a> {
         let mut rules = Vec::new();
         Self::rules(&st.items, std::slice::from_ref(&st.var), 0, &mut rules);
         let rules: Vec<&Rule> = rules.iter().collect();
-        self.pick(&st.var, &rules, soft_on, h)?;
-        self.check_items(st.items.iter(), soft_on, ok)?;
+        self.pick(&st.var, &rules, h)?;
+        self.check_items(st.items.iter(), ok)?;
         self.stmt(&set(bin(BinOp::Add, st.iv.clone(), num(1))), st.sid)?;
         self.emit(Instr::Jmp { to: top });
         self.patch_all(vec![exit]);
@@ -1699,7 +1801,7 @@ impl<'a> Compiler<'a> {
     /// The range (lo, hi: 64-bit slots) the bounds among `rules` leave for `v` (at most 64
     /// bits): its type's range narrowed by `v > e`, `v <= e`, `v == e`, ... whose conditions
     /// hold.
-    fn rand_bounds(&mut self, v: &RVar, rules: &[&Rule], soft_on: u32) -> R<(u32, u32)> {
+    fn rand_bounds(&mut self, v: &RVar, rules: &[&Rule]) -> R<(u32, u32)> {
         let (lo, hi) = (self.tmp(64), self.tmp(64));
         let (min, max) = if v.signed {
             (-(1i128 << (v.w - 1)), (1i128 << (v.w - 1)) - 1)
@@ -1718,7 +1820,7 @@ impl<'a> Compiler<'a> {
                 RuleKind::Eq(e) => (e, true, true, false),
                 _ => continue,
             };
-            let skips = self.rule_guard(r, soft_on)?;
+            let skips = self.rule_guard(r)?;
             let b = self.bound64(e, r.sid, v)?;
             let b2 = self.tmp(64);
             let op = if is_lo { rt::BinOp::Add } else { rt::BinOp::Sub };

@@ -158,16 +158,17 @@ Data / testbench:
   declared in a class. A specialization (`C #(x)`, not the defaults) first used after a
   virtual call that could reach it was compiled (rejected).
 - Randomization: a disjunction guides the values through one of its parts at random per
-  attempt (no search); soft constraints that conflict are all dropped (no priorities, except
-  `disable soft`); objects of rand handles that constraints name are randomized first,
-  their members then state variables (a few rounds; no joint solution); rand members of
-  packed structs and unions, randc unpacked struct members, rand arrays of unpacked
-  structs; a rand array member of a struct is one variable (constraints on its elements are
-  only checked); `disable soft` under conditions on random variables; `rand_mode()` of
-  an element of a rand array. Elements of rand darrays/queues: constraints only at
-  constant indexes or in a `foreach` over the array, not on arrays of handles; elements get
-  values in index order after the other variables (one naming a later element sees its old
-  value); the array keeps its new size and elements when there is no solution.
+  attempt (no search); soft constraints that conflict: after each 1000 attempts the
+  lowest of priority that failed is dropped (not a search for the best set); objects of
+  rand handles that constraints name are randomized first, their members then state
+  variables (a few rounds; no joint solution); rand members of packed structs and unions,
+  randc unpacked struct members, rand arrays of unpacked structs; a rand array member of
+  a struct is one variable (constraints on its elements are only checked); `disable soft`
+  under conditions on random variables; `rand_mode()` of an element of a rand array.
+  Elements of rand darrays/queues: constraints only at constant indexes or in a `foreach`
+  over the array, not on arrays of handles; elements get values in index order after the
+  other variables (one naming a later element sees its old value); the array keeps its
+  new size and elements when there is no solution.
 - randsequence: productions returning values or recursive; `rand join` with arguments,
   alternatives, `return`; `rand join` weight ignored.
 - Programs run in Active region; no implicit `$finish` when programs end.
