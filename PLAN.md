@@ -59,8 +59,8 @@ wait machinery must not assume static targets (A3).
      store instructions; 7.10.3 needs elements to outlive their removal (queue storage);
      (d) units compile the body once, so every `ref` formal there is (c)-style. Copy
      in/out stays for what a step does not cover, with today's rejections.
-   Then: `ref` (a), (b), (c) for queue/darray variables done (not yet struct members
-   `s.f`, `a[i].f`, assoc. elements, properties), (d), recursion from `join_any/none` with shared variables, waits on
+   Then: `ref` (a), (b) with struct members, (c) for queue/darray variables done (not yet
+   assoc. elements, properties, members of heap elements), (d), recursion from `join_any/none` with shared variables, waits on
    run-time targets (`vif.clk`), VPI callbacks, MCP conditional breakpoints. Left: module
    tasks shared between processes (and disabling a call by name), module functions with
    fork (branches of a call repeated from the same place see the newer call's automatics);
@@ -123,9 +123,10 @@ Data / testbench:
   assignment or method call; multi-dim arrays as subroutine arguments; array arguments of
   recursive calls; `static` at top level of an automatic subroutine.
 - `ref` in an inlined call is a reference when given a whole variable, an element, bit or
-  part select of one (indexes frozen at the call), or an element of a queue or dynamic
-  array variable; other actuals (associative array elements, elements of array properties
-  or of arrays of arrays, struct members, unpacked arrays, nets) and calls through units or
+  part select or whole struct member of one (indexes frozen at the call), or an element of
+  a queue or dynamic array variable; other actuals (associative array elements, elements of
+  array properties or of arrays of arrays, parts of struct members, members of queue
+  elements or properties, unpacked arrays, nets) and calls through units or
   process subroutines are copied in and out, and calls where that differs are rejected
   (steps (c)-(d) of the A3 note).
 - `process`: `process::self().kill();` as a statement.

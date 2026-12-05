@@ -687,16 +687,22 @@ impl<'a> Compiler<'a> {
     }
 
     /// Whether actual `a` of `ref` formal `ps` is a select the formal can name: element and
-    /// bit or part selects (`m[i][j]`, `v[i]`, `v[k +: 4]`, constant part selects) of a
-    /// variable that is not a queue, dynamic or associative array, of the formal's type.
+    /// bit or part selects (`m[i][j]`, `v[i]`, `v[k +: 4]`, constant part selects) or whole
+    /// struct members (`s.f`, `a[i].f`) of a variable that is not a queue, dynamic or
+    /// associative array, of the formal's type.
     fn ref_select_ok(&mut self, a: &Expr, ps: u32, sid: usize) -> R<bool> {
         // the variable under the selects, and the number of selects
         let mut root = a;
         let mut n = 0;
+        let mut member = false;
         loop {
             root = match &root.kind {
                 ExprKind::Index(b, _) | ExprKind::IndexedRange(b, _, _, _) => b,
                 ExprKind::Range(b, m, l) if self.is_const_expr(m, sid) && self.is_const_expr(l, sid) => b,
+                ExprKind::Member(b, _) => {
+                    member = true;
+                    b
+                }
                 ExprKind::Ident(_) => break,
                 _ => return Ok(false),
             };
@@ -715,11 +721,28 @@ impl<'a> Compiler<'a> {
         if x.kind == SigKind::Wire || x.event || p.depth > 0 || matches!(self.sig_type(s), Type::Dyn { .. }) {
             return Ok(false);
         }
-        if self.sigs.two_state.contains(&s) != self.sigs.two_state.contains(&ps) || !matches!(self.type_of(a, sid), Ok(t) if t == self.sig_type(ps)) {
+        if !matches!(self.type_of(a, sid), Ok(t) if t == self.sig_type(ps)) {
             return Ok(false);
         }
         // an element (the array's packed type): the same layout; a select: plain bits
         let plain = |l: &Option<Rc<Packed>>| l.as_ref().is_none_or(|l| l.fields.is_none() && l.enum_names.is_none());
+        if member {
+            // a whole member of a struct variable (`s.f`, `a[i].f`): bits (no tagged union
+            // member, nothing on the heap) of the formal's kind and layout
+            let Some(Ok(w)) = self.struct_walk(a, sid, true) else { return Ok(false) };
+            let Some(t) = w.ty.filter(|t| !w.tag_write && w.leaf == Leaf::Bits && t.dyn_arr.is_none() && t.class.is_none()) else { return Ok(false) };
+            if t.two_state != self.sigs.two_state.contains(&ps) {
+                return Ok(false);
+            }
+            let pl = self.layout(ps);
+            return Ok(match &pl {
+                Some(l) if t.fields.is_some() || l.fields.is_some() => t.same_shape(l),
+                _ => t.fields.is_none() && t.enum_names.is_none() && plain(&pl),
+            });
+        }
+        if self.sigs.two_state.contains(&s) != self.sigs.two_state.contains(&ps) {
+            return Ok(false);
+        }
         Ok(match (self.layout(s), self.layout(ps)) {
             (a, b) if n == dims => match (a, b) {
                 (Some(a), Some(b)) => a.same_shape(&b),
@@ -770,6 +793,7 @@ impl<'a> Compiler<'a> {
                 ExprKind::Ident(k).into()
             }
             ExprKind::Index(x, i) => ExprKind::Index(b(self.ref_select(x, sid, fscope, path, saved)?), b(self.ref_index(i, sid, fscope, path, saved)?)).into(),
+            ExprKind::Member(x, m) => ExprKind::Member(b(self.ref_select(x, sid, fscope, path, saved)?), m.clone()).into(),
             ExprKind::Range(x, m, l) => {
                 let (m, l) = (self.ref_index(m, sid, fscope, path, saved)?, self.ref_index(l, sid, fscope, path, saved)?);
                 ExprKind::Range(b(self.ref_select(x, sid, fscope, path, saved)?), b(m), b(l)).into()
