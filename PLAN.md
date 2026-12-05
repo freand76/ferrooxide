@@ -144,26 +144,24 @@ Data / testbench:
   rejected. Forks in a loop keep that pass's automatics (later parent writes unseen).
 - `$sscanf`/`$fscanf` into `string` with conversions other than `%s`/`%c`; `$sscanf` x/z
   digits, `%t`, reals, partial failures; `$value$plusargs` warnings.
-- Fixed-size arrays of structs as properties; writes to `obj.s.a[i]` at run-time index or to
-  tagged union property members; fixed-size arrays of queues; arrays of queues as
-  properties or ports; queue ports; `%p` of elements of arrays, multi-dimensional unpacked
-  arrays, unpacked structs, assoc arrays, class handles; array methods of
-  assoc/multi-dim/struct arrays; foreach over class handle keys (key is a vector); queue
-  element writes with `<=` (immediate).
+- Writes to `obj.s.a[i]` or `obj.r[k].a[i]` at a run-time index or to tagged union
+  property members; fixed-size arrays of queues; arrays of queues as properties or ports;
+  queue ports; `%p` of elements of arrays, multi-dimensional unpacked arrays, unpacked
+  structs, assoc arrays, class handles; array methods of assoc/multi-dim/struct arrays;
+  foreach over class handle keys (key is a vector); queue element writes with `<=`
+  (immediate).
 - Classes: `->>` of event properties; events of subroutines/modules assigned to event
   properties; queues/darrays of events; `C::get().v = 1`; untyped `mailbox`; members of
-  `P::f().p`; whole array properties as subroutine arguments or of more than one dimension; class handle ports; NBAs
-  to properties; real/string rand
-  properties; rand arrays of handles; plus the randomization items in Next 1. A class
-  declared in a class. A specialization (`C #(x)`, not the defaults) first used after a
-  virtual call that could reach it was compiled (rejected).
+  `P::f().p`; whole array properties as subroutine arguments or of more than one
+  dimension; class handle ports; NBAs to properties; real/string rand properties; rand
+  arrays of handles. A class declared in a class. A specialization (`C #(x)`, not the
+  defaults) first used after a virtual call that could reach it was compiled (rejected).
 - Randomization: a disjunction guides the values through one of its parts at random per
   attempt (no search); soft constraints that conflict: after each 1000 attempts the
   lowest of priority that failed is dropped (not a search for the best set); objects of
   rand handles that constraints name are randomized first, their members then state
   variables (a few rounds; no joint solution); rand members of packed structs and unions,
-  randc unpacked struct members, multi-dimensional rand arrays of unpacked structs;
-  members of an element of a fixed-size array property written at a run-time bit index; a
+  randc unpacked struct members, multi-dimensional rand arrays of unpacked structs; a
   rand array member of a struct is one variable (constraints on its elements are only
   checked); `disable soft` under conditions on random variables; `rand_mode()` of an
   element of a rand array. Elements of rand darrays/queues: constraints only at constant
