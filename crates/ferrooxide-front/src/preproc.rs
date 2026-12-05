@@ -57,6 +57,8 @@ struct Cond {
     taken: bool,
     /// the enclosing text is being kept
     parent_active: bool,
+    /// its `else was seen (no `elsif or `else may follow)
+    in_else: bool,
 }
 
 impl Preprocessor {
@@ -193,6 +195,10 @@ impl Preprocessor {
                 while i < s.len() && s[i] != '"' && s[i] != '\n' {
                     if s[i] == '\\' {
                         i += 1;
+                        // (a `\` newline continues the string on the next line)
+                        if s.get(i) == Some(&'\n') {
+                            line += 1;
+                        }
                     }
                     i += 1;
                 }
@@ -222,10 +228,13 @@ impl Preprocessor {
                             "ifdef" | "ifndef" => {
                                 let pa = active(&conds);
                                 let cond = if name == "ifdef" { defined } else { !defined };
-                                conds.push(Cond { active: pa && cond, taken: cond, parent_active: pa });
+                                conds.push(Cond { active: pa && cond, taken: cond, parent_active: pa, in_else: false });
                             }
                             _ => {
                                 let c = conds.last_mut().ok_or_else(|| err("`elsif without `ifdef".into(), line))?;
+                                if c.in_else {
+                                    return Err(err("`elsif after `else".into(), line));
+                                }
                                 if c.taken {
                                     c.active = false;
                                 } else {
@@ -237,6 +246,10 @@ impl Preprocessor {
                     }
                     "else" => {
                         let c = conds.last_mut().ok_or_else(|| err("`else without `ifdef".into(), line))?;
+                        if c.in_else {
+                            return Err(err("a second `else in one `ifdef".into(), line));
+                        }
+                        c.in_else = true;
                         c.active = c.parent_active && !c.taken;
                         c.taken = true;
                     }
@@ -430,6 +443,9 @@ impl Preprocessor {
                         }
                         let spec: String = s[st..i].iter().collect();
                         let (u, p) = parse_timescale(&spec).ok_or_else(|| err(format!("bad `timescale '{}'", spec.trim()), line))?;
+                        if p > u {
+                            return Err(err(format!("`timescale '{}': the precision is coarser than the unit (IEEE 1800-2017 22.7)", spec.trim()), line));
+                        }
                         out.push_str(&format!(" __fx_timescale {} {} ; ", u, p));
                     }
                     "resetall" => {
@@ -768,7 +784,7 @@ fn parse_timescale(spec: &str) -> Option<(i32, i32)> {
     };
     let u = one(parts.next()?)?;
     let p = one(parts.next()?)?;
-    Some((u, p.min(u)))
+    Some((u, p))
 }
 
 /// The compiler directives (IEEE 1800-2017 22), which cannot be redefined as macros.

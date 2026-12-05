@@ -334,6 +334,10 @@ fn lex_number(text: &str, mut i: usize, after_hash: bool) -> std::result::Result
         }
         if j < s.len() && s[j] == b'\'' && is_base_start(&s[j + 1..]) {
             size = Some(dec.parse::<u32>().map_err(|_| "bad size".to_string())?);
+            // (IEEE 1800-2017 5.7.1: the size is a nonzero constant)
+            if size == Some(0) {
+                return Err("a number with a size of zero".into());
+            }
             i = j;
         } else {
             return Ok((

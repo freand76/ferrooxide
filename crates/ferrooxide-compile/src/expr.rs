@@ -707,6 +707,15 @@ impl<'a> Compiler<'a> {
 
     /// (`expr`, at the expression's location)
     fn expr_here(&mut self, e: &Expr, sid: usize, w: u32, s: bool) -> R<u32> {
+        // (SystemVerilog allows a select of a concatenation, IEEE 1800-2017 A.8.4; Verilog-2005
+        // does not)
+        if self.dialect.v2005 {
+            if let ExprKind::Index(a, _) | ExprKind::Range(a, ..) | ExprKind::IndexedRange(a, ..) = &e.kind {
+                if matches!(a.kind, ExprKind::Concat(_) | ExprKind::Repl(..)) {
+                    return self.err("a bit or part select of a concatenation is not Verilog-2005 (SystemVerilog allows it)");
+                }
+            }
+        }
         if let Some(x) = self.type_cast(e, sid)? {
             return self.expr(&x, sid, w, s);
         }

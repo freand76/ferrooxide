@@ -136,8 +136,8 @@ Data / testbench:
 - `bind` into one instance or a list of instances (only into all instances of a module).
 - Nested modules with ports instantiated from outside; multi-dim interface port arrays;
   modport directions not enforced. Virtual interface via `null` reaches the last instance.
-- `P::c.x = 1`; `import` in subroutines and in blocks of a package that exports names; `$unit::name`
-  (IEEE 1800-2017 3.12.1).
+- `P::c.x = 1`; `import` in subroutines and in blocks of a package that exports names;
+  `$unit::name` (IEEE 1800-2017 3.12.1).
 - `@seq` in a generate block or naming generate-scope signals; `.triggered` only on module
   events; `iff` only on a whole event control; event controls on
   class properties only if all events are on them (wakes at each property write).

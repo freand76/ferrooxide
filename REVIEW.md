@@ -247,16 +247,17 @@ Not read line by line: `syntax/parse/*`, `lower/*` (the parser snapshots in
 
 ### Smaller issues
 
-- `` `elsif `` after `` `else `` is accepted without a message (`preproc.rs:227`); it then
+- Fixed: `` `elsif `` after `` `else `` is accepted without a message (`preproc.rs:227`); it then
   only turns the rest of the block off.
-- `` `timescale 1ns/10ns `` (precision coarser than the unit) is accepted and the precision
+- Fixed: `` `timescale 1ns/10ns `` (precision coarser than the unit) is accepted and the precision
   set to the unit (`preproc.rs:733`, `p.min(u)`); IEEE 1800-2017 22.7 requires the
   precision to be at least as fine as the unit.
-- A `\` before a newline inside a string literal is skipped with the newline, so that
+- Fixed: A `\` before a newline inside a string literal is skipped with the newline, so that
   newline is not counted (`preproc.rs:193`): later line numbers in messages are off by one.
-- A size of 0 (`0'h5`) is accepted and taken as 1 bit (`lexer.rs:327`,
+- Fixed: A size of 0 (`0'h5`) is accepted and taken as 1 bit (`lexer.rs:327`,
   `konst.rs`); 5.7.1 does not allow a size of zero.
-- A part-select of a concatenation (`{a, b}[3:0]`) is accepted.
+- Fixed: A part-select of a concatenation (`{a, b}[3:0]`) is accepted. (SystemVerilog allows
+  it, IEEE 1800-2017 A.8.4; now rejected with `-g2005` only.)
 
 ### Looked at, fine
 
