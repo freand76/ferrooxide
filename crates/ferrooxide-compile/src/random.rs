@@ -137,6 +137,18 @@ struct Rule<'r> {
     deps: Vec<usize>,
 }
 
+impl<'r> Rule<'r> {
+    /// Its constant bound on the low side (`lo`) or the high side of its variable, and
+    /// whether that is strict.
+    fn kind_bound(&self, lo: bool) -> Option<(&'r Expr, bool)> {
+        match (&self.kind, lo) {
+            (RuleKind::Lo(e, s), true) | (RuleKind::Hi(e, s), false) => Some((e, *s)),
+            (RuleKind::Eq(e), _) => Some((e, false)),
+            _ => None,
+        }
+    }
+}
+
 /// What a rule says about its variable.
 enum RuleKind<'r> {
     /// `v > e` (strict) / `v >= e`
@@ -1368,6 +1380,10 @@ impl<'a> Compiler<'a> {
         // rules only: `n == s - 1` gives `s == n + 1`)
         let mut rule_items = items.clone();
         rule_items.extend(items.iter().flat_map(|i| moved_terms(&i.it).into_iter().map(|it| Item { it, sid: i.sid })));
+        // (and for a disjunction on random variables, one of its parts, picked anew in each
+        // attempt)
+        let guided = self.guide_ors(&items, rv)?;
+        rule_items.extend(guided);
         let mut rules_of = Vec::new();
         for v in 0..rv.len() {
             let mut r = Vec::new();
@@ -1375,6 +1391,34 @@ impl<'a> Compiler<'a> {
             rules_of.push(r);
         }
         let order = Self::rand_order(&rules_of);
+        // (a bound that names a variable given its value later: that variable's constant
+        // bounds in its place, `v < u` and `u <= 9` giving `v <= 9`)
+        for (pos, &vi) in order.iter().enumerate() {
+            let later = &order[pos + 1..];
+            let mut more = Vec::new();
+            for r in &rules_of[vi] {
+                let (e, lo, strict) = match r.kind {
+                    RuleKind::Lo(e, s) => (e, true, s),
+                    RuleKind::Hi(e, s) => (e, false, s),
+                    _ => continue,
+                };
+                // (under both rules' conditions, which read no random variables)
+                let Some(&u) = later.iter().find(|&&u| rv[u].names.contains(&key(e))) else { continue };
+                if r.deps != [u] {
+                    continue;
+                }
+                for q in rules_of[u].iter().filter(|q| q.deps.is_empty()) {
+                    let kind = match (q.kind_bound(lo), lo) {
+                        (Some((b, s)), true) => RuleKind::Lo(b, strict || s),
+                        (Some((b, s)), false) => RuleKind::Hi(b, strict || s),
+                        _ => continue,
+                    };
+                    let guards = r.guards.iter().chain(&q.guards).copied().collect();
+                    more.push(Rule { guards, kind, soft: r.soft || q.soft, sid: q.sid, deps: vec![] });
+                }
+            }
+            rules_of[vi].extend(more);
+        }
         // the values from the rules whose variables have theirs
         for (pos, &vi) in order.iter().enumerate() {
             let v = &rv[vi];
@@ -1456,6 +1500,90 @@ impl<'a> Compiler<'a> {
         self.emit(Instr::Copy { d: res, s: one32, w: 32 });
         self.patch_all(vec![fail_end]);
         Ok(())
+    }
+
+    /// For each disjunction (`a || b || ...`) among the items (in their conjunctions, under
+    /// their conditions) that reads random variables: one of its parts as an item under the
+    /// condition that a choice variable, given a random value here, picks it. Rules come
+    /// from these items only, the disjunctions themselves are checked.
+    fn guide_ors(&mut self, items: &[Item], rv: &[RVar]) -> R<Vec<Item>> {
+        /// The parts of each disjunction in item `it` (an expression).
+        fn find(it: &CItem, rv: &[RVar], out: &mut Vec<Vec<Expr>>) {
+            let CItem::Expr { e, .. } = it else { return };
+            let mut parts = vec![e];
+            while let Some(x) = parts.pop() {
+                match &x.kind {
+                    ExprKind::Binary(BinOp::LAnd, a, b) => {
+                        parts.push(a);
+                        parts.push(b);
+                    }
+                    ExprKind::Binary(BinOp::LOr, ..) if Compiler::reads_rand(x, rv) => {
+                        let mut ds = Vec::new();
+                        let mut st = vec![x];
+                        while let Some(y) = st.pop() {
+                            match &y.kind {
+                                ExprKind::Binary(BinOp::LOr, a, b) => {
+                                    st.push(b);
+                                    st.push(a);
+                                }
+                                _ => ds.push(y.clone()),
+                            }
+                        }
+                        out.push(ds);
+                    }
+                    _ => {}
+                }
+            }
+        }
+        /// `it` with each disjunction replaced by its guided parts (`pick(n)`: the choice of
+        /// the next one, among n), items without one dropped.
+        fn guide(it: &CItem, rv: &[RVar], pick: &mut dyn FnMut(usize) -> Expr) -> Option<CItem> {
+            match it {
+                CItem::Expr { soft, .. } => {
+                    let mut ors = Vec::new();
+                    find(it, rv, &mut ors);
+                    let mut out = Vec::new();
+                    for ds in ors {
+                        let c = pick(ds.len());
+                        for (k, d) in ds.into_iter().enumerate() {
+                            out.push(CItem::Implies(bin(BinOp::Eq, c.clone(), num(k as i64)), vec![CItem::Expr { soft: *soft, e: d }]));
+                        }
+                    }
+                    (!out.is_empty()).then(|| CItem::If(num(1), out, vec![]))
+                }
+                CItem::Implies(g, v) => {
+                    let v: Vec<CItem> = v.iter().filter_map(|x| guide(x, rv, pick)).collect();
+                    (!v.is_empty()).then(|| CItem::Implies(g.clone(), v))
+                }
+                CItem::If(g, a, b) => {
+                    let a: Vec<CItem> = a.iter().filter_map(|x| guide(x, rv, pick)).collect();
+                    let b: Vec<CItem> = b.iter().filter_map(|x| guide(x, rv, pick)).collect();
+                    (!a.is_empty() || !b.is_empty()).then(|| CItem::If(g.clone(), a, b))
+                }
+                _ => None,
+            }
+        }
+        let mut out = Vec::new();
+        for i in items {
+            // (the choices: variables of the item's scope, given values below)
+            let mut picks: Vec<(String, usize)> = Vec::new();
+            let mut pick = |n: usize| {
+                let name = format!("$rpick{}", picks.len());
+                picks.push((name.clone(), n));
+                Expr::from(ExprKind::Ident(name))
+            };
+            let Some(mut it) = guide(&i.it, rv, &mut pick) else { continue };
+            for (name, n) in picks {
+                let (hn, hs) = self.rand_hidden(i.sid, 32);
+                it = subst_item_to(&it, &name, &ExprKind::Ident(hn).into());
+                let (lo, hi) = (self.const_slot(&Const::from_i64(0, 64, false)), self.const_slot(&Const::from_i64(n as i64 - 1, 64, false)));
+                let d = self.tmp(64);
+                self.emit(Instr::SysF { d, f: SysFn::RandRange { lo, hi, w: 32, signed: false, obj: self.code.rand_obj.unwrap_or(NONE) } });
+                self.emit(Instr::Store { t: Target::Whole { sig: hs }, s: d, mode: rt::StoreMode::Blocking });
+            }
+            out.push(Item { it, sid: i.sid });
+        }
+        Ok(out)
     }
 
     /// A value for variable `v` from `rules` (their variables have theirs) into its home,

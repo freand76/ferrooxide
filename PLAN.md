@@ -73,13 +73,12 @@ wait machinery must not assume static targets (A3).
    used for unit refs only: also for other run-time targets; units to fast ops/JIT when
    hot; then decide on a precompiled UVM library.
 4. **UVM** (168 sv-tests, `-DUVM_NO_DPI`; reproduce with the command `tests/svtests.py`
-   builds for a `uvm` test). 156 pass. Left: covergroups (5 examples), DPI (2), a virtual
-   interface with parameter values (uvm_param_vif_config_db), a clock inside a sequence
-   (16.13--sequence-multiclock-uvm). Unwinnable: 16.7--sequence-and-uvm (the assertion
-   fails by the standard), uvm_alu_config_analysis (file list broken in its metadata),
-   uvm_tb_build_ss_tb (imports a package compiled after it, 26.3). UVM 1.2 example
-   uvm_virt_seq_find_all passes but reports two failing `randomize()` (sum1, sum2); error
-   lines in the test file are reported past its end.
+   builds for a `uvm` test). 156 pass. Left: covergroups (5 examples), DPI (2),
+   uvm_param_vif_config_db (a static property of a class not found), a clock inside a
+   sequence (16.13--sequence-multiclock-uvm). Unwinnable: 16.7--sequence-and-uvm (the
+   assertion fails by the standard), uvm_alu_config_analysis (file list broken in its
+   metadata), uvm_tb_build_ss_tb (imports a package compiled after it, 26.3). Error lines
+   in the test file are reported past its end.
 5. **Debug front ends**: Surfer bugs upstream (stale `cached_time_range`, `signal_id` for
    CXXRTL; fixed locally in `/projects/surfer`); MCP over HTTP and history queries; CDSP
    arrays, port directions, diagnostics; interactive watch/conditional breakpoints.
@@ -158,7 +157,8 @@ Data / testbench:
   properties; rand arrays of handles; plus the randomization items in Next 1. A class
   declared in a class. A specialization (`C #(x)`, not the defaults) first used after a
   virtual call that could reach it was compiled (rejected).
-- Randomization: soft constraints that conflict are all dropped (no priorities, except
+- Randomization: a disjunction guides the values through one of its parts at random per
+  attempt (no search); soft constraints that conflict are all dropped (no priorities, except
   `disable soft`); objects of rand handles that constraints name are randomized first,
   their members then state variables (a few rounds; no joint solution); rand members of
   packed structs and unions, randc unpacked struct members, rand arrays of unpacked
@@ -174,7 +174,8 @@ Data / testbench:
 - Slices with run-time bounds; `$is_signed`; `type(e)` beyond variables and operators.
 - `bind` into one instance or a list of instances (only into all instances of a module).
 - Nested modules with ports instantiated from outside; multi-dim interface port arrays;
-  modport directions not enforced. Virtual interface via `null` reaches the last instance.
+  modport directions not enforced. Virtual interface via `null` reaches the last instance;
+  parameter values of virtual interface types are not checked.
 - `P::c.x = 1`; `import` in subroutines and in blocks of a package that exports names;
   `$unit::name` (IEEE 1800-2017 3.12.1).
 - `@seq` in a generate block or naming generate-scope signals; `.triggered` only on module
