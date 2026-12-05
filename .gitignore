@@ -1,3 +1,4 @@
 target/
 *.vvp
 *.vcd
+tr_db.log
