@@ -88,6 +88,17 @@ impl<'a> Compiler<'a> {
         }
     }
 
+    /// After elaboration: compile the processes and complete the program's tables.
+    pub(crate) fn finish_code(&mut self) -> R<()> {
+        self.codegen_jobs()?;
+        self.check_defparams()?;
+        self.init_events();
+        self.resolve_disables();
+        self.resolve_views();
+        self.start_order();
+        self.check_uncalled_subs()
+    }
+
     /// Compile each module or package subroutine that is never called once, for its errors
     /// (a call inlines a subroutine, so an uncalled one would never be checked). The code
     /// and everything made for it are dropped again. Class methods are left out.

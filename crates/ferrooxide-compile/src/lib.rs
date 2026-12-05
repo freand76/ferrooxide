@@ -771,10 +771,13 @@ pub fn compile_dialect(
         }
     }
     // elaboration; a defparam found after its target parameter was evaluated restarts it once,
-    // with all defparams known from the start
+    // with all defparams known from the start; so does a parameterized class found used after
+    // a virtual call that could reach it was compiled (`late_used_classes`)
     let mut seed: Option<HashMap<String, PVal>> = None;
+    let mut pre_used: HashSet<String> = HashSet::new();
     let mut c = loop {
     let mut c = Compiler::new(modules);
+    c.classes.pre_used = pre_used.clone();
     c.diag.lint_enabled = lint;
     c.dialect = dialect.clone();
     c.gprec = modules.iter().map(|m| m.timescale.unwrap_or(DEFAULT_TIMESCALE).1).min().unwrap_or(DEFAULT_TIMESCALE.1);
@@ -820,6 +823,19 @@ pub fn compile_dialect(
         seed = Some(c.hier.defparams.clone());
         continue;
     }
+    if c.diag.elab_errors.is_empty() && c.sigs.mem_error.is_none() {
+        if let Err(e) = c.finish_code() {
+            for m in &c.diag.elab_msgs {
+                eprintln!("{m}");
+            }
+            return Err(e);
+        }
+        let late = c.late_used_classes();
+        if !late.is_empty() {
+            pre_used.extend(late);
+            continue;
+        }
+    }
     break c;
     };
     for m in &c.diag.elab_msgs {
@@ -832,13 +848,6 @@ pub fn compile_dialect(
     if let Some(e) = c.sigs.mem_error.take() {
         return Err(e);
     }
-    c.codegen_jobs()?;
-    c.check_defparams()?;
-    c.init_events();
-    c.resolve_disables();
-    c.resolve_views();
-    c.start_order();
-    c.check_uncalled_subs()?;
     c.check_skipped_classes()?;
     // package variables are not dumped (as in the reference)
     if !c.hier.pkg_scopes.is_empty() {

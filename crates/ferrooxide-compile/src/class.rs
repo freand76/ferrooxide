@@ -99,9 +99,12 @@ pub(crate) struct Classes<'a> {
     /// `find_class` looks for a typedef naming a class
     pub typedef_lookup: std::cell::Cell<bool>,
     /// specializations named in the bodies of parameterized classes: those classes
-    pub owners: HashMap<u32, Vec<u32>>,
+    pub owners: std::cell::RefCell<HashMap<u32, Vec<u32>>>,
     /// unused parameterized classes left out of virtual calls
     pub skipped: std::cell::RefCell<HashSet<u32>>,
+    /// parameterized classes (as declared) known to be used from the start: found used
+    /// after a virtual call left them out, in an earlier attempt (`late_used_classes`)
+    pub pre_used: HashSet<String>,
     /// typedefs of specializations (`typedef C #(..) T;`): (scope, name) -> the class
     pub typedef_specs: HashMap<(usize, String), u32>,
     /// the names of each class's members (`this.rs`)
@@ -687,10 +690,13 @@ impl<'a> Compiler<'a> {
                 // the same parameter values as the class itself or another specialization:
                 // that class (the new one goes unused)
                 let key = self.spec_key(g, scope);
-                let generic = self.classes.list[g as usize].scope != UNDECLARED;
+                // (the class itself also while it is being declared: `typedef C #(T)
+                // this_type;` in its body)
+                let gscope = self.class_scope(g);
+                let generic = gscope != UNDECLARED && self.classes.list[g as usize].name == decl.name;
                 let id = match self.classes.specs.get(&key) {
                     Some(&other) => other,
-                    None if generic && key == self.spec_key(g, self.classes.list[g as usize].scope) => g,
+                    None if generic && key == self.spec_key(g, gscope) => g,
                     None => {
                         // (before the body: the body may name the class with its values
                         // written otherwise, `typedef C #(T, Tname) this_type;` in `C #(T)`)
@@ -712,7 +718,7 @@ impl<'a> Compiler<'a> {
         // class: then it is used if that class is
         match self.class_of_scope(sid) {
             Some(x) if x == id => {}
-            Some(x) if !self.classes.list[x as usize].decl.params.is_empty() => self.classes.owners.entry(id).or_default().push(x),
+            Some(x) if !self.classes.list[x as usize].decl.params.is_empty() => self.classes.owners.borrow_mut().entry(id).or_default().push(x),
             _ => {
                 self.classes.used.borrow_mut().insert(id);
             }
@@ -867,6 +873,22 @@ impl<'a> Compiler<'a> {
     }
 
     /// The class named `name` visible from scope `sid`.
+    /// The parameterized classes as declared (their names) that were left out of a virtual
+    /// call and turned out to be used later: compiled again, knowing them used from the
+    /// start (`Classes::pre_used`), the calls include them.
+    pub(crate) fn late_used_classes(&self) -> Vec<String> {
+        let skipped: Vec<u32> = self.classes.skipped.borrow().iter().copied().collect();
+        let mut v: Vec<String> = skipped
+            .into_iter()
+            .filter(|&c| self.class_used(c))
+            .map(|c| &self.classes.list[c as usize])
+            .filter(|ci| ci.name == ci.decl.name && !self.classes.pre_used.contains(&ci.name))
+            .map(|ci| ci.name.clone())
+            .collect();
+        v.sort();
+        v
+    }
+
     /// A parameterized class left out of a virtual call that turned out to be used later:
     /// that call would miss its methods.
     pub(crate) fn check_skipped_classes(&self) -> R<()> {
@@ -885,10 +907,12 @@ impl<'a> Compiler<'a> {
         let mut seen = vec![c];
         let mut todo = vec![c];
         while let Some(x) = todo.pop() {
-            if self.classes.used.borrow().contains(&x) {
+            let ci = &self.classes.list[x as usize];
+            if self.classes.used.borrow().contains(&x) || (ci.name == ci.decl.name && self.classes.pre_used.contains(&ci.name)) {
                 return true;
             }
-            for &o in self.classes.owners.get(&x).into_iter().flatten() {
+            let owners = self.classes.owners.borrow().get(&x).cloned().unwrap_or_default();
+            for o in owners {
                 // (a class that is not parameterized is used)
                 if self.classes.list[o as usize].decl.params.is_empty() {
                     return true;
@@ -941,8 +965,21 @@ impl<'a> Compiler<'a> {
         // (a use of a parameterized class as declared: outside its own body)
         if !self.classes.quiet.get() {
             let ci = &self.classes.list[c as usize];
-            if !ci.decl.params.is_empty() && ci.name == ci.decl.name && self.class_of_scope(sid) != Some(c) {
-                self.classes.used.borrow_mut().insert(c);
+            if !ci.decl.params.is_empty() && ci.name == ci.decl.name {
+                match self.class_of_scope(sid) {
+                    Some(x) if x == c => {}
+                    // (in the body of a parameterized class: used if that class is)
+                    Some(x) if !self.classes.list[x as usize].decl.params.is_empty() => {
+                        let mut o = self.classes.owners.borrow_mut();
+                        let v = o.entry(c).or_default();
+                        if !v.contains(&x) {
+                            v.push(x);
+                        }
+                    }
+                    _ => {
+                        self.classes.used.borrow_mut().insert(c);
+                    }
+                }
             }
         }
         Some(c)

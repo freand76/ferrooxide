@@ -67,7 +67,8 @@ wait machinery must not assume static targets (A3).
    tasks shared between processes (and disabling a call by name), module functions with
    fork (branches of a call repeated from the same place see the newer call's automatics);
    virtual calls and `randomize()` via per-class tables (removes "used after a virtual
-   call"); array outputs/unpacked results of unit calls; the per-signal dynamic waiter
+   call" for specializations, and the second elaboration a parameterized class used late
+   costs: `late_used_classes`); array outputs/unpacked results of unit calls; the per-signal dynamic waiter
    list beside the static fan-out (`Sim::dyn_waiters`, filled by `Instr::WatchRef`) is
    used for unit refs only: also for other run-time targets; units to fast ops/JIT when
    hot; then decide on a precompiled UVM library.
@@ -75,8 +76,7 @@ wait machinery must not assume static targets (A3).
    builds for a `uvm` test). Library compiles (~2 s), first tests pass. Blockers: memory
    (some reach ~1.7 GB, over the 2 GB cap they crash; processes >2000 ops are
    interpreted), run phase never starts (`PH_TIMEOUT` at 9200 after connect:
-   16.7--sequence-uvm, 16.12--property-interface-uvm), class used after a virtual call
-   compiled (A3 tables), covergroups, base class declared after subclass; error lines in
+   16.7--sequence-uvm, 16.12--property-interface-uvm), covergroups, base class declared after subclass; error lines in
    the test file are reported past its end. One blocker at a time, each with a test.
 5. **Debug front ends**: Surfer bugs upstream (stale `cached_time_range`, `signal_id` for
    CXXRTL; fixed locally in `/projects/surfer`); MCP over HTTP and history queries; CDSP
@@ -154,7 +154,8 @@ Data / testbench:
   `P::f().p`; whole array properties as subroutine arguments or of more than one dimension; class handle ports; NBAs
   to properties; constraints on elements of rand darrays/queues; real/string rand
   properties; rand arrays of handles; plus the randomization items in Next 1. A class
-  declared in a class.
+  declared in a class. A specialization (`C #(x)`, not the defaults) first used after a
+  virtual call that could reach it was compiled (rejected).
 - Randomization: soft constraints that conflict are all dropped (no priorities, except
   `disable soft`); objects of rand handles that constraints name are randomized first,
   their members then state variables (a few rounds; no joint solution); rand members of
