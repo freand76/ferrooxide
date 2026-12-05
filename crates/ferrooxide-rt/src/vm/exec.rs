@@ -240,6 +240,7 @@ impl Sim {
                     Some(t) => match ended(self, t) {
                         Some(s) => s as u64,
                         None if t.0 == p => 1,
+                        None if self.suspended.get(&t.0).is_some_and(|su| su.gen == t.1) => 3,
                         None => 2,
                     },
                 };
@@ -288,6 +289,48 @@ impl Sim {
                 let g = pr.gen;
                 self.awaiters.push((t.0, t.1, p, g));
                 return true;
+            }
+            ProcOp::Suspend => {
+                let Some(t) = target.filter(|&t| ended(self, t).is_none()) else { return false };
+                if self.suspended.get(&t.0).is_some_and(|su| su.gen == t.1) {
+                    return false;
+                }
+                let pr = &mut self.procs[t.0 as usize];
+                if t.0 == p {
+                    // (it continues after the call when resumed)
+                    pr.pc = pc as u32;
+                    pr.wait = NONE;
+                    self.suspended.insert(p, Susp { gen: t.1, wait: NONE, held: true });
+                    return true;
+                }
+                let wait = if pr.wait != NONE && (pr.wait as usize) < self.prog.ctls.len() { pr.wait } else { NONE };
+                if wait != NONE {
+                    pr.wait = PARKED;
+                }
+                self.suspended.insert(t.0, Susp { gen: t.1, wait, held: false });
+            }
+            ProcOp::Resume => {
+                let Some(t) = target else { return false };
+                let Some(su) = self.suspended.get(&t.0).copied().filter(|su| su.gen == t.1) else { return false };
+                self.suspended.remove(&t.0);
+                if su.held {
+                    self.push_active(t.0);
+                } else if su.wait != NONE {
+                    // waiting again on its event control; a `wait (cond)` evaluates the
+                    // condition again at once (9.7)
+                    let ctl = &self.prog.ctls[su.wait as usize];
+                    let (level, unit) = (ctl.level, ctl.proc == UNIT_PROC);
+                    let pr = &mut self.procs[t.0 as usize];
+                    if level {
+                        pr.wait = NONE;
+                        self.push_active(t.0);
+                    } else {
+                        pr.wait = su.wait;
+                        if unit {
+                            self.unit_waiters.entry(su.wait).or_default().push(t.0);
+                        }
+                    }
+                }
             }
         }
         false
@@ -482,6 +525,16 @@ impl Sim {
             pr.wseq = self.hot.wseq;
             self.hot.wseq += 1;
             return;
+        }
+        if !self.suspended.is_empty() {
+            if let Some(su) = self.suspended.get_mut(&p) {
+                if su.gen == self.procs[p as usize].gen {
+                    // (woken by a delay, a join or an await: it continues when resumed)
+                    su.held = true;
+                    return;
+                }
+                self.suspended.remove(&p);
+            }
         }
         self.stats.activations += 1;
         // (the call's frame first: the branch's own words may lie inside it)

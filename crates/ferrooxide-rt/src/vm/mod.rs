@@ -52,6 +52,23 @@ struct Fan {
     edge: Edge,
 }
 
+/// A suspended process: it does not run until it is resumed. (A process that can get its
+/// own handle calls a shared unit that may suspend: it is never in an edge group or the
+/// combinational settle.)
+#[derive(Clone, Copy)]
+struct Susp {
+    /// the incarnation that was suspended
+    gen: u32,
+    /// the event control it was waiting on, parked (its `wait` is `PARKED` meanwhile, so
+    /// that nothing wakes it), or NONE
+    wait: u32,
+    /// it was woken (or suspended itself) while suspended: it runs when resumed
+    held: bool,
+}
+
+/// `ProcRt::wait` of a suspended process that was waiting: no event control has this id.
+const PARKED: u32 = 0x8000_0000;
+
 /// Process state. `pc`, `wait` and `wseq` are written directly by JIT code (offsets 0, 4, 8).
 #[derive(Clone, Copy)]
 #[repr(C)]
@@ -307,6 +324,8 @@ pub struct Sim {
     handed: HashSet<(u32, u32)>,
     /// processes awaiting another one's end (see `proc_handles`)
     awaiters: Vec<(u32, u32, u32, u32)>,
+    /// suspended processes (`process::suspend`, IEEE 1800-2017 9.7)
+    suspended: HashMap<u32, Susp>,
     /// frames of instances that are not resident
     saved_frames: HashMap<u32, Vec<u64>>,
     /// branches started by a fork that a recursive call reached again (`Instr::Bind`): the
@@ -710,6 +729,7 @@ impl Sim {
             proc_ends: HashMap::new(),
             handed: HashSet::new(),
             awaiters: Vec::new(),
+            suspended: HashMap::new(),
             saved_frames: HashMap::new(),
             binds: HashMap::new(),
             pending_bind: None,

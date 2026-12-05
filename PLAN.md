@@ -32,7 +32,7 @@ wait machinery must not assume static targets (A3).
 1. **sv-tests by tests won**:
    - assertions: several clocks (`@(c0) a ##1 @(c1) b`); local variables beyond fixed
      distances (needs an engine with attempt threads).
-   - `ref` of waiting tasks, `process::suspend` (need item 3).
+   - `ref` of waiting tasks (needs item 3).
    - checkers, `extern [forkjoin]` tasks of interfaces and `task port.t()` (all parsed, not
      elaborated), covergroups.
    - DPI (7, needs a C interface): last.
@@ -42,7 +42,7 @@ wait machinery must not assume static targets (A3).
    tasks -> `call.rs`, real numbers -> `real.rs` (when that code changes); read sets -> `readset.rs` done. Then a review of
    calls, units and the scheduler's waiters, giving a short design note here (not style
    fixes). Then: `ref` as a reference,
-   `process::suspend/resume`, recursion from `join_any/none` with shared variables, waits on
+   recursion from `join_any/none` with shared variables, waits on
    run-time targets (`vif.clk`), VPI callbacks, MCP conditional breakpoints. Left: module
    tasks shared between processes (and disabling a call by name), module functions with
    fork (branches of a call repeated from the same place see the newer call's automatics);
@@ -105,7 +105,7 @@ Data / testbench:
   assignment or method call; multi-dim arrays as subroutine arguments; array arguments of
   recursive calls; `static` at top level of an automatic subroutine.
 - `ref` is copy in/out; calls where that differs are rejected (needs A3).
-- `process`: `suspend`/`resume`; `process::self().kill();` as a statement.
+- `process`: `process::self().kill();` as a statement.
 - Recursive call from its own `join_any/none` fork: inner branches get a copy of the
   call's variables; blocks with variables around the fork or static fork-block variables are
   rejected. Forks in a loop keep that pass's automatics (later parent writes unseen).

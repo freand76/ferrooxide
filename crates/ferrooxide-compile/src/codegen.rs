@@ -213,7 +213,7 @@ impl<'a> Compiler<'a> {
         triggers.dedup();
         let proc = self.code.pb.last().unwrap().proc;
         let id = self.prog.ctls.len() as u32;
-        self.prog.ctls.push(rt::EventCtl { proc, triggers });
+        self.prog.ctls.push(rt::EventCtl { proc, triggers, level: false });
         id
     }
 

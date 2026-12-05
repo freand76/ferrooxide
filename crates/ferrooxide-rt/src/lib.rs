@@ -113,6 +113,9 @@ pub struct EventCtl {
     pub proc: u32,
     /// what wakes it
     pub triggers: Vec<Trigger>,
+    /// a level-sensitive wait (`wait (cond)`): the process evaluates the condition again
+    /// whenever it is woken, so waking it without a trigger is harmless
+    pub level: bool,
 }
 
 /// How and when a process is started.
@@ -1973,12 +1976,17 @@ pub enum AssertOp {
 pub enum ProcOp {
     /// d (64 bits) = the id of the running process
     Self_,
-    /// d (32 bits) = the state of process a: 0 finished, 1 running, 2 waiting, 4 killed
+    /// d (32 bits) = the state of process a: 0 finished, 1 running, 2 waiting, 3
+    /// suspended, 4 killed
     Status,
     /// end process a and the fork branches it started
     Kill,
     /// suspend until process a has ended
     Await,
+    /// stop process a from running until it is resumed (IEEE 1800-2017 9.7)
+    Suspend,
+    /// let suspended process a run again
+    Resume,
     /// seed the random number generator of process a with the 32-bit value d (IEEE
     /// 1800-2017 18.13.3)
     Srandom,

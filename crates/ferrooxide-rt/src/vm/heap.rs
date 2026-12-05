@@ -335,11 +335,15 @@ impl Sim {
                 // newest waiter first, as for module events
                 for &(q, s) in ws.iter().rev() {
                     let pr = &mut self.procs[q as usize];
-                    if pr.wait != NONE && pr.wseq == s {
+                    if pr.wait == PARKED && pr.wseq == s {
+                        // (suspended: it waits again when resumed)
+                        self.events[i].waiters.push((q, s));
+                    } else if pr.wait != NONE && pr.wseq == s {
                         pr.wait = NONE;
                         self.push_active(q);
                     }
                 }
+                self.events[i].waiters.reverse();
             }
         }
     }

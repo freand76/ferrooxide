@@ -27,6 +27,12 @@ package std;
     task await();
       $__process_await(id);
     endtask
+    function void suspend();
+      $__process_suspend(id);
+    endfunction
+    function void resume();
+      $__process_resume(id);
+    endfunction
     // the process's random number generator (IEEE 1800-2017 18.13.3-5)
     function void srandom(int seed);
       $__process_srandom(id, seed);

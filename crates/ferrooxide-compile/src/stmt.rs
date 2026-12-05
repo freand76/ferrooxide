@@ -1367,6 +1367,7 @@ impl<'a> Compiler<'a> {
                     reads.push((self.obj_sig(), NONE));
                 }
                 let ctl = self.make_ctl(reads.into_iter().map(|(s, e)| (s, REdge::Any, e)).collect());
+                self.prog.ctls[ctl as usize].level = true;
                 self.emit(Instr::Wait { ctl });
                 self.emit(Instr::Jmp { to: top });
                 let h = self.here();
@@ -2180,11 +2181,17 @@ impl<'a> Compiler<'a> {
             "$monitoroff" => {
                 self.emit(sys(SysTask::MonitorOn(false)));
             }
-            // the `std::process` class (std.sv): end a process, wait for its end
-            "$__process_kill" | "$__process_await" => {
+            // the `std::process` class (std.sv): end a process, wait for its end, suspend and
+            // resume it
+            "$__process_kill" | "$__process_await" | "$__process_suspend" | "$__process_resume" => {
                 let Some(Some(id)) = args.first() else { return self.err(format!("{name} needs a process")) };
                 let a = self.expr(id, sid, 64, false)?;
-                let op = if name == "$__process_kill" { rt::ProcOp::Kill } else { rt::ProcOp::Await };
+                let op = match name {
+                    "$__process_kill" => rt::ProcOp::Kill,
+                    "$__process_await" => rt::ProcOp::Await,
+                    "$__process_suspend" => rt::ProcOp::Suspend,
+                    _ => rt::ProcOp::Resume,
+                };
                 self.emit(Instr::Proc { op, d: NONE, a });
             }
             // a process's random number generator: seed it, set its state
