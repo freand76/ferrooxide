@@ -114,8 +114,9 @@ Data / testbench:
 - Fixed-size arrays of structs as properties; writes to `obj.s.a[i]` at run-time index or to
   tagged union property members; fixed-size arrays of queues; arrays of queues as
   properties or ports; queue ports; `%p` of elements of arrays, multi-dimensional unpacked
-  arrays, unpacked structs, assoc arrays, class handles; array methods of assoc/multi-dim/struct arrays; foreach over class
-  handle keys (key is a vector); queue element writes with `<=` (immediate).
+  arrays, unpacked structs, assoc arrays, class handles; array methods of
+  assoc/multi-dim/struct arrays; foreach over class handle keys (key is a vector); queue
+  element writes with `<=` (immediate).
 - Classes: `->>` of event properties; events of subroutines/modules assigned to event
   properties; queues/darrays of events; `C::get().v = 1`; untyped `mailbox`; members of
   `P::f().p`; whole array properties as subroutine arguments or of more than one dimension; class handle ports; NBAs

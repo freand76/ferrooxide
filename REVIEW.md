@@ -269,3 +269,44 @@ unterminated `` `ifdef ``; number literals with spaces after the size and the ba
 digits, fill literals, time literals, real literals; string escapes (`\x`, octal, `\`
 newline); attributes against `@(*)`; precedence and associativity of `**` and `?:`;
 module `timeunit` over `` `timescale ``.
+
+## Second pass: code the first pass did not read
+
+Covered: the scan functions of `vm/systask.rs` (read in full, and about 20 `$sscanf` /
+`$fscanf` checks), the associative-array and class parts of `vm/heap.rs` (checked with
+programs against IEEE 1800-2017 7.8, 7.9 and chapter 8), and `jit.rs` with the interpreter,
+fusion and the constant evaluator by differential testing: 100 random designs of mixed
+width, sign and x/z expressions (all binary, unary, conditional, concatenation, select and
+cast operators), run with and without the JIT and fusion (all agreed), and the same
+expressions over parameters and over variables in one assignment context (all agreed).
+
+### Bugs
+
+1. Fixed (`e7b6c2c`): **`$fscanf`/`$sscanf` return 0 instead of EOF when the input ends
+   after white space** (reproduced). A read loop `while ($fscanf(fd, "%d", x) != -1)` on a
+   file ending in a newline never ended; IEEE 1800-2017 21.3.4.3: "If the input ends
+   before the first matching failure or conversion, EOF is returned." The suite's
+   `verilog/fileread.expected` had the wrong value.
+
+2. Fixed (`fc7aca0`): **A read of a missing associative array entry gives no warning**
+   (reproduced); 7.8.6 requires one (not with a default of the array's own, 7.9.11).
+
+3. Fixed (`fec95d5`): **An unknown format letter takes an argument** (the rest of bug 6 of
+   the runtime).
+
+### Open questions (not changed)
+
+- **Null handle access is silent**: `h.x` reads 0, `h.x = 5` is dropped, a virtual call on
+  null returns 0. IEEE 1800-2017 8.4 makes such an access illegal with an indeterminate
+  result, so this is allowed, but a run-time error would find testbench bugs.
+- **A typed parameter's initializer is sized on its own**: `localparam [7:0] P = 4'hF +
+  4'h1` is 0, while the same expression assigned to an 8-bit variable is 8'h10. The
+  standard does not say whether a parameter initialization is an assignment context
+  (6.20.2, 11.6); committee discussions lean towards treating it as one. Random tests show
+  many such differences, all of this one kind.
+
+### Still not read line by line
+
+The parser and lowering (`syntax/parse/*`, `lower/*`: covered by the parser snapshots and
+`tests/parsecheck.py`) and most of the compiler.
+
