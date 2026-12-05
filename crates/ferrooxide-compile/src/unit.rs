@@ -5,7 +5,7 @@
 //! task's unit can wait: the process then suspends inside the call (its event controls have
 //! `rt::UNIT_PROC` as their process: their waiters are dynamic).
 
-use crate::expr::SUB_DEPTH;
+use crate::call::SUB_DEPTH;
 use crate::codegen::merge_ranges;
 use crate::types::Type;
 use crate::*;

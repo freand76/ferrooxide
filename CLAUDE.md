@@ -9,8 +9,8 @@ measured with sv-tests. Speed: ≥10x Icarus (speed baseline only). Plan/status:
 - `crates/ferrooxide-front`: preprocessor, lexer, `syntax/` (IEEE 1800 parser; resolves only
   type names), `lower/` (syntax tree -> AST, desugars, names/types as written).
 - `crates/ferrooxide-compile`: `lib.rs` (state, scopes, lookup, const eval), `types.rs`,
-  `elab/`, codegen (`codegen.rs`, `expr.rs`, `stmt.rs`, `heap.rs`, `class.rs`, `vif.rs`,
-  `unit.rs`), `konst.rs`, `lint.rs`.
+  `elab/`, codegen (`codegen.rs`, `expr.rs`, `call.rs`, `stmt.rs`, `heap.rs`, `class.rs`,
+  `vif.rs`, `unit.rs`), `konst.rs`, `lint.rs`.
 - `crates/ferrooxide-rt`: `vm/` (`mod.rs` Sim; `sched`, `exec`, `unit`, `heap`, `systask`,
   `dist`), `fast.rs`, `jit.rs`, `fuse.rs`, `ops.rs`, `fmt.rs`, `vcd.rs`, `history.rs`.
 - `crates/ferrooxide`: CLI, `-i` console, `mcp.rs`, `cdsp.rs`. Tests: `tests/suite/<area>/`.

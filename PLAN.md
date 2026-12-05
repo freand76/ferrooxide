@@ -38,9 +38,9 @@ wait machinery must not assume static targets (A3).
    - DPI (7, needs a C interface): last.
 2. **Known bugs**: none listed.
 3. **A3 real calls, dynamic waiters** (gate for UVM). First, file splits (pure moves, one
-   commit each, suite + clippy): `rt/vm.rs` -> `vm/` done; `compile/expr.rs`: functions &
-   tasks -> `call.rs`, real numbers -> `real.rs` (when that code changes); read sets -> `readset.rs` done. Then a review of
-   calls, units and the scheduler's waiters, giving a short design note here (not style
+   commit each, suite + clippy): `rt/vm.rs` -> `vm/`, read sets -> `readset.rs`, functions
+   & tasks -> `call.rs` done; real numbers -> `real.rs` when that code changes. Then a
+   review of calls, units and the scheduler's waiters, giving a short design note here (not style
    fixes). Then: `ref` as a reference,
    recursion from `join_any/none` with shared variables, waits on
    run-time targets (`vif.clk`), VPI callbacks, MCP conditional breakpoints. Left: module

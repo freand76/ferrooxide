@@ -5,6 +5,7 @@
 
 mod class;
 mod clocking;
+mod call;
 mod codegen;
 mod elab;
 mod enums;
