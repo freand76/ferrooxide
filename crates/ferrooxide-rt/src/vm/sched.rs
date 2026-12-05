@@ -424,7 +424,9 @@ impl Sim {
         for i in r.fan_lo..r.fan_hi {
             let f = self.fan[i as usize];
             if f.proc == UNIT_PROC {
-                if r.depth != 0 || edge_fires(f.edge, old, new) {
+                if Some(f.ctl) == self.prog.watch_ctl {
+                    self.wake_dyn_waiters(sig);
+                } else if r.depth != 0 || edge_fires(f.edge, old, new) {
                     self.wake_unit_waiters(f.ctl);
                 }
                 continue;
@@ -468,6 +470,49 @@ impl Sim {
                 self.wake_buf = buf;
             }
         }
+    }
+
+    /// Signal `sig` changed (a trigger of `Program::watch_ctl`): the waits that
+    /// `Instr::WatchRef` tied to it end (newest waiter first, as in `notify`).
+    #[cold]
+    #[inline(never)]
+    fn wake_dyn_waiters(&mut self, sig: u32) {
+        let Some(ws) = self.dyn_waiters.remove(&sig) else { return };
+        let mut buf = Vec::new();
+        for (q, ctl) in ws {
+            let pr = &mut self.procs[q as usize];
+            if pr.wait == ctl {
+                pr.wait = NONE;
+                if pr.class == ProcClass::Postponed {
+                    self.postponed.push(q);
+                } else {
+                    buf.push((pr.wseq, q));
+                }
+            }
+        }
+        buf.sort_unstable_by_key(|w| std::cmp::Reverse(w.0));
+        for (_, q) in buf {
+            self.push_active(q);
+        }
+    }
+
+    /// Process `p`'s wait on `ctl`, which comes next, also ends when what the reference
+    /// in slot `r` refers to may have changed (`Instr::WatchRef`).
+    #[cold]
+    #[inline(never)]
+    pub(super) fn watch_ref(&mut self, p: u32, r: u32, ctl: u32) {
+        let o = self.hobj(r);
+        let target = o.and_then(|o| o.sig.map(|s| s.0).or(o.home));
+        let Some(mut sig) = target.or(self.prog.obj_sig) else { return };
+        // (the outermost signal: a change of an element or alias notifies it too)
+        while self.sigs[sig as usize].parent != NONE {
+            sig = self.sigs[sig as usize].parent;
+        }
+        let procs = &self.procs;
+        let w = self.dyn_waiters.entry(sig).or_default();
+        // (entries of waits that have ended go)
+        w.retain(|&(q, c)| procs[q as usize].wait == c);
+        w.push((p, ctl));
     }
 
     /// Write `src` (planes of a `sw`-bit value) into a signal, notifying on change.

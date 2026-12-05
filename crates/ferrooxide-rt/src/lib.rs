@@ -202,6 +202,10 @@ pub struct Program {
     /// a signal every write of an object property touches (for `wait` on conditions that
     /// read objects), if some code waits on it
     pub obj_sig: Option<u32>,
+    /// the control (of `UNIT_PROC`, no `Wait` uses it) whose triggers are the signals a
+    /// reference may refer to (`Instr::WatchRef`): its fan-out entries wake the processes
+    /// that watch them (`Sim::dyn_waiters`)
+    pub watch_ctl: Option<u32>,
     /// concurrent assertions (`Instr::Assert`)
     pub asserts: Vec<assert::AssertDef>,
     /// sampled values (IEEE 1800-2017 16.5.1): (from, to, words, signal of `to`) copied
@@ -389,6 +393,7 @@ pub fn instr_slots(ins: &Instr) -> Vec<u32> {
         Instr::Assert(AssertOp::Tick { leaves, pass, fail, start, .. }) => [*leaves, *pass, *fail, *start].into_iter().filter(|&x| x != NONE).collect(),
         Instr::Assert(_) => vec![],
         Instr::RefHome { d, .. } => vec![*d],
+        Instr::WatchRef { r, .. } => vec![*r],
         Instr::SigRef { d, t } => {
             let mut v = vec![*d];
             match t {
@@ -1798,6 +1803,16 @@ pub enum Instr {
         d: u32,
         /// the array variable
         sig: u32,
+    },
+    /// the `Wait` on `ctl` that follows also ends when what the reference in slot `r`
+    /// (`SigRef`, `HeapOp::Ref`) refers to may have changed: the signal it refers to, the
+    /// array variable of its element, or else any property or element write (the wait is
+    /// a loop that looks at the value again)
+    WatchRef {
+        /// the reference
+        r: u32,
+        /// the control of the wait
+        ctl: u32,
     },
     /// release / deassign: the bits of the target are no longer forced
     Unforce {

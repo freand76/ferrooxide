@@ -201,7 +201,10 @@ impl Sim {
                         pr.wait = *ctl;
                         pr.wseq = self.hot.wseq;
                         self.hot.wseq += 1;
-                        self.unit_waiters.entry(*ctl).or_default().push(p);
+                        // (a control without triggers: only `WatchRef` ends the wait)
+                        if !self.prog.ctls[*ctl as usize].triggers.is_empty() {
+                            self.unit_waiters.entry(*ctl).or_default().push(p);
+                        }
                         self.unit_chain.last_mut().unwrap().pc = upc as u32;
                         return self.unit_suspend(p, gen, at);
                     }

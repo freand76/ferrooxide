@@ -61,14 +61,16 @@ wait machinery must not assume static targets (A3).
      in/out stays for what a step does not cover, with today's rejections.
    Then: `ref` (a), (b) with struct members, (c) for queue/darray variables, (d) for
    formals of plain bits types done (not yet assoc. elements, properties, members of heap
-   elements; in units: waits on the formal, other formal types, process subroutines), recursion from `join_any/none` with shared variables, waits on
+   elements; in units: `@*` or nonblocking writes through the formal, other formal types,
+   process subroutines), recursion from `join_any/none` with shared variables, waits on
    run-time targets (`vif.clk`), VPI callbacks, MCP conditional breakpoints. Left: module
    tasks shared between processes (and disabling a call by name), module functions with
    fork (branches of a call repeated from the same place see the newer call's automatics);
    virtual calls and `randomize()` via per-class tables (removes "used after a virtual
-   call"); array outputs/unpacked results of unit calls; per-signal dynamic waiter list
-   beside the static fan-out; units to fast ops/JIT when hot; then decide on a precompiled
-   UVM library.
+   call"); array outputs/unpacked results of unit calls; the per-signal dynamic waiter
+   list beside the static fan-out (`Sim::dyn_waiters`, filled by `Instr::WatchRef`) is
+   used for unit refs only: also for other run-time targets; units to fast ops/JIT when
+   hot; then decide on a precompiled UVM library.
 4. **UVM** (157 sv-tests, `-DUVM_NO_DPI`; reproduce with the command `tests/svtests.py`
    builds for a `uvm` test). Library compiles (~2 s), first tests pass. Blockers: memory
    (some reach ~1.7 GB, over the 2 GB cap they crash; processes >2000 ops are
@@ -131,7 +133,10 @@ Data / testbench:
   copied in and out, and calls where that differs are rejected (steps (c)-(d) of the A3
   note). A class method (shared unit) holds a reference for a `ref` formal of a plain bits
   type, given a variable, a select of one or a queue element (others are copied); a unit
-  that waits on such a formal or has one of another type copies them all.
+  whose `@*` reads such a formal, that writes one with a nonblocking assignment or that has
+  one of another type copies them all. A wait on one wakes on any write to the variable it
+  refers to (or, for an element of an array no variable holds, any element or property
+  write) and looks at the value again: changes undone in the same time step are missed.
 - `process`: `process::self().kill();` as a statement.
 - Recursive call from its own `join_any/none` fork: inner branches get a copy of the
   call's variables; blocks with variables around the fork or static fork-block variables are

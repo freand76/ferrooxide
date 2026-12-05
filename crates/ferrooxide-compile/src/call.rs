@@ -1091,11 +1091,14 @@ impl<'a> Compiler<'a> {
                         let home = self.redir(home);
                         if !self.subr.unit_ref_vars.contains(&home) {
                             self.emit(Instr::RefHome { d: k, sig: home });
+                            self.watchable(home);
                         }
                     }
                 }
                 UnitRef::Sig(t) => {
                     self.emit(Instr::SigRef { d: k, t: *t });
+                    let (Target::Whole { sig } | Target::Part { sig, .. } | Target::DynPart { sig, .. } | Target::Elem { sig, .. } | Target::ElemK { sig, .. } | Target::ElemPart { sig, .. } | Target::ElemDynPart { sig, .. }) = *t;
+                    self.watchable(sig);
                 }
                 UnitRef::Copy => {
                     // (an element of its own, holding the actual's value: copied in and out)
@@ -1213,6 +1216,27 @@ impl<'a> Compiler<'a> {
             }
             None => (None, 0, false),
         })
+    }
+
+    /// Signal `s` may be what a reference refers to: a wait on the reference
+    /// (`Instr::WatchRef`) ends when it (its outermost alias) changes (`Program::watch_ctl`).
+    pub(crate) fn watchable(&mut self, mut s: u32) {
+        while let Some((a, _)) = self.prog.signals[s as usize].alias_of {
+            s = a;
+        }
+        let ctl = match self.prog.watch_ctl {
+            Some(c) => c,
+            None => {
+                let c = self.prog.ctls.len() as u32;
+                self.prog.ctls.push(rt::EventCtl { proc: rt::UNIT_PROC, triggers: Vec::new(), level: true });
+                self.prog.watch_ctl = Some(c);
+                c
+            }
+        };
+        let t = &mut self.prog.ctls[ctl as usize].triggers;
+        if !t.iter().any(|x| x.0 == s) {
+            t.push((s, rt::Edge::Any, NONE));
+        }
     }
 
     /// The name of port variable `ps` (its last path part).

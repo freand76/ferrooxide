@@ -590,8 +590,9 @@ impl Sim {
                 self.mem[d as usize..d as usize + n].copy_from_slice(&v);
             } else if let Some(x) = arr.get_mut(ei * n..(ei + 1) * n) {
                 x.copy_from_slice(&self.mem[c as usize..c as usize + n]);
-                // (the array variable changed: its waiters wake)
-                if let Some(home) = self.hobj(a).and_then(|o| o.home) {
+                // (the array variable changed: its waiters wake; with none known, the waits
+                // on references, `Instr::WatchRef`)
+                if let Some(home) = self.hobj(a).and_then(|o| o.home).or(self.prog.obj_sig) {
                     let r = self.sigs[home as usize];
                     let cur = if r.depth == 0 { lsb_code(&self.mem, r.slot, r.width) } else { 0 };
                     self.notify(home, cur);
@@ -626,6 +627,13 @@ impl Sim {
                     Some(i) if i >= 0 && (i as usize) < len => {
                         let arr = self.hmut(a);
                         arr[i as usize * n..(i as usize + 1) * n].copy_from_slice(&v);
+                        // (an element references may refer to: the waits on them, which
+                        // `Instr::WatchRef` tied to the object signal, look again)
+                        if let Some(s) = self.prog.obj_sig.filter(|_| self.hobj(a).is_some_and(|o| !o.refs.is_empty())) {
+                            let r = self.sigs[s as usize];
+                            let cur = lsb_code(&self.mem, r.slot, r.width);
+                            self.notify(s, cur);
+                        }
                     }
                     Some(i) if i >= 0 && i as usize == len && (bound == 0 || len < bound) => self.hmut(a).extend_from_slice(&v),
                     _ if !t.queue => {}

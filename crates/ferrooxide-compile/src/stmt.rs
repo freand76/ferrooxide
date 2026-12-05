@@ -470,7 +470,31 @@ impl<'a> Compiler<'a> {
     /// `@(e, posedge f, ...)` where each expression reads values of objects: their values
     /// now, then after each property write until one changed as its edge says (IEEE
     /// 1800-2017 9.4.2: an edge of the least significant bit).
+    ///
+    /// An expression that reads a reference of a shared subroutine (`unit_ref_vars`) wakes
+    /// the process on the change of what it reads, the referred signal included
+    /// (`Instr::WatchRef`).
     fn object_event(&mut self, v: &[(Edge, Expr)], sid: usize) -> R<()> {
+        let mut trig = Vec::new();
+        let mut watch = Vec::new();
+        for (_, e) in v {
+            let refs = self.unit_refs_in(e, sid);
+            if self.reads_object(e, sid) {
+                trig.push((self.obj_sig(), REdge::Any, NONE));
+            }
+            if !refs.is_empty() || !self.reads_object(e, sid) {
+                trig.extend(self.reads_past_refs(e, sid).into_iter().map(|(s, x)| (s, REdge::Any, x)));
+            }
+            watch.extend(refs);
+        }
+        // (a reference to an element of an array no variable holds: element writes wake it
+        // through the object signal)
+        if !watch.is_empty() {
+            let o = self.obj_sig();
+            self.watchable(o);
+        }
+        trig.sort_by_key(|t| (t.0, t.2));
+        trig.dedup();
         let mut olds = Vec::new();
         for (_, e) in v {
             let (w, _) = self.type_of(e, sid)?.ws();
@@ -482,9 +506,12 @@ impl<'a> Compiler<'a> {
             self.emit(Instr::Copy { d: o, s: x, w });
             olds.push((o, w));
         }
-        let obj = self.obj_sig();
-        let ctl = self.make_ctl(vec![(obj, REdge::Any, NONE)]);
+        let ctl = self.make_ctl(trig);
         let top = self.here();
+        for &r in &watch {
+            let r = self.sig(r).slot;
+            self.emit(Instr::WatchRef { r, ctl });
+        }
         self.emit(Instr::Wait { ctl });
         let c = |me: &mut Self, k: i64| me.const_slot(&Const::from_i64(k, 1, false));
         let mut done = Vec::new();
@@ -524,6 +551,42 @@ impl<'a> Compiler<'a> {
             self.patch(j, end);
         }
         Ok(())
+    }
+
+    /// The references of shared subroutines (`unit_ref_vars`) that `e` reads.
+    pub(crate) fn unit_refs_in(&mut self, e: &Expr, sid: usize) -> Vec<u32> {
+        let mut out = Vec::new();
+        if self.subr.unit_ref_vars.is_empty() {
+            return out;
+        }
+        let mut e = e.clone();
+        self.unit_refs_walk(&mut e, sid, &mut out);
+        out.sort_unstable();
+        out.dedup();
+        out
+    }
+
+    /// (`unit_refs_in`)
+    fn unit_refs_walk(&mut self, e: &mut Expr, sid: usize, out: &mut Vec<u32>) {
+        if let ExprKind::Ident(n) = &e.kind {
+            if let Some(Sym::Sig(s)) = self.lookup(n, sid) {
+                if self.subr.unit_ref_vars.contains(&s) {
+                    out.push(s);
+                }
+            }
+        }
+        e.for_each_child_mut(&mut |x| self.unit_refs_walk(x, sid, out));
+    }
+
+    /// The signals `e` reads (`reads_expr`) but the references of shared subroutines, which
+    /// a wait watches instead (`Instr::WatchRef`).
+    fn reads_past_refs(&mut self, e: &Expr, sid: usize) -> Vec<(u32, u32)> {
+        let bad = self.subr.unit_ref_bad.get();
+        let mut reads = Vec::new();
+        self.reads_expr(e, sid, &mut reads);
+        self.subr.unit_ref_bad.set(bad);
+        reads.retain(|r| !self.subr.unit_ref_vars.contains(&r.0));
+        reads
     }
 
     /// `e` reads a property through a class handle (`obj.p`, `this.p[2]`).
@@ -574,7 +637,13 @@ impl<'a> Compiler<'a> {
             // an event control on values of objects (`@(obj.p)`, `@(posedge this.b)`): no
             // signal holds them; every property write wakes the process, which waits again
             // until a value changed (with the edge)
-            Timing::Event(EventCtl::List(v)) if !self.classes.list.is_empty() && !v.is_empty() && v.iter().all(|(_, e)| self.reads_object(e, sid)) && v.iter().all(|(_, e)| !matches!(self.event_handle(e, sid), Ok(Some(_)))) => {
+            // (or on what references of a shared subroutine refer to: the same, woken by
+            // changes of what they refer to)
+            Timing::Event(EventCtl::List(v))
+                if !v.is_empty()
+                    && ((!self.classes.list.is_empty() && v.iter().all(|(_, e)| self.reads_object(e, sid))) || v.iter().any(|(_, e)| !self.unit_refs_in(e, sid).is_empty()))
+                    && v.iter().all(|(_, e)| !matches!(self.event_handle(e, sid), Ok(Some(_)))) =>
+            {
                 self.object_event(v, sid)?;
             }
             Timing::Event(ec) => {
@@ -1372,15 +1441,30 @@ impl<'a> Compiler<'a> {
                 let jdone = self.emit(Instr::Jmp { to: 0 });
                 let h = self.here();
                 self.patch(jz, h);
-                let mut reads = Vec::new();
-                self.reads_expr(cond, sid, &mut reads);
+                // (references of a shared subroutine: watched at the wait)
+                let watch = self.unit_refs_in(cond, sid);
+                let mut reads = self.reads_past_refs(cond, sid);
+                if watch.is_empty() {
+                    reads.clear();
+                    self.reads_expr(cond, sid, &mut reads);
+                }
                 // a condition on objects: woken by every write of a property (it is evaluated
                 // again)
                 if !self.classes.list.is_empty() && crate::expr::may_read_objects(cond) {
                     reads.push((self.obj_sig(), NONE));
                 }
+                // (a reference to an element of an array no variable holds: element writes
+                // wake it through the object signal)
+                if !watch.is_empty() {
+                    let o = self.obj_sig();
+                    self.watchable(o);
+                }
                 let ctl = self.make_ctl(reads.into_iter().map(|(s, e)| (s, REdge::Any, e)).collect());
                 self.prog.ctls[ctl as usize].level = true;
+                for &r in &watch {
+                    let r = self.sig(r).slot;
+                    self.emit(Instr::WatchRef { r, ctl });
+                }
                 self.emit(Instr::Wait { ctl });
                 self.emit(Instr::Jmp { to: top });
                 let h = self.here();

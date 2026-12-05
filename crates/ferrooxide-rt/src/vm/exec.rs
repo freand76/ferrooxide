@@ -1223,6 +1223,7 @@ impl Sim {
                         o.home = Some(*sig);
                     }
                 }
+                Instr::WatchRef { r, ctl } => self.watch_ref(p, *r, *ctl),
                 Instr::SaveFrame { ranges } => {
                     // a runaway recursion stops the simulation instead of exhausting memory
                     let depth = self.frames.get(&p).map_or(0, |v| v.len());

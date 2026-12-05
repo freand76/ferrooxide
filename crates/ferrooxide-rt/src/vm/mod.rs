@@ -369,6 +369,9 @@ pub struct Sim {
     unit_susp: HashMap<u32, (u32, u32, Vec<UAct>)>,
     /// per event control of a shared subroutine (`UNIT_PROC`): the processes waiting on it
     unit_waiters: HashMap<u32, Vec<u32>>,
+    /// per signal: the processes whose wait (process, control) a change of it ends, besides
+    /// its fan-out (`Instr::WatchRef`); an entry whose process waits elsewhere is stale
+    dyn_waiters: HashMap<u32, Vec<(u32, u32)>>,
     /// fork branches started inside a shared subroutine: the unit and activation whose
     /// frame they use (in memory while they run)
     ubinds: HashMap<u32, (u32, u64)>,
@@ -686,6 +689,7 @@ impl Sim {
             unit_chain: Vec::new(),
             unit_susp: HashMap::new(),
             unit_waiters: HashMap::new(),
+            dyn_waiters: HashMap::new(),
             ubinds: HashMap::new(),
             unit_refs: HashMap::new(),
             dump_pending: false,
