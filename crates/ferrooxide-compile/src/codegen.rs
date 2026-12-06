@@ -64,6 +64,7 @@ impl<'a> Compiler<'a> {
                 i = Instr::Store { t, s: d, mode };
             }
         }
+        self.subr.emitted += 1;
         let pb = self.code.pb.last_mut().unwrap();
         // (a shared subroutine's fork branches use its call's frame, but a fork reached again
         // in a recursive call, or a disable by name, is not done there)
@@ -129,6 +130,7 @@ impl<'a> Compiler<'a> {
         for (sid, f) in todo {
             self.file = self.scopes[sid].file.clone();
             self.line = f.line;
+            self.subr.check_from = Some(self.subr.emitted);
             self.begin_proc(String::new(), ProcClass::Normal);
             // (an automatic instance's key holds '#': its block variables are automatic)
             let key = format!("{}{}check", f.name, if f.automatic { "#" } else { "$" });
@@ -145,10 +147,15 @@ impl<'a> Compiler<'a> {
                 r
             });
             self.end_proc();
+            // (a check stopped at its size limit found nothing wrong so far)
+            if std::mem::take(&mut self.subr.check_cut) {
+                r = Ok(());
+            }
             if r.is_err() {
                 break;
             }
         }
+        self.subr.check_from = None;
         let p = &mut self.prog;
         p.mem.truncate(lens.0);
         p.signals.truncate(lens.1);

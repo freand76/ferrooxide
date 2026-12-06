@@ -9,6 +9,10 @@ use ferrooxide_rt::Target;
 /// Calls nested this deep (inlined) go through a subroutine of the process instead.
 pub(crate) const SUB_DEPTH: u32 = 4;
 
+/// The instructions the check of one uncalled subroutine may emit (with shared subroutines
+/// off it inlines every method it reaches); past them the check stops there.
+pub(crate) const CHECK_BUDGET: usize = 100_000;
+
 impl<'a> Compiler<'a> {
     /// The variable or port `d` of subroutine `f`'s instance (scope `fs`, key `key`); ports
     /// are added to `ports`.
@@ -1031,6 +1035,10 @@ impl<'a> Compiler<'a> {
         want_array: bool,
         unit: Option<u32>,
     ) -> R<(Option<u32>, u32, bool)> {
+        if self.subr.check_from.is_some_and(|from| self.subr.emitted - from > CHECK_BUDGET) {
+            self.subr.check_cut = true;
+            return self.err("the check of an uncalled subroutine stopped at its size limit");
+        }
         let (fscope, ret, ports, this_sig) = {
             let fi = &self.subr.func_inst[&key];
             (fi.scope, fi.ret, fi.ports.clone(), fi.this)

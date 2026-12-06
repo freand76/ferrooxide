@@ -553,6 +553,13 @@ pub(crate) struct Subr<'a> {
     pub(crate) ret_tys: HashMap<(*const SubroutineDecl, usize), Option<std::rc::Rc<crate::resolve::DeclTy>>>,
     /// no shared subroutines are made (compiling code that is dropped again)
     pub(crate) no_units: bool,
+    /// instructions emitted so far (all code)
+    pub(crate) emitted: usize,
+    /// checking an uncalled subroutine (`check_uncalled_subs`): `emitted` when its check
+    /// began
+    pub(crate) check_from: Option<usize>,
+    /// the check of an uncalled subroutine stopped at `CHECK_BUDGET`
+    pub(crate) check_cut: bool,
     /// memory of static variables (lo, hi): of subroutine instances and blocks, and the
     /// whole of each shared subroutine; not in the frame of a shared subroutine whose
     /// compilation made them
