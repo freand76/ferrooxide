@@ -1,8 +1,8 @@
 # ferrooxide — plan
 
 ## Status (2026-12-05)
-- sv-tests 5092/5109 (99.7%), baseline `target/svtests-baseline.res`; chapters 5, 6, 11, 20
-  complete outside UVM. 17 left, ~11 unwinnable (need what the standard forbids, or files
+- sv-tests 5093/5109 (99.7%), baseline `target/svtests-baseline.res`; chapters 5, 6, 11, 20
+  complete outside UVM. 16 left, ~11 unwinnable (need what the standard forbids, or files
   missing).
 - Speed vs Icarus (cycles, `speed` profile): cpuish 13x, mixed 19x, real design 10-13x.
 - Debug: `-i`, `--mcp` (JSON-RPC stdio), `--cdsp` (CXXRTL protocol, value history in
@@ -42,7 +42,9 @@ wait machinery must not assume static targets (A3).
    - The check of uncalled subroutines (`check_uncalled_subs`) turns shared units off, so
      class methods are inlined: an uncalled package task that calls deep into UVM's
      register model (`c_reg_read`/`c_reg_write` of `uvm_c_stimulus_bl_example`, exported
-     to C) compiles without bound and exhausts memory. Fix: in the check, call methods as
+     to C) compiles without bound and exhausts memory; in `biquad_example` (no testbench
+     module: all of UVM is uncalled) the check takes 40 s and 1.9 GB, over the runner's
+     2 GB. Fix: in the check, call methods as
      units without keeping their code, or stop checking a body past a size bound.
 3. **A3 real calls, dynamic waiters** (gate for UVM). First, file splits (pure moves, one
    commit each, suite + clippy): `rt/vm.rs` -> `vm/`, read sets -> `readset.rs`, functions
@@ -80,10 +82,8 @@ wait machinery must not assume static targets (A3).
    used for unit refs only: also for other run-time targets; units to fast ops/JIT when
    hot; then decide on a precompiled UVM library.
 4. **UVM** (168 sv-tests, `-DUVM_NO_DPI`; reproduce with the command `tests/svtests.py`
-   builds for a `uvm` test). 158 pass. Left: apb_protocol_monitor and biquad_example
-   (their file lists hold only interfaces: "no top-level module found"; whether an
-   uninstantiated interface is a top-level instance needs the standard's answer, today
-   interfaces never are), uvm_register_spi_bl_tb and uvm_tb_build_bl_tb (`randomize()
+   builds for a `uvm` test). 159 pass. Left: biquad_example (the known bug in item 2),
+   uvm_register_spi_bl_tb and uvm_tb_build_bl_tb (`randomize()
    with` constraining `spi_rb.ctrl.go_bsy.value`, three object levels down, finds no
    solution; the test then waits forever), uvm_c_stimulus_bl_example (the known bug in
    item 2; unwinnable anyway: it calls C code the runner never builds),
