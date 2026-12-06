@@ -4,7 +4,7 @@ module t ();
   initial begin
     foreach (N::st[i])
       ;
-    foreach (a[@0].m[j])
+    foreach (a[@3].m[j])
       ;
     foreach (a[0].m[j])
       ;

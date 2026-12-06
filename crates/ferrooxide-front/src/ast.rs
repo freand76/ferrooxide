@@ -1005,6 +1005,9 @@ pub struct ClassDecl {
     pub constraints: Vec<Constraint>,
     /// the pure constraints the class declares (IEEE 1800-2017 18.5.2)
     pub pure_constraints: Vec<String>,
+    /// the class of an embedded covergroup (IEEE 1800-2017 19.4): `new` passes the object of
+    /// the enclosing class as its first argument
+    pub embedded: bool,
     /// where it is in the source
     pub line: Loc,
 }

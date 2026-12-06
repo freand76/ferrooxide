@@ -1,0 +1,239 @@
+module m ();
+  // file scope imports $unit::*
+  var bit[1:0] a;
+  class cg;
+    var struct { string name; int weight; int goal; string comment; int at_least; int auto_bin_max; int cross_num_print_missing; int detect_overlap; int per_instance; int get_inst_coverage; } option;
+    var int lim;
+    var bit #on = 1;
+    var longint #np0;
+    var int #hitp0[longint];
+    var int #wp0 = 1;
+    var int #alp0 = (-1);
+    var int #abmp0 = (-1);
+    var longint #np1;
+    var int #hitp1[longint];
+    var int #wp1 = 1;
+    var int #alp1 = (-1);
+    var int #abmp1 = (-1);
+    var longint #nx0;
+    var int #hitx0[longint];
+    var int #wx0 = 1;
+    var int #alx0 = (-1);
+    var int #abmx0 = (-1);
+    // static
+    var struct { int weight; int goal; string comment; int strobe; int merge_instances; int distribute_first; } type_option;
+    // static
+    var bit #tinit;
+    // static
+    var cg #all[$];
+    // static
+    var longint #tnp0;
+    // static
+    var int #thitp0[longint];
+    // static
+    var int #twp0 = 1;
+    // static
+    var longint #tnp1;
+    // static
+    var int #thitp1[longint];
+    // static
+    var int #twp1 = 1;
+    // static
+    var longint #tnx0;
+    // static
+    var int #thitx0[longint];
+    // static
+    var int #twx0 = 1;
+    function automatic void new;
+      input var int lim;
+      begin
+        this.lim = lim;
+        this.option.name = "";
+        this.option.weight = 1;
+        this.option.goal = 100;
+        this.option.comment = "";
+        this.option.at_least = 1;
+        this.option.auto_bin_max = 64;
+        this.option.cross_num_print_missing = 0;
+        this.option.detect_overlap = 0;
+        this.option.per_instance = 0;
+        this.option.get_inst_coverage = 0;
+        if ((!#tinit)) begin
+          type_option.weight = 1;
+          type_option.goal = 100;
+          type_option.comment = "";
+          type_option.strobe = 0;
+          type_option.merge_instances = 0;
+          type_option.distribute_first = 0;
+          #tinit = 1;
+        end
+        this.option.at_least = 2;
+        #all.push_back(this);
+      end
+    endfunction
+    function automatic void sample;
+      input var bit b;
+      cg#sample(this, this.lim, b);
+    endfunction
+    function automatic real #icov;
+      var real #s;
+      var real #ws;
+      var int #c;
+      begin
+        #s = 0.0;
+        #ws = 0.0;
+        begin
+          #c = 0;
+          foreach (this.#hitp0[#k])
+            if ((this.#hitp0[#k] >= ((this.#alp0 >= 0) ? this.#alp0 : this.option.at_least)))
+              #c = (#c + 1);
+          if ((this.#np0 > 0))
+            #s = (#s + (((this.#wp0 * 100.0) * #c) / this.#np0));
+          #ws = (#ws + this.#wp0);
+        end
+        begin
+          #c = 0;
+          foreach (this.#hitp1[#k])
+            if ((this.#hitp1[#k] >= ((this.#alp1 >= 0) ? this.#alp1 : this.option.at_least)))
+              #c = (#c + 1);
+          if ((this.#np1 > 0))
+            #s = (#s + (((this.#wp1 * 100.0) * #c) / this.#np1));
+          #ws = (#ws + this.#wp1);
+        end
+        begin
+          #c = 0;
+          foreach (this.#hitx0[#k])
+            if ((this.#hitx0[#k] >= ((this.#alx0 >= 0) ? this.#alx0 : this.option.at_least)))
+              #c = (#c + 1);
+          if ((this.#nx0 > 0))
+            #s = (#s + (((this.#wx0 * 100.0) * #c) / this.#nx0));
+          #ws = (#ws + this.#wx0);
+        end
+        return ((#ws > 0.0) ? (#s / #ws) : 0.0);
+      end
+    endfunction
+    // static
+    function automatic real get_coverage;
+      var real #s;
+      var real #ws;
+      var int #c;
+      begin
+        if (type_option.merge_instances) begin
+          #s = 0.0;
+          #ws = 0.0;
+          begin
+            #c = 0;
+            foreach (#thitp0[#k])
+              if ((#thitp0[#k] >= 1))
+                #c = (#c + 1);
+            if ((#tnp0 > 0))
+              #s = (#s + (((#twp0 * 100.0) * #c) / #tnp0));
+            #ws = (#ws + #twp0);
+          end
+          begin
+            #c = 0;
+            foreach (#thitp1[#k])
+              if ((#thitp1[#k] >= 1))
+                #c = (#c + 1);
+            if ((#tnp1 > 0))
+              #s = (#s + (((#twp1 * 100.0) * #c) / #tnp1));
+            #ws = (#ws + #twp1);
+          end
+          begin
+            #c = 0;
+            foreach (#thitx0[#k])
+              if ((#thitx0[#k] >= 1))
+                #c = (#c + 1);
+            if ((#tnx0 > 0))
+              #s = (#s + (((#twx0 * 100.0) * #c) / #tnx0));
+            #ws = (#ws + #twx0);
+          end
+          return ((#ws > 0.0) ? (#s / #ws) : 0.0);
+        end
+        #s = 0.0;
+        #ws = 0.0;
+        foreach (#all[#i]) begin
+          #s = (#s + (#all[@0].option.weight * #all[@1].#icov()));
+          #ws = (#ws + #all[@2].option.weight);
+        end
+        return ((#ws > 0.0) ? (#s / #ws) : 0.0);
+      end
+    endfunction
+    function automatic real get_inst_coverage;
+      if ((type_option.merge_instances && (!this.option.get_inst_coverage)))
+        return get_coverage();
+      else
+        return #icov();
+    endfunction
+    function automatic void set_inst_name;
+      input var string #name;
+      this.option.name = #name;
+    endfunction
+    function automatic void start;
+      this.#on = 1;
+    endfunction
+    function automatic void stop;
+      this.#on = 0;
+    endfunction
+  endclass
+  function automatic void cg#sample;
+    input var cg #cg;
+    input var int lim;
+    input var bit b;
+    var longint #hp0[$];
+    var longint #hp1[$];
+    if (#cg.#on) begin
+      #cg.#np0 = (1 + 1);
+      #cg.#tnp0 = #cg.#np0;
+      begin
+        if ((!(a ==? 2))) begin
+          if (((a >= 0) && (a <= lim)))
+            #hp0.push_back(0);
+          if ((a ==? 3))
+            #hp0.push_back((1 + 0));
+        end
+      end
+      foreach (#hp0[#j]) begin
+        if (#cg.#hitp0.exists(#hp0[#j]))
+          #cg.#hitp0[#hp0[#j]] = (#cg.#hitp0[#hp0[#j]] + 1);
+        else
+          #cg.#hitp0[#hp0[#j]] = 1;
+        if (#cg.#thitp0.exists(#hp0[#j]))
+          #cg.#thitp0[#hp0[#j]] = (#cg.#thitp0[#hp0[#j]] + 1);
+        else
+          #cg.#thitp0[#hp0[#j]] = 1;
+      end
+      #cg.#np1 = (((longint'(1) << (($bits(b) > 62) ? 62 : $bits(b))) <= ((#cg.#abmp1 >= 0) ? #cg.#abmp1 : #cg.option.auto_bin_max)) ? ((longint'(1) << (($bits(b) > 62) ? 62 : $bits(b))) - 0) : ((#cg.#abmp1 >= 0) ? #cg.#abmp1 : #cg.option.auto_bin_max));
+      #cg.#tnp1 = #cg.#np1;
+      begin
+        begin
+          if ((!$isunknown(b)))
+            #hp1.push_back((((longint'(1) << (($bits(b) > 62) ? 62 : $bits(b))) <= ((#cg.#abmp1 >= 0) ? #cg.#abmp1 : #cg.option.auto_bin_max)) ? (($bits(b) > 62) ? longint'(({b} >> ($bits(b) - 62))) : longint'({b})) : ((((($bits(b) > 62) ? longint'(({b} >> ($bits(b) - 62))) : longint'({b})) / ((longint'(1) << (($bits(b) > 62) ? 62 : $bits(b))) / ((#cg.#abmp1 >= 0) ? #cg.#abmp1 : #cg.option.auto_bin_max))) >= ((#cg.#abmp1 >= 0) ? #cg.#abmp1 : #cg.option.auto_bin_max)) ? (((#cg.#abmp1 >= 0) ? #cg.#abmp1 : #cg.option.auto_bin_max) - 1) : ((($bits(b) > 62) ? longint'(({b} >> ($bits(b) - 62))) : longint'({b})) / ((longint'(1) << (($bits(b) > 62) ? 62 : $bits(b))) / ((#cg.#abmp1 >= 0) ? #cg.#abmp1 : #cg.option.auto_bin_max))))));
+        end
+      end
+      foreach (#hp1[#j]) begin
+        if (#cg.#hitp1.exists(#hp1[#j]))
+          #cg.#hitp1[#hp1[#j]] = (#cg.#hitp1[#hp1[#j]] + 1);
+        else
+          #cg.#hitp1[#hp1[#j]] = 1;
+        if (#cg.#thitp1.exists(#hp1[#j]))
+          #cg.#thitp1[#hp1[#j]] = (#cg.#thitp1[#hp1[#j]] + 1);
+        else
+          #cg.#thitp1[#hp1[#j]] = 1;
+      end
+      #cg.#nx0 = (#cg.#np0 * #cg.#np1);
+      #cg.#tnx0 = #cg.#nx0;
+      foreach (#hp0[#a0])
+        foreach (#hp1[#a1]) begin
+          if (#cg.#hitx0.exists(((#hp0[#a0] * #cg.#np1) + #hp1[#a1])))
+            #cg.#hitx0[((#hp0[#a0] * #cg.#np1) + #hp1[#a1])] = (#cg.#hitx0[((#hp0[#a0] * #cg.#np1) + #hp1[#a1])] + 1);
+          else
+            #cg.#hitx0[((#hp0[#a0] * #cg.#np1) + #hp1[#a1])] = 1;
+          if (#cg.#thitx0.exists(((#hp0[#a0] * #cg.#np1) + #hp1[#a1])))
+            #cg.#thitx0[((#hp0[#a0] * #cg.#np1) + #hp1[#a1])] = (#cg.#thitx0[((#hp0[#a0] * #cg.#np1) + #hp1[#a1])] + 1);
+          else
+            #cg.#thitx0[((#hp0[#a0] * #cg.#np1) + #hp1[#a1])] = 1;
+        end
+    end
+  endfunction
+endmodule

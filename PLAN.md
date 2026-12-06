@@ -34,9 +34,16 @@ wait machinery must not assume static targets (A3).
      distances (needs an engine with attempt threads).
    - `ref` of waiting tasks (needs item 3).
    - checkers, `extern [forkjoin]` tasks of interfaces and `task port.t()` (all parsed, not
-     elaborated), covergroups.
+     elaborated).
+   - covergroups: done as a class per covergroup (`lower/cover.rs`; leftovers under
+     "Unsupported (known)").
    - DPI beyond declarations: see item 10.
-2. **Known bugs**: none listed.
+2. **Known bugs**:
+   - The check of uncalled subroutines (`check_uncalled_subs`) turns shared units off, so
+     class methods are inlined: an uncalled package task that calls deep into UVM's
+     register model (`c_reg_read`/`c_reg_write` of `uvm_c_stimulus_bl_example`, exported
+     to C) compiles without bound and exhausts memory. Fix: in the check, call methods as
+     units without keeping their code, or stop checking a body past a size bound.
 3. **A3 real calls, dynamic waiters** (gate for UVM). First, file splits (pure moves, one
    commit each, suite + clippy): `rt/vm.rs` -> `vm/`, read sets -> `readset.rs`, functions
    & tasks -> `call.rs` done; real numbers -> `real.rs` when that code changes.
@@ -73,7 +80,13 @@ wait machinery must not assume static targets (A3).
    used for unit refs only: also for other run-time targets; units to fast ops/JIT when
    hot; then decide on a precompiled UVM library.
 4. **UVM** (168 sv-tests, `-DUVM_NO_DPI`; reproduce with the command `tests/svtests.py`
-   builds for a `uvm` test). 157 pass. Left: covergroups (6 examples),
+   builds for a `uvm` test). 158 pass. Left: apb_protocol_monitor and biquad_example
+   (their file lists hold only interfaces: "no top-level module found"; whether an
+   uninstantiated interface is a top-level instance needs the standard's answer, today
+   interfaces never are), uvm_register_spi_bl_tb and uvm_tb_build_bl_tb (`randomize()
+   with` constraining `spi_rb.ctrl.go_bsy.value`, three object levels down, finds no
+   solution; the test then waits forever), uvm_c_stimulus_bl_example (the known bug in
+   item 2; unwinnable anyway: it calls C code the runner never builds),
    uvm_param_vif_config_db (a static property of a class not found), a clock inside a
    sequence (16.13--sequence-multiclock-uvm). Unwinnable: 16.7--sequence-and-uvm (the
    assertion fails by the standard), uvm_alu_config_analysis (file list broken in its
@@ -183,8 +196,8 @@ wait machinery must not assume static targets (A3).
 
     sv-tests: level 1 won basejump `*_dma`, `*_dpi_clock_gen`, `*_dramsim3`,
     `*_ramulator_hbm` and `generated/easyUVM/top` (its import is never called).
-    `uvm_c_stimulus_bl_example` now stops at a covergroup; its C code is never built by
-    the runner, so it cannot pass even with level 3. `cva6_tb_cv64a6_imafdc_sv39` gets
+    `uvm_c_stimulus_bl_example` calls C code the runner never builds, so it cannot pass
+    even with level 3. `cva6_tb_cv64a6_imafdc_sv39` gets
     past its imports and then aborts ("memory allocation of 2147483648 bytes failed"):
     `tc_sram`'s `init_val` needs ~2 GB, the runner caps the address space at 2 GB and
     our own cap (`FX_MAX_MEM_MB`, 2048) lets the allocation through; it elaborates with
@@ -201,6 +214,15 @@ wait machinery must not assume static targets (A3).
 Keep current as features stop short.
 
 Data / testbench:
+- Covergroups (`lower/cover.rs`): `ref` arguments, transition bins, cross bins
+  (`binsof`/`intersect`, `ignore_bins` of a cross), bins from set expressions or with
+  `with` filters, arrays of wildcard bins, `$` bounds in bin arrays, `default sequence`,
+  coverpoints with a data type, `@@` block events, `extends` (1800-2023); coverpoint and
+  cross methods and options (`cg.cp.get_coverage()`, only weight, at_least,
+  auto_bin_max per item), `get_coverage(covered, total)` arguments, `strobe`; automatic
+  bins of an enum count 2^width values, not its constants; a wide automatic bin filled
+  only by ignored values still counts, and overlapping ignore ranges are counted twice;
+  `$get_coverage` and the `$coverage_*` functions still report no coverage.
 - `shortreal` in struct members, properties, array elements holds a double.
 - Assoc arrays with unpacked struct keys: `foreach` only over array variables; arrays
   nested in a key's array members compare by handle. A process naming `blk.v` of a later

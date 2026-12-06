@@ -1923,6 +1923,14 @@ impl<'a> Compiler<'a> {
             let what = if ci.decl.interface { "interface" } else { "virtual" };
             return self.err(format!("cannot create an object of {what} class '{}'", ci.name));
         }
+        // (an embedded covergroup's object gets the enclosing object, IEEE 1800-2017 19.4)
+        let with_owner;
+        let args = if ci.decl.embedded {
+            with_owner = std::iter::once(Expr::from(ExprKind::Ident("this".into()))).chain(args.iter().cloned()).collect::<Vec<_>>();
+            &with_owner[..]
+        } else {
+            args
+        };
         let h = self.tmp(64);
         self.emit(Instr::Obj { op: ObjOp::New, d: h, a: NONE, b: NONE, off: 0, w: c });
         self.run_ctor(c, h, args, sid)?;

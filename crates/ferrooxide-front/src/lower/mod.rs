@@ -12,6 +12,7 @@
 mod assert;
 mod class;
 mod constraint;
+mod cover;
 mod expr;
 mod items;
 mod matches;
@@ -117,6 +118,8 @@ pub(crate) struct Lower {
     extern_cbodies: HashMap<String, t::ConstraintDecl>,
     /// the out-of-class bodies merged so far: (`C::name`, location)
     extern_done: HashSet<(String, t::Loc)>,
+    /// the classes of embedded covergroups (see `cover.rs`)
+    cover_embedded: HashSet<String>,
     /// the wildcard imports of the module being lowered and the names used through them
     wild: WildCheck,
     /// the genvars declared in the module, and those of the generate loops being lowered
@@ -264,6 +267,7 @@ impl Lower {
             extern_bodies: HashMap::new(),
             extern_cbodies: HashMap::new(),
             extern_done: HashSet::new(),
+            cover_embedded: HashSet::new(),
             wild: WildCheck::default(),
             genvars: Default::default(),
             in_generate: 0,
@@ -375,6 +379,12 @@ impl Lower {
                 Ok(())
             }
             t::Item::Typedef(_) | t::Item::Subroutine(_) | t::Item::Dpi(_) => self.unit_scoped(it, rest),
+            t::Item::Covergroup(cg) => {
+                for x in self.cover_items(cg)? {
+                    self.unit_item(&x, rest)?;
+                }
+                Ok(())
+            }
             // (IEEE 1800-2017 11.12: in the compilation unit after it)
             t::Item::Let(d) => {
                 self.unit_lets.insert(d.name.clone(), Rc::new((**d).clone()));

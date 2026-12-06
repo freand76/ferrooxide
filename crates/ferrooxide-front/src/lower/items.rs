@@ -90,6 +90,11 @@ impl Lower {
             // `export "DPI-C" function f;`: f callable from foreign code, of which there is none
             // (IEEE 1800-2017 35.7)
             t::Item::Dpi(d) if !d.import => {}
+            t::Item::Covergroup(cg) => {
+                for x in self.cover_items(cg)? {
+                    self.module_item(&x, rest, items)?;
+                }
+            }
             t::Item::Dpi(d) => {
                 let s = self.dpi_import(d)?;
                 items.push(Item::Subroutine(Box::new(s)));

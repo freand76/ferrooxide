@@ -1,0 +1,5 @@
+ERROR: covergroup_illegal.v:9: a value of coverpoint A is in its illegal_bins
+       Time: 1  Scope: top.cg#sample
+A 25.00
+W 3.1250
+Q 33.33

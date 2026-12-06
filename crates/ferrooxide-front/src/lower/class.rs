@@ -146,6 +146,13 @@ impl Lower {
 
     /// Lower a class declaration (with its out-of-class bodies merged).
     fn class_decl_body(&mut self, c: &t::ClassDecl) -> Result<ClassDecl> {
+        let expanded;
+        let c = if c.items.iter().any(|i| matches!(i, t::ClassItem::Item(t::Item::Covergroup(_)))) {
+            expanded = self.cover_in_class(c)?;
+            &expanded
+        } else {
+            c
+        };
         let line = c.loc;
         let name = self.name(&c.name, c.loc);
         // the class is a type from here on (also inside itself)
@@ -475,6 +482,7 @@ impl Lower {
         }
         self.vars = saved_vars;
         self.types = saved_types;
+        let embedded = self.cover_embedded.contains(&name);
         Ok(ClassDecl {
             name,
             params,
@@ -498,6 +506,7 @@ impl Lower {
             rand: rands,
             constraints,
             pure_constraints,
+            embedded,
             line,
         })
     }
