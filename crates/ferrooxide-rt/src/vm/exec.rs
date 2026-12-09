@@ -1494,10 +1494,19 @@ impl Sim {
         false
     }
 
-    /// Whether an attempt starts at this tick (`AssertOp::Tick`'s `start`).
-    fn assert_start(&self, start: u32) -> bool {
+    /// The frames of the attempts of assertion `id` that start at this tick: the queued
+    /// ones of a procedural assertion, else one if `start` (`AssertOp::Tick`) allows.
+    fn assert_start(&mut self, id: u32, start: u32) -> Vec<assert::Frame> {
+        let def = &self.prog.asserts[id as usize];
+        if def.queued {
+            return self.asserts[id as usize].take_queue();
+        }
         let m = &self.mem;
-        start == NONE || (m[start as usize] & 1 == 1 && m[start as usize + 1] & 1 == 0)
+        if start == NONE || (m[start as usize] & 1 == 1 && m[start as usize + 1] & 1 == 0) {
+            vec![def.init_frame.clone()]
+        } else {
+            Vec::new()
+        }
     }
 
     /// The evaluation of a frame of assertion `id`: the `n` leaf bits at `leaves` (true:
@@ -1532,7 +1541,7 @@ impl Sim {
     pub(super) fn exec_assert(&mut self, p: u32, op: AssertOp, pc: usize) -> bool {
         match op {
             AssertOp::Tick { id, leaves, n, start } => {
-                let new = self.assert_start(start);
+                let new = self.assert_start(id, start);
                 let ev = self.assert_eval(id, leaves, n);
                 let def = &self.prog.asserts[id as usize];
                 let st = &mut self.asserts[id as usize];
@@ -1543,7 +1552,7 @@ impl Sim {
                 false
             }
             AssertOp::Begin { id, start } => {
-                let new = self.assert_start(start);
+                let new = self.assert_start(id, start);
                 self.asserts[id as usize].begin(&self.prog.asserts[id as usize], new);
                 false
             }
@@ -1596,6 +1605,50 @@ impl Sim {
                 self.asserts[id as usize].disable();
                 false
             }
+            AssertOp::Queue { id } => {
+                let now = self.time;
+                self.asserts[id as usize].enqueue(&self.prog.asserts[id as usize], now, &self.mem);
+                false
+            }
+            AssertOp::Flush { ids } => {
+                let now = self.time;
+                for &id in &self.prog.flushes[ids as usize] {
+                    self.asserts[id as usize].flush(now);
+                }
+                false
+            }
+            AssertOp::Outcome { id, which } => {
+                let def = &self.prog.asserts[id as usize];
+                let k = match self.asserts[id as usize].next_outcome() {
+                    Some((ok, f)) => {
+                        for l in &def.locals {
+                            self.mem[l.slot as usize..(l.slot + l.words) as usize].copy_from_slice(&f[l.off as usize..(l.off + l.words) as usize]);
+                        }
+                        if ok {
+                            1
+                        } else {
+                            2
+                        }
+                    }
+                    None => 0,
+                };
+                self.mem[which as usize] = k;
+                self.mem[which as usize + 1] = 0;
+                false
+            }
+            AssertOp::Abort { id, k, pass, fail } => {
+                let (p, f) = self.asserts[id as usize].abort(&self.prog.asserts[id as usize], k);
+                for (s, v) in [(pass, p), (fail, f)] {
+                    self.mem[s as usize] = v as u64;
+                    self.mem[s as usize + 1] = 0;
+                }
+                false
+            }
+            AssertOp::Finish { id } => {
+                let fail = self.asserts[id as usize].finish(&self.prog.asserts[id as usize]);
+                self.assert_counts(id, (0, fail));
+                false
+            }
             AssertOp::Defer { proc, postponed } => {
                 self.procs[proc as usize].pc = 0;
                 if postponed {
@@ -1609,6 +1662,12 @@ impl Sim {
                     }
                 }
                 false
+            }
+            AssertOp::Observed => {
+                let g = self.procs[p as usize].gen;
+                self.observed.push((p, g));
+                self.procs[p as usize].pc = pc as u32;
+                true
             }
             AssertOp::Reactive => {
                 let g = self.procs[p as usize].gen;

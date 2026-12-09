@@ -195,6 +195,7 @@ impl<'a> Compiler<'a> {
                 return self.type_of(&x, sid);
             }
             ExprKind::Type(_) => return self.err("a data type is not a value"),
+            ExprKind::Matched(_) => v(1, false),
             ExprKind::Cast(..) => unreachable!("converted first (type_cast)"),
             ExprKind::Binary(_, a, b) if matches!((&a.kind, &b.kind), (ExprKind::Type(_), ExprKind::Type(_))) => v(1, false),
             ExprKind::ClassMember { class, name } => return self.err(format!("'{class}::{name}' is not a value here")),

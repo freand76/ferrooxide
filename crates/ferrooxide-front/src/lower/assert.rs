@@ -90,6 +90,8 @@ pub(crate) struct Sva {
     local_types: HashMap<String, Rc<DataType>>,
     /// the number of local variables made (for their names)
     local_count: usize,
+    /// the number of procedural assertions lowered (`proc_flush`)
+    pub(crate) proc_asserts: usize,
 }
 
 /// A concurrent assertion's clock and `disable iff`, as found while lowering its property.
@@ -270,7 +272,21 @@ impl Lower {
             Some(c) => c,
             None => match self.sva.proc_clock.clone().or_else(|| self.sva.default_clock.clone()) {
                 Some(ev) => self.event_ctl(&ev, a.loc)?,
-                None => return self.unsupported(a.loc, "a concurrent assertion without a clock"),
+                // several leading clocks (16.13.3): an attempt starts at a tick of any of them,
+                // each operand at the first tick of its own clock
+                None => match leading_clocks(&prop) {
+                    Some(v) => {
+                        let mut items = Vec::new();
+                        for ev in v {
+                            let EventCtl::List(l) = ev else { return self.unsupported(a.loc, "`@*` as a clock") };
+                            items.extend(l);
+                        }
+                        let mut seen = std::collections::HashSet::new();
+                        items.retain(|(e, x)| seen.insert(crate::dump::event_ctl(&EventCtl::List(vec![(*e, x.clone())]))));
+                        EventCtl::List(items)
+                    }
+                    None => return self.unsupported(a.loc, "a concurrent assertion without a clock"),
+                },
             },
         };
         // the global clocking sampled value functions: of the assertion's clock only (the
@@ -301,7 +317,7 @@ impl Lower {
             None => Stmt::SysTask { name: "$error".into(), args: Vec::new(), line },
         };
         let label = a.label.as_ref().map(|l| self.name(l, a.loc));
-        Ok(Some(ConcAssert { kind, label, clock, disable, prop, pass, fail, start: None, procedural: false, locals, line }))
+        Ok(Some(ConcAssert { kind, label, clock, disable, prop, pass, fail, start: None, procedural: false, endpoint: None, locals, line }))
     }
 
     /// `@seq` (IEEE 1800-2017 9.4.2.4): if `e` names a sequence, a hidden event that the
@@ -376,22 +392,28 @@ impl Lower {
         Ok(Stmt::Block { name: label.cloned(), decls: vec![], imports: vec![], params: vec![], typedefs: vec![], stmts: vec![set(id("go"), 1), wait, check], fork: None })
     }
 
-    /// A concurrent assertion in a procedure (IEEE 1800-2017 16.14.6): a hidden assertion
-    /// whose attempt starts at the tick where the procedure has reached the statement (its
-    /// conditions held); the statement marks that.
+    /// A concurrent assertion in a procedure (IEEE 1800-2017 16.14.6): reaching it queues an
+    /// attempt (the procedure flushes the queue where it resumes, `proc_flush`).
     pub(crate) fn proc_assertion(&mut self, a: &t::Assertion, label: Option<&String>) -> Result<Stmt> {
         let a = t::Assertion { label: label.cloned(), ..a.clone() };
         let Some(mut c) = self.conc_assert(&a)? else { return Ok(Stmt::Null) };
-        self.sva.seq_count += 1;
-        let name = format!("$passert{}", self.sva.seq_count);
-        let go: Expr = ExprKind::Ident(name.clone()).into();
-        c.start = Some(go.clone());
         c.procedural = true;
-        let ty = DataType { kind: TypeKind::Int(IntKw::Bit), signed: None, packed: vec![], line: a.loc };
-        let d = Declarator { name, dims: vec![], heap: None, inner: vec![], init: None, line: a.loc };
-        self.sva.seq_items.push(Item::Decl(Decl::var(ty, vec![d], false, a.loc)));
-        self.sva.seq_items.push(Item::Assert(Box::new(c)));
-        Ok(Stmt::Assign { lhs: go, rhs: num(1), nonblocking: false, timing: None, line: a.loc })
+        self.sva.proc_asserts += 1;
+        Ok(Stmt::ProcAssert(Box::new(c)))
+    }
+
+    /// The body of a procedure with procedural assertions (`n` of them were lowered before
+    /// it): where it resumes from its event control (or at its top, `always_comb`), the
+    /// attempts it queued in this time step are dropped (16.14.6.2).
+    pub(crate) fn proc_flush(&mut self, kind: t::ProcKind, n: usize, body: Stmt) -> Stmt {
+        if self.sva.proc_asserts == n || matches!(kind, t::ProcKind::Initial | t::ProcKind::Final) {
+            return body;
+        }
+        let block = |stmts: Vec<Stmt>| Stmt::Block { name: None, decls: vec![], imports: vec![], params: vec![], typedefs: vec![], stmts, fork: None };
+        match body {
+            Stmt::Timed { timing, body, line } => Stmt::Timed { timing, body: Box::new(block(vec![Stmt::AssertFlush, *body])), line },
+            b => block(vec![Stmt::AssertFlush, b]),
+        }
     }
 
     /// The clock a procedure gives its concurrent assertions (IEEE 1800-2017 16.14.6): of an
@@ -606,9 +628,29 @@ impl Lower {
         if self.sva.env.len() > 64 {
             return self.err(d.loc, "named sequences or properties nested too deeply (a recursive one?)");
         }
-        let mut inits = Vec::new();
+        // `local input` formal arguments (16.8.2): local variables, their initial values the
+        // actual arguments (lowered where those are written)
+        let mut pre = Vec::new();
+        let mut decls = Vec::new();
+        for p in d.ports.iter().filter(|p| p.local) {
+            if !matches!(p.dir, None | Some(t::Dir::Input)) {
+                return self.unsupported(p.loc, "a `local inout` or `local output` argument");
+            }
+            let Some(ty) = &p.ty else { return self.err(p.loc, "a `local` argument needs a type") };
+            if !p.dims.is_empty() {
+                return self.unsupported(p.loc, "an array local variable of a sequence or property");
+            }
+            let actual = env[&p.name].clone();
+            let v = self.expr(&actual)?;
+            let decl = t::Declarator { name: p.name.clone(), dims: vec![], init: None, loc: p.loc };
+            decls.push((t::VarDecl { const_: false, var: true, lifetime: None, ty: ty.clone(), decls: vec![decl], loc: p.loc }, Some(v)));
+        }
         for it in &d.locals {
             let t::Item::Var(v) = it else { return self.unsupported(super::item_loc(it), "this declaration in a sequence or property") };
+            decls.push((v.clone(), None));
+        }
+        let mut inits = Vec::new();
+        for (v, actual) in &decls {
             for x in &v.decls {
                 if !x.dims.is_empty() {
                     return self.unsupported(x.loc, "an array local variable of a sequence or property");
@@ -626,13 +668,16 @@ impl Lower {
                     }
                     self.sva.local_names.push(name.clone());
                 }
-                if let Some(e) = &x.init {
+                if let Some(a) = actual {
+                    let a = self.local_cast(&name, a.clone());
+                    pre.push((name, a));
+                } else if let Some(e) = &x.init {
                     inits.push((name, e));
                 }
             }
         }
         self.sva.env.push(env);
-        let r = self.sva_inits(inits).and_then(|i| Ok((f(self, &d.body)?, i)));
+        let r = self.sva_inits(inits).and_then(|i| Ok((f(self, &d.body)?, pre.into_iter().chain(i).collect())));
         self.sva.env.pop();
         r
     }
@@ -843,23 +888,34 @@ impl Lower {
                     let neither = Property::And(boxed(Property::Not(boxed(x))), boxed(Property::Not(boxed(y))));
                     Property::Or(boxed(both), boxed(neither))
                 }
-                t::PropOp::FollowOverlap | t::PropOp::FollowNext => return self.unsupported(loc, "a followed-by property (`#-#`, `#=#`)"),
-                // `a until b` (IEEE 1800-2017 16.12.13) of boolean operands: `not` of the
-                // sequence that fails it, `(a && !b)[*0:$] ##1 (!a && !b)` (`until_with`: the
-                // last tick `!a`)
-                t::PropOp::Until | t::PropOp::UntilWith => {
+                // `s #-# p`: `not (s |-> not p)`; `s #=# p`: `not (s |=> not p)` (16.12.9)
+                t::PropOp::FollowOverlap | t::PropOp::FollowNext => {
+                    if !self.sva_is_seq(a) {
+                        return self.err(loc, "the left side of a followed-by property must be a sequence");
+                    }
+                    let ante = self.sva_seq(a)?;
+                    let cons = boxed(Property::Not(boxed(self.sva_prop(b)?)));
+                    Property::Not(boxed(Property::Implies { ante, next: *op == t::PropOp::FollowNext, cons }))
+                }
+                // `a until b` (16.12.13) of boolean operands: the sequence `(a && !b)[*0:$] ##1
+                // b` (`until_with`: the last tick `a && b`), weak (`s_until`: strong)
+                t::PropOp::Until | t::PropOp::UntilWith | t::PropOp::SUntil | t::PropOp::SUntilWith => {
                     let (Property::Seq(Sequence::Bool(x)), Property::Seq(Sequence::Bool(y))) = (self.sva_prop(a)?, self.sva_prop(b)?) else {
                         return self.unsupported(loc, "an `until` property whose operands are not boolean expressions");
                     };
                     let un = |op: UnOp, e: &Expr| Expr::new(ExprKind::Unary(op, boxed(e.clone())), e.line);
                     let and = |a: Expr, b: Expr| Expr::new(ExprKind::Binary(BinOp::LAnd, boxed(a), boxed(b)), loc);
                     let hold = and(x.clone(), un(UnOp::LNot, &y));
-                    let last = if *op == t::PropOp::UntilWith { un(UnOp::LNot, &x) } else { and(un(UnOp::LNot, &x), un(UnOp::LNot, &y)) };
+                    let with = matches!(op, t::PropOp::UntilWith | t::PropOp::SUntilWith);
+                    let last = if with { and(x, y) } else { y };
                     let run = Sequence::Repeat(boxed(Sequence::Bool(hold)), Cycles { lo: num(0), hi: None, unbounded: true });
-                    let fails = Sequence::Delay(Some(boxed(run)), Cycles { lo: num(1), hi: None, unbounded: false }, boxed(Sequence::Bool(last)));
-                    Property::Not(boxed(Property::Seq(fails)))
+                    let s = Sequence::Delay(Some(boxed(run)), Cycles { lo: num(1), hi: None, unbounded: false }, boxed(Sequence::Bool(last)));
+                    if matches!(op, t::PropOp::SUntil | t::PropOp::SUntilWith) {
+                        Property::Strong(s)
+                    } else {
+                        Property::Seq(s)
+                    }
                 }
-                t::PropOp::SUntil | t::PropOp::SUntilWith => return self.unsupported(loc, "a strong `until` property (`s_until`, `s_until_with`)"),
                 t::PropOp::Intersect | t::PropOp::Within | t::PropOp::Throughout => {
                     return self.err(loc, "this operator takes sequences, not properties")
                 }
@@ -872,15 +928,140 @@ impl Lower {
                 };
                 Property::If(c, boxed(self.sva_prop(a)?), b)
             }
-            t::Prop::Strength(false, a) => self.sva_prop(a)?,
-            t::Prop::Strength(true, _) => return self.unsupported(loc, "a strong property"),
-            t::Prop::Unary(..) => return self.unsupported(loc, "this property operator (`nexttime`, `always`, `eventually`)"),
-            t::Prop::Case(..) => return self.unsupported(loc, "a `case` property"),
-            t::Prop::Abort(..) => return self.unsupported(loc, "an abort property (`accept_on`, `reject_on`)"),
+            t::Prop::Strength(strong, a) => {
+                if !self.sva_is_seq(a) {
+                    return self.err(loc, "`strong` and `weak` take a sequence");
+                }
+                let s = self.sva_seq(a)?;
+                if *strong {
+                    Property::Strong(s)
+                } else {
+                    Property::Seq(s)
+                }
+            }
+            t::Prop::Unary(kw, r, a) => {
+                let r = match r {
+                    Some(r) => Some(self.cycles(r)?),
+                    None => None,
+                };
+                let p = self.sva_prop(a)?;
+                self.temporal(*kw, r, p, loc)?
+            }
+            // (16.12.16: the first item with a label `===` the expression; none: true)
+            t::Prop::Case(e, items) => {
+                let x = self.expr(e)?;
+                let mut out: Option<Property> = None;
+                if let Some((_, d)) = items.iter().find(|i| i.0.is_empty()) {
+                    out = Some(self.sva_prop(d)?);
+                }
+                for (labels, p) in items.iter().rev().filter(|i| !i.0.is_empty()) {
+                    let mut cond: Option<Expr> = None;
+                    for l in labels {
+                        let eq = Expr::new(ExprKind::Binary(BinOp::CaseEq, boxed(x.clone()), boxed(self.expr(l)?)), loc);
+                        cond = Some(match cond {
+                            Some(c) => Expr::new(ExprKind::Binary(BinOp::LOr, boxed(c), boxed(eq)), loc),
+                            None => eq,
+                        });
+                    }
+                    out = Some(Property::If(cond.unwrap(), boxed(self.sva_prop(p)?), out.map(boxed)));
+                }
+                match out {
+                    Some(p) => p,
+                    None => return self.err(loc, "a `case` property without items"),
+                }
+            }
+            t::Prop::Abort(kw, c, a) => {
+                use crate::syntax::kw::Kw;
+                let (accept, sync) = match kw {
+                    Kw::AcceptOn => (true, false),
+                    Kw::RejectOn => (false, false),
+                    Kw::SyncAcceptOn => (true, true),
+                    _ => (false, true),
+                };
+                Property::Abort { accept, sync, cond: self.expr(c)?, prop: boxed(self.sva_prop(a)?) }
+            }
             t::Prop::Clocked(ev, inner) => return self.clocked_prop(ev, inner, loc),
             t::Prop::DisableIff(..) => return self.unsupported(loc, "`disable iff` inside a property"),
             t::Prop::Delay(..) | t::Prop::Repeat(..) | t::Prop::FirstMatch(..) | t::Prop::MatchItems(..) => unreachable!("sequences"),
         })
+    }
+
+    /// `nexttime`, `always`, `eventually` and their strong forms (16.12.10-12) on property
+    /// `p`, with ticks `r`, from implications whose antecedent `##[m:n] 1` matches at the
+    /// ticks they name: `always [m:n] p` is `##[m:n] 1 |-> p`, the existence of the ticks of a
+    /// strong form is a strong sequence, and `eventually` is the dual of `always`.
+    fn temporal(&mut self, kw: crate::syntax::kw::Kw, r: Option<Cycles>, p: Property, loc: t::Loc) -> Result<Property> {
+        use crate::syntax::kw::Kw;
+        let name = kw.as_str();
+        let one = || Sequence::Bool(num(1));
+        let ticks = |c: Cycles| Sequence::Delay(None, c, boxed(one()));
+        let at = |n: Expr| Cycles { lo: n, hi: None, unbounded: false };
+        let not = |p: Property| Property::Not(boxed(p));
+        let every = |c: Cycles, p: Property| Property::Implies { ante: ticks(c), next: false, cons: boxed(p) };
+        let r = match (kw, r) {
+            (Kw::Nexttime | Kw::SNexttime, None) => at(num(1)),
+            (Kw::Nexttime | Kw::SNexttime, Some(c)) if c.hi.is_none() && !c.unbounded => c,
+            (Kw::Nexttime | Kw::SNexttime, Some(_)) => return self.err(loc, format!("`{name}` takes one tick count, not a range")),
+            (_, None) if matches!(kw, Kw::Always | Kw::SEventually) => Cycles { lo: num(0), hi: None, unbounded: true },
+            (_, None) => return self.err(loc, format!("`{name}` needs a range")),
+            (Kw::SAlways | Kw::Eventually, Some(c)) if c.unbounded => return self.err(loc, format!("the range of `{name}` must be bounded")),
+            (_, Some(c)) => c,
+        };
+        // the last tick of the range, for the strong forms
+        let last = |c: &Cycles| at(c.hi.clone().unwrap_or_else(|| c.lo.clone()));
+        Ok(match kw {
+            Kw::Nexttime | Kw::Always => every(r, p),
+            Kw::SNexttime | Kw::SEventually => not(every(r, not(p))),
+            Kw::SAlways => {
+                let end = Property::Strong(ticks(last(&r)));
+                Property::And(boxed(every(r, p)), boxed(end))
+            }
+            _ => {
+                let end = not(Property::Strong(ticks(last(&r))));
+                Property::Or(boxed(not(every(r, not(p)))), boxed(end))
+            }
+        })
+    }
+
+    /// `s.triggered`, `s.matched` (16.13.5-6) if `e` is one, `s` a sequence: a hidden `cover
+    /// sequence` of `s` giving its end points (`ConcAssert::endpoint`).
+    pub(crate) fn seq_method(&mut self, e: &t::Expr) -> Result<Option<Expr>> {
+        let t::ExprKind::Member(base, m) = &e.kind else { return Ok(None) };
+        if m != "triggered" && m != "matched" {
+            return Ok(None);
+        }
+        match self.sva_ref(base)? {
+            Some((d, _)) if !d.property => {}
+            _ => return Ok(None),
+        }
+        if m == "matched" && self.sva.in_assert == 0 {
+            return self.err(e.loc, "`.matched` is only allowed in a sequence");
+        }
+        self.sva.seq_count += 1;
+        let name = format!("$seq{}", self.sva.seq_count);
+        let a = t::Assertion {
+            label: None,
+            kind: t::AssertKind::Cover,
+            body: t::AssertBody::Sequence(t::Prop::Expr((**base).clone())),
+            action: t::ActionBlock { pass: None, fail: None },
+            loc: e.loc,
+        };
+        // (inside an assertion: lowered as an assertion of its own)
+        let gclk = std::mem::take(&mut self.sva.gclk_used);
+        let saved = std::mem::replace(&mut self.sva.in_assert, 0);
+        let c = self.conc_assert(&a);
+        self.sva.in_assert = saved;
+        self.sva.gclk_used = gclk;
+        let Some(mut c) = c? else { unreachable!("a cover") };
+        c.endpoint = Some(name.clone());
+        let loc = e.loc;
+        let ev = DataType { kind: TypeKind::Event, signed: None, packed: vec![], line: loc };
+        let cnt = DataType { kind: TypeKind::Int(IntKw::Int), signed: None, packed: vec![], line: loc };
+        let decl = |n: String| Declarator { name: n, dims: vec![], heap: None, inner: vec![], init: None, line: loc };
+        self.sva.seq_items.push(Item::Decl(Decl::var(ev, vec![decl(name.clone())], false, loc)));
+        self.sva.seq_items.push(Item::Decl(Decl::var(cnt, vec![decl(format!("{name}c"))], false, loc)));
+        self.sva.seq_items.push(Item::Assert(Box::new(c)));
+        Ok(Some(if m == "triggered" { Expr::new(ExprKind::Hier(vec![name, "triggered".into()]), loc) } else { Expr::new(ExprKind::Matched(name), loc) }))
     }
 
     /// A sequence.
@@ -957,7 +1138,15 @@ impl Lower {
                 }
                 _ => return self.err(loc, "a property where a sequence is expected"),
             },
-            t::Prop::FirstMatch(..) => return self.unsupported(loc, "first_match"),
+            t::Prop::FirstMatch(s, items) => {
+                let s = Sequence::FirstMatch(bs(self, s)?);
+                if items.is_empty() {
+                    s
+                } else {
+                    let items = items.iter().map(|it| self.match_item(it)).collect::<Result<Vec<_>>>()?;
+                    Sequence::Match(boxed(s), items)
+                }
+            }
             t::Prop::MatchItems(s, items) => {
                 let s = self.sva_seq(s)?;
                 let items = items.iter().map(|it| self.match_item(it)).collect::<Result<Vec<_>>>()?;
@@ -1097,6 +1286,29 @@ impl Lower {
             "$stable" => bin(BinOp::CaseEq, now, pv),
             _ => bin(BinOp::CaseNe, now, pv),
         })
+    }
+}
+
+/// The leading clocks of a property all of whose parts have a clock of their own (None: a
+/// part has none).
+fn leading_clocks(p: &Property) -> Option<Vec<EventCtl>> {
+    fn seq(s: &Sequence) -> Option<Vec<EventCtl>> {
+        match s {
+            Sequence::Clocked(ev, _) => Some(vec![ev.clone()]),
+            Sequence::Delay(Some(x), ..) | Sequence::Match(x, _) | Sequence::Init(_, x) => seq(x),
+            _ => None,
+        }
+    }
+    match p {
+        Property::Clocked(ev, _) => Some(vec![ev.clone()]),
+        Property::Seq(s) | Property::Strong(s) | Property::Implies { ante: s, .. } => seq(s),
+        Property::Not(a) | Property::Init(_, a) | Property::Abort { prop: a, .. } => leading_clocks(a),
+        Property::And(a, b) | Property::Or(a, b) => {
+            let mut v = leading_clocks(a)?;
+            v.extend(leading_clocks(b)?);
+            Some(v)
+        }
+        Property::If(..) => None,
     }
 }
 

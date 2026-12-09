@@ -170,9 +170,11 @@ impl Lower {
             t::Item::Process(p) => {
                 let kind = p.kind;
                 let clock = std::mem::replace(&mut self.sva.proc_clock, Self::infer_proc_clock(kind, &p.body));
+                let n = self.sva.proc_asserts;
                 let body = self.stmt(&p.body);
                 self.sva.proc_clock = clock;
-                items.push(Item::Process { kind, body: body?, line: p.loc });
+                let body = self.proc_flush(kind, n, body?);
+                items.push(Item::Process { kind, body, line: p.loc });
             }
             t::Item::Class(c) => {
                 let key = &**c as *const t::ClassDecl as usize;

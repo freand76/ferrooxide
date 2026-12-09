@@ -13,6 +13,13 @@
 //! values that match items assign or pass to calls, until the step completes. Within one
 //! transition, a read of a local variable assigned before it in the same tick reads the
 //! assigned value (`subst_edge`).
+//!
+//! A procedural assertion (16.14.6) queues an attempt where the procedure reaches it, with
+//! the values of the automatic variables it reads, which it reads as local variables. A
+//! hidden `cover sequence` gives the end points of a sequence for `.triggered`/`.matched`
+//! in the Observed region; assertions reading them step in the Reactive region. Running
+//! attempts that can fail when simulation ends (strong sequences) end in a `final`
+//! process.
 
 use crate::*;
 use ferrooxide_rt::assert::{Act, AssertDef, Edge, Lit, Nfa, Part, PropDef};
@@ -234,8 +241,18 @@ struct Build {
     calls: Vec<(Stmt, Vec<Option<u32>>)>,
     /// the index of each leaf by its text (one leaf per distinct expression)
     keys: HashMap<String, u32>,
-    /// `$past` registers shifted at each tick: (value, registers newest first)
-    pasts: Vec<(Expr, Vec<String>)>,
+    /// `$past` registers shifted at each tick (several clocks: of the clock, an index into
+    /// `clocks`): (value, registers newest first, clock)
+    pasts: Vec<(Expr, Vec<String>, Option<usize>)>,
+    /// `.matched` leaves: (the counter of the end points, the hidden variable with its value
+    /// at the last tick of the clock, that clock as in `pasts`)
+    matched: Vec<(String, String, Option<usize>)>,
+    /// the leaves read values set at this tick (`.triggered`, `.matched`): the assertion
+    /// steps in the Reactive region
+    late: bool,
+    /// the conditions of asynchronous aborts (`PropDef::Abort` keys), which a process of
+    /// their own watches between the ticks
+    aborts: Vec<Expr>,
     /// the assertion as the simulator steps it
     def: AssertDef,
     /// the assertion reads `$future` values: each tick evaluates the attempt of the tick
@@ -252,6 +269,12 @@ struct Build {
 }
 
 impl Build {
+    /// The clock of the ticks being built, as an index into `clocks` (None: one clock).
+    fn clock_index(&self) -> Option<usize> {
+        let c = self.cur?;
+        self.clocks.iter().position(|k| k.2 == c)
+    }
+
     /// One tick whose leaves satisfy `cond`, on the current clock.
     fn tick(&self, mut cond: Vec<Lit>) -> Frag {
         if let Some(c) = self.cur {
@@ -267,7 +290,7 @@ fn seq_clocked(s: &Sequence) -> bool {
         Sequence::Clocked(..) => true,
         Sequence::Bool(_) | Sequence::Goto(..) | Sequence::NonCons(..) => false,
         Sequence::Delay(x, _, y) => x.as_deref().is_some_and(seq_clocked) || seq_clocked(y),
-        Sequence::Repeat(x, _) | Sequence::Throughout(_, x) | Sequence::Match(x, _) | Sequence::Init(_, x) => seq_clocked(x),
+        Sequence::Repeat(x, _) | Sequence::Throughout(_, x) | Sequence::Match(x, _) | Sequence::Init(_, x) | Sequence::FirstMatch(x) => seq_clocked(x),
         Sequence::Or(x, y) | Sequence::And(x, y) | Sequence::Intersect(x, y) | Sequence::Within(x, y) => seq_clocked(x) || seq_clocked(y),
     }
 }
@@ -284,12 +307,27 @@ fn seq_starts_clocked(s: &Sequence) -> bool {
 /// Property `p` has a sequence with a clock of its own.
 fn prop_clocked(p: &Property) -> bool {
     match p {
-        Property::Seq(s) => seq_clocked(s),
+        Property::Seq(s) | Property::Strong(s) => seq_clocked(s),
         Property::Implies { ante, cons, .. } => seq_clocked(ante) || prop_clocked(cons),
-        Property::Not(a) | Property::Init(_, a) => prop_clocked(a),
+        Property::Not(a) | Property::Init(_, a) | Property::Abort { prop: a, .. } => prop_clocked(a),
         Property::And(x, y) | Property::Or(x, y) => prop_clocked(x) || prop_clocked(y),
         Property::If(_, x, y) => prop_clocked(x) || y.as_deref().is_some_and(prop_clocked),
         Property::Clocked(..) => true,
+    }
+}
+
+/// Whether property `p` (negated if `!pos`) can fail when simulation ends with an attempt
+/// running (`rt::assert` `finish`): a strong sequence, a weak one negated, an implication
+/// negated.
+fn fails_at_end(p: &Property, pos: bool) -> bool {
+    match p {
+        Property::Seq(_) => !pos,
+        Property::Strong(_) => pos,
+        Property::Not(a) => fails_at_end(a, !pos),
+        Property::And(x, y) | Property::Or(x, y) => fails_at_end(x, pos) || fails_at_end(y, pos),
+        Property::Implies { cons, .. } => !pos || fails_at_end(cons, pos),
+        Property::If(_, x, y) => fails_at_end(x, pos) || y.as_deref().is_some_and(|y| fails_at_end(y, pos)),
+        Property::Clocked(_, a) | Property::Init(_, a) | Property::Abort { prop: a, .. } => fails_at_end(a, pos),
     }
 }
 
@@ -332,6 +370,40 @@ fn call_args(st: &mut Stmt) -> Option<Vec<&mut Expr>> {
     Some(v.into_iter().filter(|e| !matches!(e.kind, ExprKind::Str(_))).collect())
 }
 
+/// `first_match` of `f` as region `k` (`rt::assert`): a start state of its own whose
+/// transitions enter the region, and the transitions that end a match copied to a final
+/// state, leaving the region.
+fn first_match_frag(f: Frag, k: u32) -> Frag {
+    let mut n = f.nfa.clone();
+    let old = n.states();
+    let fin = old as u32;
+    n.accept.push(true);
+    n.trans.push(Vec::new());
+    for s in 0..old {
+        for e in &f.nfa.trans[s] {
+            if f.nfa.accept[e.to as usize] {
+                let mut acts = e.acts.clone();
+                acts.push(Act::FmExit(k));
+                n.trans[s].push(Edge { cond: e.cond.clone(), acts, to: fin });
+            }
+        }
+    }
+    n.accept[..old].fill(false);
+    let s0 = n.states() as u32;
+    let mut enter = Vec::new();
+    for &st in &n.start {
+        for e in &n.trans[st as usize] {
+            let mut acts = vec![Act::FmEnter(k)];
+            acts.extend(e.acts.iter().copied());
+            enter.push(Edge { cond: e.cond.clone(), acts, to: e.to });
+        }
+    }
+    n.accept.push(false);
+    n.trans.push(enter);
+    n.start = vec![s0];
+    Frag { nfa: n, empty: false }.prune()
+}
+
 /// Automaton `n` of a multiclocked sequence (each transition needs a tick of its clock, a
 /// leaf of `clocks`) stepped at every tick of any clock: a state waits for its clocks
 /// (another state per clock where the state matches or has transitions of several clocks,
@@ -370,7 +442,14 @@ impl<'a> Compiler<'a> {
     /// A concurrent assertion in scope `sid`: its definition and processes.
     pub(crate) fn assertion(&mut self, a: &ConcAssert, sid: usize) -> R<()> {
         self.line = a.line;
-        let id = self.prog.asserts.len() as u32;
+        // (a procedural assertion has its index already, and the variables it captures)
+        let (id, captures) = match self.code.proc_asserts.remove(&(a as *const ConcAssert)) {
+            Some(x) => x,
+            None => {
+                self.prog.asserts.push(AssertDef::default());
+                (self.prog.asserts.len() as u32 - 1, Vec::new())
+            }
+        };
         let mut b = Build { shift: u32::from(format!("{:?}", a.prop).contains("\"$future\"")), id, ..Build::default() };
         let future = b.shift > 0;
         // the local variables (16.10): their hidden variables, of integral types
@@ -381,6 +460,11 @@ impl<'a> Compiler<'a> {
             }
             b.locals.push((n.clone(), s));
         }
+        // the captured automatic variables: local variables set when the attempt is queued
+        for (n, s) in &captures {
+            b.def.captures.push(b.locals.len() as u32);
+            b.locals.push((n.clone(), *s));
+        }
         // (several clocks: the assertion steps at each tick of any of them)
         let multi = prop_clocked(&a.prop);
         if multi {
@@ -390,12 +474,11 @@ impl<'a> Compiler<'a> {
             b.cur = Some(self.clock_leaf(&a.clock, &mut b, sid)?);
         }
         let top = self.prop_def(&a.prop, &mut b, sid)?;
-        if multi && !b.pasts.is_empty() {
-            return self.unsupported("sampled value functions in a multiclocked property");
-        }
         debug_assert_eq!(top as usize, b.def.props.len() - 1);
         b.def.cover = a.kind == AssertKind::Cover;
         b.def.all_matches = a.kind == AssertKind::CoverSeq;
+        b.def.queued = a.procedural;
+        b.def.outcomes = !captures.is_empty() && !(matches!(a.pass, Stmt::Null) && matches!(a.fail, Stmt::Null));
         // the numbers of passes and failures of a tick (for the action blocks)
         let counter = |c: &mut Self, what: &str| -> R<(String, u32)> {
             let name = format!("$assert{id}{what}");
@@ -410,7 +493,7 @@ impl<'a> Compiler<'a> {
         let (calls_n, calls_slot) = if b.calls.is_empty() { (String::new(), NONE) } else { counter(self, "calls")? };
         b.def.counts = [pass_slot, fail_slot, calls_slot];
         // frames: the local variables' words; unassigned, the type's default (x, or 0 for
-        // 2-state types)
+        // 2-state types); then the tokens of the `first_match` regions
         let mut off = 0;
         for &(_, s) in &b.locals {
             let (slot, w) = (self.sig(s).slot, self.sig(s).width);
@@ -423,6 +506,7 @@ impl<'a> Compiler<'a> {
             b.def.init_frame.extend((0..n).map(|i| if two { 0 } else { top(i) }));
             off += words;
         }
+        b.def.init_frame.extend((0..b.def.regions).map(|_| 0));
         let mut off = 0;
         for v in &b.values {
             let Some(Sym::Sig(s)) = self.lookup(&v.var, sid) else { unreachable!("declared by `value`") };
@@ -431,7 +515,7 @@ impl<'a> Compiler<'a> {
             off += words;
         }
         b.def.calls = b.calls.iter().map(|c| c.1.iter().flatten().copied().collect()).collect();
-        self.prog.asserts.push(std::mem::take(&mut b.def));
+        self.prog.asserts[id as usize] = std::mem::take(&mut b.def);
         let name = self.scopes[sid].name.clone();
         self.begin_proc(name.clone(), ProcClass::Normal);
         let top_pc = self.here();
@@ -447,9 +531,13 @@ impl<'a> Compiler<'a> {
         };
         self.stmt(&Stmt::Timed { timing: Timing::Event(clock), body: Box::new(Stmt::Null), line: a.line }, sid)?;
         // (in a procedure: after the procedure has run, on the sampled values; several
-        // clocks: once all that tick in the time step have)
-        if a.procedural || multi {
+        // clocks: once all that tick in the time step have; reading end points of sequences:
+        // after those were found)
+        let late = a.procedural || multi || b.late;
+        if late {
             self.emit(Instr::Assert(rt::AssertOp::Reactive));
+        } else if a.endpoint.is_some() {
+            self.emit(Instr::Assert(rt::AssertOp::Observed));
         }
         // (with `$future` values: no attempt at the first tick, it ends at the second)
         let mut first = None;
@@ -475,6 +563,8 @@ impl<'a> Compiler<'a> {
             self.patch(j, here);
         }
         let flag = |k: usize| -> Expr { ExprKind::Ident(format!("$assert{id}clk{k}")).into() };
+        let set = |l: Expr, r: Expr| Stmt::Assign { lhs: l, rhs: r, nonblocking: false, timing: None, line: a.line };
+        let ident = |n: &str| -> Expr { ExprKind::Ident(n.to_string()).into() };
         // (several clocks: attempts start at the ticks of the first)
         let start = match (&a.start, multi) {
             (Some(v), true) => Some(ExprKind::Binary(BinOp::LAnd, Box::new(v.clone()), Box::new(flag(0))).into()),
@@ -511,20 +601,26 @@ impl<'a> Compiler<'a> {
             let here = self.here();
             self.patch(over, here);
         }
-        for k in 0..b.clocks.len() {
-            self.stmt(&Stmt::Assign { lhs: flag(k), rhs: bit_expr("0"), nonblocking: false, timing: None, line: a.line }, sid)?;
+        // the end points of a sequence (`.triggered`, `.matched`): before the Reactive region
+        if let Some(e) = &a.endpoint {
+            let one = ExprKind::Num(Number { size: None, signed: false, base: 10, based: false, digits: "1".into(), fill: false });
+            let count = format!("{e}c");
+            let inc = set(ident(&count), ExprKind::Binary(BinOp::Add, Box::new(ident(&count)), Box::new(one.into())).into());
+            let trig = Stmt::Trigger { target: ident(e), nonblocking: false, line: a.line };
+            let body = Stmt::Block { name: None, decls: vec![], imports: vec![], params: vec![], typedefs: vec![], stmts: vec![trig, inc], fork: None };
+            self.stmt(&Stmt::If { cond: ident(&pass_n), then_s: Box::new(body), else_s: None, line: a.line }, sid)?;
         }
         // (`expect`: its one attempt has started)
         if let Some(v) = &a.start {
             let zero = ExprKind::Num(Number { size: None, signed: false, base: 10, based: false, digits: "0".into(), fill: false });
-            self.stmt(&Stmt::Assign { lhs: v.clone(), rhs: zero.into(), nonblocking: false, timing: None, line: a.line }, sid)?;
+            self.stmt(&set(v.clone(), zero.into()), sid)?;
         }
         if let Some((j, started)) = first {
             let over = self.emit(Instr::Jmp { to: 0 });
             let here = self.here();
             self.patch(j, here);
             let one = ExprKind::Num(Number { size: None, signed: false, base: 10, based: false, digits: "1".into(), fill: false });
-            self.stmt(&Stmt::Assign { lhs: ExprKind::Ident(started).into(), rhs: one.into(), nonblocking: false, timing: None, line: a.line }, sid)?;
+            self.stmt(&set(ident(&started), one.into()), sid)?;
             let here = self.here();
             self.patch(over, here);
         }
@@ -539,43 +635,51 @@ impl<'a> Compiler<'a> {
         self.action_pasts(&mut pass, &mut b, sid, id, &mut caps)?;
         self.action_pasts(&mut fail, &mut b, sid, id, &mut caps)?;
         for (name, v) in caps {
-            self.stmt(&Stmt::Assign { lhs: ExprKind::Ident(name).into(), rhs: v, nonblocking: false, timing: None, line: a.line }, sid)?;
+            self.stmt(&set(ident(&name), v), sid)?;
         }
+        // several clocks: what shifts at the ticks of clock k
+        let at_clock = |k: Option<usize>, st: Stmt| match k {
+            Some(k) if multi => Stmt::If { cond: flag(k), then_s: Box::new(st), else_s: None, line: a.line },
+            _ => st,
+        };
         // `$past` registers: oldest first, those of later entries (which may read the
         // registers of earlier ones) first
-        for (v, regs) in b.pasts.iter().rev() {
-            for k in (0..regs.len()).rev() {
-                let rhs = if k == 0 { v.clone() } else { ExprKind::Ident(regs[k - 1].clone()).into() };
-                let st = Stmt::Assign { lhs: ExprKind::Ident(regs[k].clone()).into(), rhs, nonblocking: false, timing: None, line: a.line };
-                self.stmt(&st, sid)?;
+        for (v, regs, k) in b.pasts.iter().rev() {
+            let mut shift = Vec::new();
+            for r in (0..regs.len()).rev() {
+                let rhs = if r == 0 { v.clone() } else { ident(&regs[r - 1]) };
+                shift.push(set(ident(&regs[r]), rhs));
             }
+            let body = Stmt::Block { name: None, decls: vec![], imports: vec![], params: vec![], typedefs: vec![], stmts: shift, fork: None };
+            self.stmt(&at_clock(*k, body), sid)?;
+        }
+        // `.matched`: the end points so far are seen
+        for (count, prev, k) in &b.matched {
+            self.stmt(&at_clock(*k, set(ident(prev), ident(count))), sid)?;
+        }
+        // the clocks' ticks and the abort conditions between the ticks are seen
+        for k in 0..b.clocks.len() {
+            self.stmt(&set(flag(k), bit_expr("0")), sid)?;
         }
         // the action blocks, in the Reactive region: one run per failure and per success
-        let mut actions = Vec::new();
-        let count = |n: &str| -> Expr { ExprKind::Ident(n.to_string()).into() };
-        if !matches!(fail, Stmt::Null) {
-            actions.push(Stmt::Repeat { count: count(&fail_n), body: Box::new(fail), line: a.line });
-        }
-        if !matches!(pass, Stmt::Null) {
-            actions.push(Stmt::Repeat { count: count(&pass_n), body: Box::new(pass), line: a.line });
-        }
-        if !actions.is_empty() || !b.calls.is_empty() {
+        // (with captured values: per outcome, with its attempt's values)
+        let has_actions = !matches!(fail, Stmt::Null) || !matches!(pass, Stmt::Null);
+        let (pass_act, fail_act) = (pass.clone(), fail.clone());
+        if has_actions || !b.calls.is_empty() {
+            let count = |n: &str| -> Expr { ExprKind::Ident(n.to_string()).into() };
             let mut any: Expr = ExprKind::Binary(BinOp::Or, Box::new(count(&pass_n)), Box::new(count(&fail_n))).into();
             if !b.calls.is_empty() {
                 any = ExprKind::Binary(BinOp::Or, Box::new(any), Box::new(count(&calls_n))).into();
             }
             let (c, cw) = self.truth(&any, sid)?;
             self.emit(Instr::Jz { c, w: cw, to: top_pc });
-            if !a.procedural && !multi {
+            if !late {
                 self.emit(Instr::Assert(rt::AssertOp::Reactive));
             }
             if !b.calls.is_empty() {
                 self.match_calls(&b, id, sid, a.line)?;
             }
-            if !actions.is_empty() {
-                let body = Stmt::Block { name: a.label.clone(), decls: vec![], imports: vec![], params: vec![], typedefs: vec![], stmts: actions, fork: None };
-                self.stmt(&body, sid)?;
-            }
+            self.action_blocks(a, id, &pass, &fail, &pass_n, &fail_n, !captures.is_empty(), sid)?;
         }
         self.emit(Instr::Jmp { to: top_pc });
         self.end_proc();
@@ -583,31 +687,190 @@ impl<'a> Compiler<'a> {
         for (k, (_, ev, _)) in b.clocks.iter().enumerate() {
             self.begin_proc(name.clone(), ProcClass::Normal);
             let top = self.here();
-            let set = Stmt::Assign { lhs: flag(k), rhs: bit_expr("1"), nonblocking: false, timing: None, line: a.line };
-            self.stmt(&Stmt::Timed { timing: Timing::Event(ev.clone()), body: Box::new(set), line: a.line }, sid)?;
+            let st = set(flag(k), bit_expr("1"));
+            self.stmt(&Stmt::Timed { timing: Timing::Event(ev.clone()), body: Box::new(st), line: a.line }, sid)?;
             self.emit(Instr::Jmp { to: top });
             self.end_proc();
         }
         // `disable iff` between ticks
         if let Some(d) = &a.disable {
-            self.begin_proc(name, ProcClass::Normal);
-            let ctl = self.make_ctl(Vec::new());
-            let top = self.here();
-            self.emit(Instr::Wait { ctl });
             let named = self.named(d, sid);
-            let d: &Expr = &named;
-            let (c, cw) = self.truth(d, sid)?;
-            self.emit(Instr::Jz { c, w: cw, to: top });
-            self.emit(Instr::Assert(rt::AssertOp::Disable { id }));
-            self.emit(Instr::Jmp { to: top });
-            let mut reads = Vec::new();
-            self.reads_expr(d, sid, &mut reads);
-            let mut trig: Vec<(u32, rt::Edge, u32)> = reads.into_iter().map(|(s, e)| (s, rt::Edge::Any, e)).collect();
-            trig.sort_by_key(|t| (t.0, t.2, t.1 as u8));
-            trig.dedup();
-            self.prog.ctls[ctl as usize].triggers = trig;
+            self.watch_proc(&name, &named, sid, &|c: &mut Self| {
+                c.emit(Instr::Assert(rt::AssertOp::Disable { id }));
+                Ok(())
+            })?;
+        }
+        // asynchronous aborts (16.12.14): when the condition becomes true, the attempts it
+        // decides end, their action blocks run
+        for (k, cond) in b.aborts.iter().enumerate() {
+            let named = self.named(cond, sid);
+            let (ap_n, pass) = counter(self, &format!("ab{k}pass"))?;
+            let (af_n, fail) = counter(self, &format!("ab{k}fail"))?;
+            let outcomes = !captures.is_empty();
+            self.watch_proc(&name, &named, sid, &|c: &mut Self| {
+                c.emit(Instr::Assert(rt::AssertOp::Abort { id, k: k as u32, pass, fail }));
+                if !has_actions {
+                    return Ok(());
+                }
+                let any: Expr = ExprKind::Binary(BinOp::Or, Box::new(ident(&ap_n)), Box::new(ident(&af_n))).into();
+                let (x, xw) = c.truth(&any, sid)?;
+                let j = c.emit(Instr::Jz { c: x, w: xw, to: 0 });
+                c.emit(Instr::Assert(rt::AssertOp::Reactive));
+                c.action_blocks(a, id, &pass_act, &fail_act, &ap_n, &af_n, outcomes, sid)?;
+                let here = c.here();
+                c.patch(j, here);
+                Ok(())
+            })?;
+        }
+        // the end of simulation: running attempts end, strong sequences fail
+        if !matches!(a.kind, AssertKind::Cover | AssertKind::CoverSeq) && fails_at_end(&a.prop, true) {
+            self.begin_proc(name, ProcClass::Final);
+            self.emit(Instr::Assert(rt::AssertOp::Finish { id }));
+            if !matches!(fail, Stmt::Null) {
+                let (c, cw) = self.truth(&ExprKind::Ident(fail_n.clone()).into(), sid)?;
+                let j = self.emit(Instr::Jz { c, w: cw, to: 0 });
+                self.action_blocks(a, id, &Stmt::Null, &fail, &pass_n, &fail_n, !captures.is_empty(), sid)?;
+                let here = self.here();
+                self.patch(j, here);
+            }
+            self.emit(Instr::Halt);
             self.end_proc();
         }
+        Ok(())
+    }
+
+    /// A process that, whenever what `cond` reads changes and `cond` is true, does `then`
+    /// (`disable iff`, asynchronous abort conditions between the ticks).
+    fn watch_proc(&mut self, name: &str, cond: &Expr, sid: usize, then: &dyn Fn(&mut Self) -> R<()>) -> R<()> {
+        self.begin_proc(name.to_string(), ProcClass::Normal);
+        let ctl = self.make_ctl(Vec::new());
+        let top = self.here();
+        self.emit(Instr::Wait { ctl });
+        let (c, cw) = self.truth(cond, sid)?;
+        self.emit(Instr::Jz { c, w: cw, to: top });
+        then(self)?;
+        self.emit(Instr::Jmp { to: top });
+        let mut reads = Vec::new();
+        self.reads_expr(cond, sid, &mut reads);
+        let mut trig: Vec<(u32, rt::Edge, u32)> = reads.into_iter().map(|(s, e)| (s, rt::Edge::Any, e)).collect();
+        trig.sort_by_key(|t| (t.0, t.2, t.1 as u8));
+        trig.dedup();
+        self.prog.ctls[ctl as usize].triggers = trig;
+        self.end_proc();
+        Ok(())
+    }
+
+    /// The action blocks of assertion `a` (`id`): the fail action once per failure, the pass
+    /// action once per success (the counts in `fail_n`, `pass_n`); with captured values
+    /// (`outcomes`), per outcome, its attempt's values in the captured variables.
+    #[allow(clippy::too_many_arguments)]
+    fn action_blocks(&mut self, a: &ConcAssert, id: u32, pass: &Stmt, fail: &Stmt, pass_n: &str, fail_n: &str, outcomes: bool, sid: usize) -> R<()> {
+        // (the assertion's label is a scope around them, made once: they may be compiled in
+        // several processes)
+        let sid = match &a.label {
+            Some(l) => match self.scopes[sid].children.get(l) {
+                Some(&c) => c,
+                None => {
+                    self.scope_name_free(l, l, sid)?;
+                    let file = self.file.clone();
+                    let c = self.new_scope(format!("{}.{l}", self.scopes[sid].name), Some(sid), file);
+                    self.scopes[sid].children.insert(l.clone(), c);
+                    c
+                }
+            },
+            None => sid,
+        };
+        let block = |stmts: Vec<Stmt>| Stmt::Block { name: None, decls: vec![], imports: vec![], params: vec![], typedefs: vec![], stmts, fork: None };
+        let count = |n: &str| -> Expr { ExprKind::Ident(n.to_string()).into() };
+        if !outcomes {
+            let mut actions = Vec::new();
+            if !matches!(fail, Stmt::Null) {
+                actions.push(Stmt::Repeat { count: count(fail_n), body: Box::new(fail.clone()), line: a.line });
+            }
+            if !matches!(pass, Stmt::Null) {
+                actions.push(Stmt::Repeat { count: count(pass_n), body: Box::new(pass.clone()), line: a.line });
+            }
+            if !actions.is_empty() {
+                self.stmt(&block(actions), sid)?;
+            }
+            return Ok(());
+        }
+        let name = format!("$assert{id}out");
+        let which = match self.scopes[sid].syms.get(&name) {
+            Some(Sym::Sig(s)) => self.sig(*s).slot,
+            _ => {
+                let full = format!("{}.{name}", self.scopes[sid].name);
+                let s = self.new_var(full, 32, false);
+                self.prog.names.pop();
+                self.scopes[sid].syms.insert(name.clone(), Sym::Sig(s));
+                self.sig(s).slot
+            }
+        };
+        let top = self.here();
+        self.emit(Instr::Assert(rt::AssertOp::Outcome { id, which }));
+        let (c, cw) = self.truth(&count(&name), sid)?;
+        let done = self.emit(Instr::Jz { c, w: cw, to: 0 });
+        let one = ExprKind::Num(Number { size: None, signed: false, base: 10, based: false, digits: "1".into(), fill: false });
+        let cond: Expr = ExprKind::Binary(BinOp::Eq, Box::new(count(&name)), Box::new(one.into())).into();
+        let st = Stmt::If { cond, then_s: Box::new(block(vec![pass.clone()])), else_s: Some(Box::new(block(vec![fail.clone()]))), line: a.line };
+        self.stmt(&st, sid)?;
+        self.emit(Instr::Jmp { to: top });
+        let here = self.here();
+        self.patch(done, here);
+        Ok(())
+    }
+
+    /// A concurrent assertion in a procedure (IEEE 1800-2017 16.14.6) reached in scope
+    /// `sid`: an attempt is queued with the values of the automatic variables it reads (the
+    /// assertion, compiled later, reads them as local variables of a scope of its own).
+    pub(crate) fn proc_assert(&mut self, a: &ConcAssert, sid: usize) -> R<()> {
+        self.line = a.line;
+        let a: &'a ConcAssert = Box::leak(Box::new(a.clone()));
+        // the automatic variables of the procedure that it names
+        let text = format!("{:?} {:?} {:?} {:?}", a.prop, a.pass, a.fail, a.disable);
+        let mut autos: Vec<(String, u32)> = Vec::new();
+        let mut sc = Some(sid);
+        while let Some(k) = sc {
+            for (n, sym) in &self.scopes[k].syms {
+                if let Sym::Sig(s) = sym {
+                    if self.sigs.automatic.contains(s) && text.contains(&format!("Ident({n:?})")) && !autos.iter().any(|x| &x.0 == n) && matches!(self.lookup(n, sid), Some(Sym::Sig(x)) if x == *s) {
+                        autos.push((n.clone(), *s));
+                    }
+                }
+            }
+            sc = self.scopes[k].parent;
+        }
+        autos.sort();
+        self.prog.asserts.push(AssertDef::default());
+        let id = self.prog.asserts.len() as u32 - 1;
+        let mut scope = sid;
+        let mut caps = Vec::new();
+        if !autos.is_empty() {
+            let file = self.file.clone();
+            scope = self.new_scope(self.scopes[sid].name.clone(), Some(sid), file);
+            for (n, s) in autos {
+                let (w, signed) = match self.sig_type(s) {
+                    types::Type::Vec { w, signed } => (w, signed),
+                    _ => return self.unsupported("an automatic variable of a type that is not integral in a procedural concurrent assertion"),
+                };
+                let full = format!("{}.$assert{id}cap.{n}", self.scopes[sid].name);
+                let c = self.new_var(full, w, signed);
+                self.prog.names.pop();
+                if self.sigs.two_state.contains(&s) {
+                    self.sigs.two_state.insert(c);
+                }
+                self.scopes[scope].syms.insert(n.clone(), Sym::Sig(c));
+                let (d, from) = (self.sig(c).slot, self.sig(self.canon(s)).slot);
+                self.emit(Instr::Copy { d, s: from, w });
+                caps.push((n, c));
+            }
+        }
+        self.emit(Instr::Assert(rt::AssertOp::Queue { id }));
+        if let Some(g) = self.code.flush_group {
+            self.prog.flushes[g as usize].push(id);
+        }
+        self.code.proc_asserts.insert(a as *const ConcAssert, (id, caps));
+        self.code.jobs.push(Job::Assert { a, scope });
         Ok(())
     }
 
@@ -724,12 +987,22 @@ impl<'a> Compiler<'a> {
     /// (`prop_def`, the clock flowing out of `p`)
     fn prop_def_here(&mut self, p: &Property, b: &mut Build, sid: usize) -> R<u32> {
         let d = match p {
-            Property::Seq(s) => {
+            Property::Seq(s) | Property::Strong(s) => {
                 let f = self.seq_frag(s, b, sid)?.prune();
                 if f.empty {
                     return self.err("a sequence used as a property must not match the empty sequence");
                 }
-                PropDef::Seq(self.add_nfa(f, b)?)
+                PropDef::Seq { nfa: self.add_nfa(f, b)?, strong: matches!(p, Property::Strong(_)) }
+            }
+            Property::Abort { accept, sync, cond, prop } => {
+                let c = self.leaf(cond, b, sid)?;
+                let key = if *sync {
+                    None
+                } else {
+                    b.aborts.push(cond.clone());
+                    Some(b.aborts.len() as u32 - 1)
+                };
+                PropDef::Abort { cond: c, accept: *accept, key, p: self.prop_def(prop, b, sid)? }
             }
             Property::Not(a) => PropDef::Not(self.prop_def(a, b, sid)?),
             Property::And(x, y) => PropDef::And(self.prop_def(x, b, sid)?, self.prop_def(y, b, sid)?),
@@ -884,6 +1157,7 @@ impl<'a> Compiler<'a> {
                         Act::Call(b.calls.len() as u32 - 1)
                     }
                 }
+                Act::FmEnter(_) | Act::FmExit(_) => *a,
             });
         }
         Ok(Some(Edge { cond, acts, to: e.to }))
@@ -1146,6 +1420,15 @@ impl<'a> Compiler<'a> {
                 let acts = self.init_acts(v, b, sid)?;
                 self.init_frag(x, &acts, b, sid)?
             }
+            Sequence::FirstMatch(x) => {
+                let x = self.seq_frag(x, b, sid)?.prune();
+                if x.empty {
+                    return self.unsupported("first_match of a sequence that can match the empty sequence");
+                }
+                let k = b.def.regions;
+                b.def.regions += 1;
+                first_match_frag(x, k)
+            }
         })
         .and_then(|f| {
             self.check_size(&f)?;
@@ -1198,6 +1481,26 @@ impl<'a> Compiler<'a> {
         let line = e.line;
         let at = |k: ExprKind| Expr::new(k, line);
         match &e.kind {
+            // `s.matched` (16.13.5): the end points of `s` counted since the last tick of the
+            // clock (current values: the assertion steps in the Reactive region)
+            ExprKind::Matched(n) => {
+                let k = b.matched.len();
+                let name = format!("$assert{}m{k}", b.id);
+                let full = format!("{}.{name}", self.scopes[sid].name);
+                let v = self.new_var(full, 32, true);
+                self.prog.names.pop();
+                self.zero_init(v);
+                self.scopes[sid].syms.insert(name.clone(), Sym::Sig(v));
+                let count = format!("{n}c");
+                b.matched.push((count.clone(), name.clone(), b.clock_index()));
+                b.late = true;
+                Ok(at(ExprKind::Binary(BinOp::Ne, Box::new(at(ExprKind::Ident(count))), Box::new(at(ExprKind::Ident(name))))))
+            }
+            // `ev.triggered`, `s.triggered`: its current value (16.13.6)
+            ExprKind::Hier(p) if p.last().is_some_and(|x| x == "triggered") && !matches!(self.lookup_hier(p, sid), Some(Sym::Sig(_))) => {
+                b.late = true;
+                Ok(e.clone())
+            }
             ExprKind::Ident(_) | ExprKind::Hier(_) => {
                 let sym = match &e.kind {
                     ExprKind::Ident(n) => self.lookup(n, sid),
@@ -1390,12 +1693,13 @@ impl<'a> Compiler<'a> {
             types::Type::Real => return self.unsupported("a sampled value function of a real value"),
             _ => return self.unsupported("a sampled value function of this type"),
         };
-        if let Some((_, regs)) = b.pasts.iter().find(|(x, r)| format!("{x:?}") == key && r.len() >= n as usize) {
+        let clock = b.clock_index();
+        if let Some((_, regs, _)) = b.pasts.iter().find(|(x, r, c)| format!("{x:?}") == key && r.len() >= n as usize && *c == clock) {
             return Ok(ExprKind::Ident(regs[n as usize - 1].clone()).into());
         }
         let two_state = self.is_two_state_expr(v, sid);
         let k = b.pasts.len();
-        let id = self.prog.asserts.len();
+        let id = b.id;
         let mut regs = Vec::new();
         for i in 0..n {
             let name = format!("$past{id}_{k}_{i}");
@@ -1409,7 +1713,7 @@ impl<'a> Compiler<'a> {
             regs.push(name);
         }
         let last = regs[n as usize - 1].clone();
-        b.pasts.push((v.clone(), regs));
+        b.pasts.push((v.clone(), regs, clock));
         Ok(ExprKind::Ident(last).into())
     }
 

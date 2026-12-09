@@ -1047,6 +1047,7 @@ impl<'a> Compiler<'a> {
 
     /// Compile one job.
     pub(crate) fn codegen_job(&mut self, job: &Job<'a>) -> R<()> {
+        self.code.flush_group = None;
         // (only initial / always blocks start in scope order; continuous assignments and
         // port connections keep theirs)
         self.code.job_scope = match job {

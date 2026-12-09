@@ -14,6 +14,14 @@
 //! frame made by an assignment at this tick), the compiled code evaluates the missing
 //! frames and the step runs again, until one completes. An assertion without local
 //! variables has one frame, the empty one, evaluated before the step.
+//!
+//! `first_match` (16.9.8) is a region of an automaton: entering it gives the thread a token
+//! (in a hidden word of its frame, after the local variables), the same for the threads of
+//! one instance; leaving it by a match ends, at the end of the tick, the threads still in
+//! the region with that token.
+//!
+//! At the end of simulation (`finish`), running attempts end: a strong sequence that has
+//! not matched fails, a weak one holds (16.12.2), `not` turning one into the other.
 
 use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
 use std::rc::Rc;
@@ -34,6 +42,11 @@ pub enum Act {
     /// subroutine call `.0` (`AssertDef::calls`) runs in the Reactive region, its arguments
     /// the values of the tick
     Call(u32),
+    /// the thread enters `first_match` region `.0`: it gets the token of its instance
+    FmEnter(u32),
+    /// the thread leaves `first_match` region `.0` by a match: at the end of the tick, the
+    /// threads of its instance still in the region end
+    FmExit(u32),
 }
 
 /// A transition of a sequence's automaton.
@@ -68,8 +81,14 @@ impl Nfa {
 /// A property of an assertion; children are indexes into `AssertDef::props`.
 #[derive(Clone, Debug)]
 pub enum PropDef {
-    /// holds when the sequence (`AssertDef::nfas` index) matches, fails when it cannot
-    Seq(u32),
+    /// holds when the sequence (`AssertDef::nfas` index) matches, fails when it cannot; at
+    /// the end of simulation, one still running fails if `strong`
+    Seq {
+        /// the sequence
+        nfa: u32,
+        /// `strong(s)` (else weak)
+        strong: bool,
+    },
     /// holds when the property fails, fails when it holds
     Not(u32),
     /// both hold
@@ -92,6 +111,20 @@ pub enum PropDef {
     /// the property after the assignments (initializers of local variables, evaluated at
     /// its first tick)
     Init(Vec<Act>, u32),
+    /// `accept_on`/`reject_on` (16.12.14): the property, ended as a (vacuous) success if
+    /// `accept`, else as a failure, at a tick where the abort condition (leaf `cond`) holds,
+    /// and (asynchronous ones) when `AssertState::abort` tells that it became true between
+    /// the ticks
+    Abort {
+        /// the leaf of the condition
+        cond: u32,
+        /// `accept_on` (else `reject_on`)
+        accept: bool,
+        /// an asynchronous one: its index (`AssertOp::Abort`)
+        key: Option<u32>,
+        /// the property
+        p: u32,
+    },
 }
 
 /// A part of memory read or written by an assertion: `words` words at `slot`, at `off` in
@@ -128,12 +161,29 @@ pub struct AssertDef {
     pub calls: Vec<Vec<u32>>,
     /// the 32-bit variables of the counts of a tick: passes, failures, calls to run
     pub counts: [u32; 3],
+    /// the number of `first_match` regions (their tokens follow the local variables in a
+    /// frame)
+    pub regions: u32,
+    /// a procedural assertion (16.14.6): attempts start from the queue (`queue`), each with
+    /// its frame
+    pub queued: bool,
+    /// the local variables (indexes into `locals`) whose values a queued attempt takes from
+    /// memory when it is queued (the automatic variables of the procedure)
+    pub captures: Vec<u32>,
+    /// the outcomes are kept, with their attempts' frames, for the action blocks
+    /// (`AssertState::next_outcome`)
+    pub outcomes: bool,
 }
 
 impl AssertDef {
     /// The number of words of the evaluated values.
     pub fn value_words(&self) -> usize {
         self.values.last().map_or(0, |p| (p.off + p.words) as usize)
+    }
+
+    /// The number of words of a frame that evaluations depend on (the local variables).
+    pub fn local_words(&self) -> usize {
+        self.locals.last().map_or(0, |p| (p.off + p.words) as usize)
     }
 }
 
@@ -203,12 +253,21 @@ struct Evals {
     fired: Vec<(u32, Vec<u64>)>,
     /// stands for a frame not evaluated: no leaf true, values zero
     none: Rc<Ev>,
+    /// the words of a frame that evaluations depend on (`AssertDef::local_words`)
+    key: usize,
+    /// the tokens given at this step: by region and frame entering it
+    tokens: HashMap<(u32, Frame), u64>,
+    /// the next token to give
+    serial: u64,
+    /// the instances (region, token) whose threads end at the end of the tick
+    killed: Vec<(u32, u64)>,
 }
 
 impl Evals {
     /// The evaluation of frame `f`; one that stands for it if it is not evaluated (the
     /// step is incomplete, the frame is asked for).
     fn get(&mut self, f: &[u64]) -> Rc<Ev> {
+        let f = &f[..self.key];
         if let Some(e) = self.cache.get(f) {
             return e.clone();
         }
@@ -237,6 +296,19 @@ fn apply(def: &AssertDef, f: &[u64], ev: &Ev, acts: &[Act], cx: &mut Evals) -> F
                     args.extend_from_slice(&ev.values[p.off as usize..(p.off + p.words) as usize]);
                 }
                 cx.fired.push((k, args));
+            }
+            Act::FmEnter(k) => {
+                let at = def.local_words() + k as usize;
+                let n = cx.tokens.len() as u64;
+                let t = *cx.tokens.entry((k, f.to_vec())).or_insert(cx.serial + n + 1);
+                out[at] = t;
+            }
+            Act::FmExit(k) => {
+                let at = def.local_words() + k as usize;
+                if !cx.killed.contains(&(k, out[at])) {
+                    cx.killed.push((k, out[at]));
+                }
+                out[at] = 0;
             }
         }
     }
@@ -267,6 +339,7 @@ fn advance(def: &AssertDef, nfa: &Nfa, cur: Option<&Threads>, frame: &[u64], cx:
             }
         }
     };
+    let killed = std::mem::take(&mut cx.killed);
     match cur {
         Some(t) => {
             for (f, bits) in t {
@@ -274,6 +347,12 @@ fn advance(def: &AssertDef, nfa: &Nfa, cur: Option<&Threads>, frame: &[u64], cx:
             }
         }
         None => from(frame, &mut nfa.start.iter().copied(), cx),
+    }
+    // (first_match: the instances that matched end)
+    let done = std::mem::replace(&mut cx.killed, killed);
+    if !done.is_empty() {
+        let base = def.local_words();
+        next.retain(|f, _| !done.iter().any(|&(k, t)| f[base + k as usize] == t));
     }
     (next, matches)
 }
@@ -301,6 +380,8 @@ enum Inst {
         cur: Option<Threads>,
         /// the frame it starts in
         frame: Frame,
+        /// `strong(s)`
+        strong: bool,
     },
     /// the negation of an instance
     Not(Box<Inst>),
@@ -332,17 +413,63 @@ enum Inst {
     },
     /// a property before its first tick (`if`, `Init`), with its frame
     Fresh(u32, Frame),
+    /// `accept_on`/`reject_on`
+    Abort {
+        /// the property
+        inner: Box<Inst>,
+        /// the frame the condition is evaluated in
+        frame: Frame,
+        /// the leaf of the condition
+        cond: u32,
+        /// `accept_on`
+        accept: bool,
+        /// an asynchronous one: its index
+        key: Option<u32>,
+    },
 }
 
 /// A new instance of property `p` in frame `f`.
 fn inst(def: &AssertDef, p: u32, f: Frame) -> Inst {
     match def.props[p as usize] {
-        PropDef::Seq(n) => Inst::Seq { nfa: n, cur: None, frame: f },
+        PropDef::Seq { nfa, strong } => Inst::Seq { nfa, cur: None, frame: f, strong },
         PropDef::Not(a) => Inst::Not(Box::new(inst(def, a, f))),
         PropDef::And(a, b) => Inst::And(Box::new(inst(def, a, f.clone())), Box::new(inst(def, b, f)), None, None),
         PropDef::Or(a, b) => Inst::Or(Box::new(inst(def, a, f.clone())), Box::new(inst(def, b, f)), None, None),
         PropDef::Implies { ante, next, cons } => Inst::Implies { ante, cur: None, frame: f, next, cons, obl: Vec::new(), pending: Vec::new(), started: false },
         PropDef::If(..) | PropDef::Init(..) => Inst::Fresh(p, f),
+        PropDef::Abort { cond, accept, key, p } => Inst::Abort { inner: Box::new(inst(def, p, f.clone())), frame: f, cond, accept, key },
+    }
+}
+
+/// `o` negated.
+fn negate(o: Outcome) -> Outcome {
+    match o {
+        Outcome::Pass { .. } => Outcome::Fail,
+        Outcome::Fail => Outcome::Pass { vacuous: false },
+    }
+}
+
+/// The outcome of `and` from its sides' outcomes (None: not decided).
+fn and_of(ra: Option<Outcome>, rb: Option<Outcome>) -> Option<Outcome> {
+    match (ra, rb) {
+        (Some(Outcome::Fail), _) | (_, Some(Outcome::Fail)) => Some(Outcome::Fail),
+        (Some(Outcome::Pass { vacuous: va }), Some(Outcome::Pass { vacuous: vb })) => Some(Outcome::Pass { vacuous: va && vb }),
+        _ => None,
+    }
+}
+
+/// The outcome of `or` from its sides' outcomes (None: not decided): non-vacuous if either
+/// side passes non-vacuously (IEEE 1800-2017 16.14.8); a vacuous pass waits for a side still
+/// running.
+fn or_of(ra: Option<Outcome>, rb: Option<Outcome>) -> Option<Outcome> {
+    let pass = |r: Option<Outcome>, vac: bool| matches!(r, Some(Outcome::Pass { vacuous }) if vacuous == vac);
+    if pass(ra, false) || pass(rb, false) {
+        return Some(Outcome::Pass { vacuous: false });
+    }
+    match (ra, rb) {
+        (Some(Outcome::Fail), Some(Outcome::Fail)) => Some(Outcome::Fail),
+        (None, _) | (_, None) => None,
+        _ => Some(Outcome::Pass { vacuous: true }),
     }
 }
 
@@ -350,7 +477,7 @@ impl Inst {
     /// Advance by one tick: the outcome once it is decided.
     fn step(&mut self, def: &AssertDef, cx: &mut Evals) -> Option<Outcome> {
         match self {
-            Inst::Seq { nfa, cur, frame } => {
+            Inst::Seq { nfa, cur, frame, .. } => {
                 let (next, acc) = advance(def, &def.nfas[*nfa as usize], cur.as_ref(), frame, cx);
                 if !acc.is_empty() {
                     return Some(Outcome::Pass { vacuous: false });
@@ -361,10 +488,7 @@ impl Inst {
                 *cur = Some(next);
                 None
             }
-            Inst::Not(a) => a.step(def, cx).map(|o| match o {
-                Outcome::Pass { .. } => Outcome::Fail,
-                Outcome::Fail => Outcome::Pass { vacuous: false },
-            }),
+            Inst::Not(a) => a.step(def, cx).map(negate),
             Inst::And(a, b, ra, rb) => {
                 if ra.is_none() {
                     *ra = a.step(def, cx);
@@ -372,11 +496,7 @@ impl Inst {
                 if rb.is_none() {
                     *rb = b.step(def, cx);
                 }
-                match (*ra, *rb) {
-                    (Some(Outcome::Fail), _) | (_, Some(Outcome::Fail)) => Some(Outcome::Fail),
-                    (Some(Outcome::Pass { vacuous: va }), Some(Outcome::Pass { vacuous: vb })) => Some(Outcome::Pass { vacuous: va && vb }),
-                    _ => None,
-                }
+                and_of(*ra, *rb)
             }
             Inst::Or(a, b, ra, rb) => {
                 if ra.is_none() {
@@ -385,17 +505,14 @@ impl Inst {
                 if rb.is_none() {
                     *rb = b.step(def, cx);
                 }
-                // non-vacuous if either side passes non-vacuously (IEEE 1800-2017 16.14.8): a
-                // vacuous pass waits for a side still running
-                let pass = |r: &Option<Outcome>, vac: bool| matches!(r, Some(Outcome::Pass { vacuous }) if *vacuous == vac);
-                if pass(ra, false) || pass(rb, false) {
-                    return Some(Outcome::Pass { vacuous: false });
+                or_of(*ra, *rb)
+            }
+            Inst::Abort { inner, frame, cond, accept, .. } => {
+                let ev = cx.get(frame);
+                if ev.leaf(*cond) {
+                    return Some(Self::aborted(*accept));
                 }
-                match (*ra, *rb) {
-                    (Some(Outcome::Fail), Some(Outcome::Fail)) => Some(Outcome::Fail),
-                    (None, _) | (_, None) => None,
-                    _ => Some(Outcome::Pass { vacuous: true }),
-                }
+                inner.step(def, cx)
             }
             Inst::Fresh(p, f) => {
                 let ev = cx.get(f);
@@ -459,39 +576,160 @@ impl Inst {
             }
         }
     }
+
+    /// The outcome of an aborted property.
+    fn aborted(accept: bool) -> Outcome {
+        if accept {
+            Outcome::Pass { vacuous: true }
+        } else {
+            Outcome::Fail
+        }
+    }
+
+    /// The condition of asynchronous abort `k` became true between the ticks: the instance's
+    /// outcome, once decided (the parts aborted end).
+    fn abort(&mut self, k: u32) -> Option<Outcome> {
+        match self {
+            Inst::Abort { accept, key: Some(x), .. } if *x == k => Some(Self::aborted(*accept)),
+            Inst::Abort { inner, .. } => inner.abort(k),
+            Inst::Not(a) => a.abort(k).map(negate),
+            Inst::And(a, b, ra, rb) => {
+                if ra.is_none() {
+                    *ra = a.abort(k);
+                }
+                if rb.is_none() {
+                    *rb = b.abort(k);
+                }
+                and_of(*ra, *rb)
+            }
+            Inst::Or(a, b, ra, rb) => {
+                if ra.is_none() {
+                    *ra = a.abort(k);
+                }
+                if rb.is_none() {
+                    *rb = b.abort(k);
+                }
+                or_of(*ra, *rb)
+            }
+            Inst::Implies { cur, obl, pending, started, .. } => {
+                let mut failed = false;
+                obl.retain_mut(|o| match o.abort(k) {
+                    None => true,
+                    Some(Outcome::Pass { vacuous }) => {
+                        *started |= !vacuous;
+                        false
+                    }
+                    Some(Outcome::Fail) => {
+                        failed = true;
+                        false
+                    }
+                });
+                if failed {
+                    return Some(Outcome::Fail);
+                }
+                let ante_done = cur.as_ref().is_some_and(|c| c.is_empty());
+                (ante_done && obl.is_empty() && pending.is_empty()).then_some(Outcome::Pass { vacuous: !*started })
+            }
+            Inst::Seq { .. } | Inst::Fresh(..) => None,
+        }
+    }
+
+    /// The outcome when simulation ends with the instance running (no more ticks): a strong
+    /// sequence that has not matched fails, a weak one holds; a consequent that would start
+    /// at the next tick never starts.
+    fn finish(&self) -> Outcome {
+        match self {
+            Inst::Seq { strong, .. } => {
+                if *strong {
+                    Outcome::Fail
+                } else {
+                    Outcome::Pass { vacuous: false }
+                }
+            }
+            Inst::Not(a) => negate(a.finish()),
+            Inst::And(a, b, ra, rb) => and_of(Some(ra.unwrap_or_else(|| a.finish())), Some(rb.unwrap_or_else(|| b.finish()))).unwrap(),
+            Inst::Or(a, b, ra, rb) => or_of(Some(ra.unwrap_or_else(|| a.finish())), Some(rb.unwrap_or_else(|| b.finish()))).unwrap(),
+            Inst::Implies { obl, started, .. } => {
+                let mut nonvac = *started;
+                for o in obl {
+                    match o.finish() {
+                        Outcome::Fail => return Outcome::Fail,
+                        Outcome::Pass { vacuous } => nonvac |= !vacuous,
+                    }
+                }
+                Outcome::Pass { vacuous: !nonvac }
+            }
+            Inst::Fresh(..) => Outcome::Pass { vacuous: true },
+            Inst::Abort { inner, .. } => inner.finish(),
+        }
+    }
 }
+
+/// An attempt: its instance and the frame it started in.
+type Attempt = (Inst, Frame);
 
 /// The running attempts of one assertion.
 #[derive(Clone, Debug, Default)]
 pub struct AssertState {
     /// the running attempts
-    attempts: Vec<Inst>,
+    attempts: Vec<Attempt>,
     /// `cover sequence`: the threads of each attempt
     seqs: Vec<Threads>,
     /// the evaluations of the tick
     evals: Evals,
-    /// a new attempt starts at this tick
-    start: bool,
+    /// the frames of the attempts that start at this tick
+    start: Vec<Frame>,
     /// the frame being evaluated (`next_frame`)
     cur: Frame,
     /// the subroutine calls of match items to run, oldest first
     calls: VecDeque<(u32, Vec<u64>)>,
     /// the steps tried at this tick
     rounds: u32,
+    /// a procedural assertion: the attempts queued, with the time they were queued at
+    queue: Vec<(u64, Frame)>,
+    /// with captured values (`AssertDef::captures`): the outcomes whose action blocks are to
+    /// run, oldest first (passed, the attempt's frame)
+    outcomes: VecDeque<(bool, Frame)>,
 }
 
+/// The result of a step: passes, failures, outcomes (with captured values).
+type Stepped = (u32, u32, Vec<(bool, Frame)>);
+
 impl AssertState {
-    /// A tick begins: nothing evaluated; a new attempt starts if `start`.
-    pub fn begin(&mut self, def: &AssertDef, start: bool) {
+    /// A tick begins: nothing evaluated; attempts start in frames `start`.
+    pub fn begin(&mut self, def: &AssertDef, start: Vec<Frame>) {
         let e = &mut self.evals;
         e.cache.clear();
         e.missing.clear();
         e.asked.clear();
+        e.key = def.local_words();
         if e.none.values.len() != def.value_words() {
             e.none = Rc::new(Ev { leaves: Vec::new(), values: vec![0; def.value_words()] });
         }
         self.start = start;
         self.rounds = 0;
+    }
+
+    /// Queue an attempt of a procedural assertion at time `now`, with the values `mem` has
+    /// for the captured local variables.
+    pub fn enqueue(&mut self, def: &AssertDef, now: u64, mem: &[u64]) {
+        let mut f = def.init_frame.clone();
+        for &c in &def.captures {
+            let p = def.locals[c as usize];
+            f[p.off as usize..(p.off + p.words) as usize].copy_from_slice(&mem[p.slot as usize..(p.slot + p.words) as usize]);
+        }
+        self.queue.push((now, f));
+    }
+
+    /// The procedure of a procedural assertion runs again at time `now`: the attempts it
+    /// queued in this time step are dropped (16.14.6.2).
+    pub fn flush(&mut self, now: u64) {
+        self.queue.retain(|q| q.0 != now);
+    }
+
+    /// The queued attempts (they start at this tick).
+    pub fn take_queue(&mut self) -> Vec<Frame> {
+        std::mem::take(&mut self.queue).into_iter().map(|q| q.1).collect()
     }
 
     /// The next frame to evaluate (it becomes the one `feed` gives the evaluation of), if
@@ -505,43 +743,52 @@ impl AssertState {
     /// variables).
     pub fn feed(&mut self, ev: Ev) {
         let f = std::mem::take(&mut self.cur);
+        let f = f[..self.evals.key.min(f.len())].to_vec();
         self.evals.asked.insert(f.clone());
         self.evals.cache.insert(f, Rc::new(ev));
     }
 
-    /// Step the attempts by the tick (the new one first started). Returns the numbers of
+    /// Step the attempts by the tick (the new ones first started). Returns the numbers of
     /// passes and of failures, or None if a frame is to be evaluated first (`next_frame`)
     /// and the step is to be made again.
     pub fn run(&mut self, def: &AssertDef) -> Option<(u32, u32)> {
         self.evals.incomplete = false;
         self.evals.fired.clear();
+        self.evals.tokens.clear();
         self.rounds += 1;
         // (without local variables, the one frame is evaluated: the step completes)
         if def.locals.is_empty() {
-            let r = Self::step(&mut self.attempts, &mut self.seqs, def, &mut self.evals, self.start);
+            let r = Self::step(&mut self.attempts, &mut self.seqs, def, &mut self.evals, &self.start);
             debug_assert!(!self.evals.incomplete);
-            self.calls.extend(self.evals.fired.drain(..));
-            return Some(r);
+            return Some(self.commit(r));
         }
         let (mut attempts, mut seqs) = (self.attempts.clone(), self.seqs.clone());
-        let r = Self::step(&mut attempts, &mut seqs, def, &mut self.evals, self.start);
+        let r = Self::step(&mut attempts, &mut seqs, def, &mut self.evals, &self.start);
         // (a step that keeps asking: given up on, as it is)
         if self.evals.incomplete && !self.evals.missing.is_empty() && self.rounds < 10_000 {
             return None;
         }
         self.attempts = attempts;
         self.seqs = seqs;
+        Some(self.commit(r))
+    }
+
+    /// Keep what a completed step made: calls, outcomes, tokens given.
+    fn commit(&mut self, (pass, fail, outs): Stepped) -> (u32, u32) {
         self.calls.extend(self.evals.fired.drain(..));
-        Some(r)
+        self.outcomes.extend(outs);
+        self.evals.serial += self.evals.tokens.len() as u64;
+        (pass, fail)
     }
 
     /// The step of `run` on `attempts` and `seqs`.
-    fn step(attempts: &mut Vec<Inst>, seqs: &mut Vec<Threads>, def: &AssertDef, cx: &mut Evals, start: bool) -> (u32, u32) {
+    fn step(attempts: &mut Vec<Attempt>, seqs: &mut Vec<Threads>, def: &AssertDef, cx: &mut Evals, start: &[Frame]) -> Stepped {
         let (mut pass, mut fail) = (0, 0);
+        let mut outs = Vec::new();
         let top = def.props.len() as u32 - 1;
         if def.all_matches {
             // every match of every attempt
-            let PropDef::Seq(n) = def.props[top as usize] else { unreachable!() };
+            let PropDef::Seq { nfa: n, .. } = def.props[top as usize] else { unreachable!() };
             let nfa = &def.nfas[n as usize];
             let mut out = Vec::with_capacity(seqs.len() + 1);
             for s in std::mem::take(seqs) {
@@ -551,34 +798,78 @@ impl AssertState {
                     out.push(next);
                 }
             }
-            if start {
-                let (first, acc) = advance(def, nfa, None, &def.init_frame, cx);
+            for f in start {
+                let (first, acc) = advance(def, nfa, None, f, cx);
                 pass += !acc.is_empty() as u32;
                 if !first.is_empty() {
                     out.push(first);
                 }
             }
             *seqs = out;
-            return (pass, 0);
+            return (pass, 0, outs);
         }
-        if start {
-            attempts.push(inst(def, top, def.init_frame.clone()));
+        for f in start {
+            attempts.push((inst(def, top, f.clone()), f.clone()));
         }
-        attempts.retain_mut(|a| match a.step(def, cx) {
+        let captures = def.outcomes;
+        attempts.retain_mut(|(a, f)| match a.step(def, cx) {
             None => true,
-            Some(Outcome::Pass { vacuous }) => {
-                if !(vacuous && def.cover) {
-                    pass += 1;
-                }
-                false
-            }
-            Some(Outcome::Fail) => {
-                if !def.cover {
-                    fail += 1;
-                }
+            Some(o) => {
+                Self::count(def, o, &mut pass, &mut fail, captures.then_some((&mut outs, &*f)));
                 false
             }
         });
+        (pass, fail, outs)
+    }
+
+    /// Count outcome `o` of an attempt (and keep it with its frame, with captured values).
+    fn count(def: &AssertDef, o: Outcome, pass: &mut u32, fail: &mut u32, outs: Option<(&mut Vec<(bool, Frame)>, &Frame)>) {
+        let ok = match o {
+            Outcome::Pass { vacuous } if !(vacuous && def.cover) => true,
+            Outcome::Fail if !def.cover => false,
+            _ => return,
+        };
+        if ok {
+            *pass += 1;
+        } else {
+            *fail += 1;
+        }
+        if let Some((v, f)) = outs {
+            v.push((ok, f.clone()));
+        }
+    }
+
+    /// Simulation ends: the running attempts end (`Inst::finish`); returns the number of
+    /// failures (successes are not counted: they would be reported after the end).
+    pub fn finish(&mut self, def: &AssertDef) -> u32 {
+        let mut fail = 0;
+        let mut outs = Vec::new();
+        let captures = def.outcomes;
+        for (a, f) in std::mem::take(&mut self.attempts) {
+            if a.finish() == Outcome::Fail {
+                let mut pass = 0;
+                Self::count(def, Outcome::Fail, &mut pass, &mut fail, captures.then_some((&mut outs, &f)));
+            }
+        }
+        self.seqs.clear();
+        self.outcomes.extend(outs);
+        fail
+    }
+
+    /// The condition of asynchronous abort `k` became true: the attempts it decides end;
+    /// returns the numbers of passes and of failures.
+    pub fn abort(&mut self, def: &AssertDef, k: u32) -> (u32, u32) {
+        let (mut pass, mut fail) = (0, 0);
+        let mut outs = Vec::new();
+        let captures = def.outcomes;
+        self.attempts.retain_mut(|(a, f)| match a.abort(k) {
+            None => true,
+            Some(o) => {
+                Self::count(def, o, &mut pass, &mut fail, captures.then_some((&mut outs, &*f)));
+                false
+            }
+        });
+        self.outcomes.extend(outs);
         (pass, fail)
     }
 
@@ -591,6 +882,12 @@ impl AssertState {
     /// (`AssertDef::calls`).
     pub fn next_call(&mut self) -> Option<(u32, Vec<u64>)> {
         self.calls.pop_front()
+    }
+
+    /// The next outcome whose action block is to run (with captured values): passed, and
+    /// the frame of its attempt.
+    pub fn next_outcome(&mut self) -> Option<(bool, Frame)> {
+        self.outcomes.pop_front()
     }
 
     /// `disable iff`: the running attempts end without a result.
@@ -619,7 +916,7 @@ mod tests {
         ticks
             .iter()
             .map(|t| {
-                st.begin(def, true);
+                st.begin(def, vec![def.init_frame.clone()]);
                 let mut leaves = vec![0u64];
                 for (i, &b) in t.iter().enumerate() {
                     leaves[0] |= (b as u64) << i;
@@ -632,7 +929,7 @@ mod tests {
 
     #[test]
     fn sequence_property() {
-        let def = AssertDef { nfas: vec![two_ticks()], props: vec![PropDef::Seq(0)], ..Default::default() };
+        let def = AssertDef { nfas: vec![two_ticks()], props: vec![PropDef::Seq { nfa: 0, strong: false }], ..Default::default() };
         // the attempt of tick 0 passes at tick 1; those of ticks 1 and 2 fail at tick 2
         let r = run(&def, &[&[true, false], &[true, true], &[false, false], &[false, false]]);
         assert_eq!(r, vec![(0, 0), (1, 0), (0, 2), (0, 1)]);
@@ -642,7 +939,7 @@ mod tests {
     fn implication() {
         // leaf0 |=> leaf1
         let one = |l| Nfa { start: vec![0], accept: vec![false, true], trans: vec![vec![edge(vec![(l, true)], 1)], vec![]] };
-        let def = AssertDef { nfas: vec![one(0), one(1)], props: vec![PropDef::Seq(1), PropDef::Implies { ante: 0, next: true, cons: 0 }], ..Default::default() };
+        let def = AssertDef { nfas: vec![one(0), one(1)], props: vec![PropDef::Seq { nfa: 1, strong: false }, PropDef::Implies { ante: 0, next: true, cons: 0 }], ..Default::default() };
         let r = run(&def, &[&[false, false], &[true, false], &[false, true], &[true, false], &[false, false]]);
         // tick 0: vacuous pass; 1: a, pending; 2: b holds -> pass, and !a vacuous -> pass;
         // 3: a; 4: b missing -> fail, !a vacuous pass
@@ -663,7 +960,7 @@ mod tests {
         cons.accept.push(false);
         let def = AssertDef {
             nfas: vec![ante, cons],
-            props: vec![PropDef::Seq(1), PropDef::Implies { ante: 0, next: false, cons: 0 }],
+            props: vec![PropDef::Seq { nfa: 1, strong: false }, PropDef::Implies { ante: 0, next: false, cons: 0 }],
             locals: vec![Part { slot: 0, off: 0, words: 1 }],
             init_frame: vec![0],
             values: vec![Part { slot: 0, off: 0, words: 1 }],
@@ -674,7 +971,7 @@ mod tests {
         let ticks = [(1, 0), (2, 0), (3, 1), (4, 9), (5, 9)];
         let mut out = Vec::new();
         for &(v, w) in &ticks {
-            st.begin(&def, true);
+            st.begin(&def, vec![def.init_frame.clone()]);
             loop {
                 if let Some(r) = st.run(&def) {
                     out.push(r);

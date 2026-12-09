@@ -999,6 +999,8 @@ impl Parser {
         }
         loop {
             let loc = self.loc();
+            // property/sequence ports: `local [input] type name`
+            let local = self.eat_kw(Kw::Local);
             let dir = if self.is_kw(Kw::Const) && self.is_kw_at(1, Kw::Ref) {
                 self.bump();
                 self.bump();
@@ -1009,8 +1011,7 @@ impl Parser {
                 })
             };
             let var = !self.soft_name_here() && self.eat_kw(Kw::Var);
-            // property/sequence ports: `local input`, `untyped`, `sequence`, `property`
-            self.eat_kw(Kw::Local);
+            // property/sequence ports: `untyped`, `sequence`, `property`
             // `int,` in a prototype: a type without a name (IEEE 1800-2017 A.2.7 note 17)
             let proto_type = self.in_proto && self.is_type_start() && matches!(self.peek_at(1), T::Punct("," | ")"));
             let ty = if !proto_type
@@ -1035,7 +1036,7 @@ impl Parser {
             let name = if self.in_proto && ty.is_some() && matches!(self.peek(), T::Punct("," | ")")) { String::new() } else { self.ident()? };
             let dims = self.unpacked_dims()?;
             let default = if self.eat_p("=") { Some(self.expr()?) } else { None };
-            v.push(TfPort { dir, var, ty, name, dims, default, loc });
+            v.push(TfPort { local, dir, var, ty, name, dims, default, loc });
             if !self.eat_p(",") {
                 break;
             }

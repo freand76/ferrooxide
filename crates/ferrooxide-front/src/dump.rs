@@ -168,6 +168,7 @@ pub fn expr(e: &Expr) -> String {
         ExprKind::Real(r) => format!("{r:?}"),
         ExprKind::Str(s) => format!("{s:?}"),
         ExprKind::Ident(n) => n.clone(),
+        ExprKind::Matched(n) => format!("{n}.matched"),
         ExprKind::Hier(p) => p.join("."),
         ExprKind::Index(a, i) => format!("{}[{}]", expr(a), expr(i)),
         ExprKind::Range(a, m, l) => format!("{}[{}:{}]", expr(a), expr(m), expr(l)),
@@ -433,6 +434,7 @@ fn sequence(s: &Sequence) -> String {
             format!("({}, {})", sequence(a), items.join(", "))
         }
         Sequence::Init(v, a) => format!("(init {} {})", inits(v), sequence(a)),
+        Sequence::FirstMatch(a) => format!("first_match({})", sequence(a)),
     }
 }
 
@@ -450,6 +452,11 @@ fn property(p: &Property) -> String {
         },
         Property::Clocked(ev, a) => format!("(@({}) {})", event_ctl(ev), property(a)),
         Property::Init(v, a) => format!("(init {} {})", inits(v), property(a)),
+        Property::Strong(a) => format!("strong({})", sequence(a)),
+        Property::Abort { accept, sync, cond, prop } => {
+            let op = format!("{}{}_on", if *sync { "sync_" } else { "" }, if *accept { "accept" } else { "reject" });
+            format!("({op} ({}) {})", expr(cond), property(prop))
+        }
     }
 }
 
@@ -714,22 +721,7 @@ impl Printer {
                 let a: Vec<String> = args.iter().map(|a| a.as_ref().map(expr).unwrap_or_default()).collect();
                 self.line(format!("{name}({});", a.join(", ")))
             }
-            Item::Assert(a) => {
-                let kind = match a.kind {
-                    AssertKind::Assert => "assert property",
-                    AssertKind::Assume => "assume property",
-                    AssertKind::Cover => "cover property",
-                    AssertKind::CoverSeq => "cover sequence",
-                };
-                let label = a.label.as_ref().map(|l| format!("{l}: ")).unwrap_or_default();
-                let dis = a.disable.as_ref().map(|d| format!("disable iff ({}) ", expr(d))).unwrap_or_default();
-                self.line(format!("{label}{kind} ({} {dis}{})", event_ctl(&a.clock), property(&a.prop)));
-                self.ind += 1;
-                self.stmt(&a.pass);
-                self.line("else");
-                self.stmt(&a.fail);
-                self.ind -= 1;
-            }
+            Item::Assert(a) => self.conc_assert(a),
             Item::SpecUse(u) => self.line(format!("// uses {}", class_ref(&u.class))),
             Item::Class(c) => {
                 let mut head = format!("{}class {}", if c.abstract_ { "virtual " } else { "" }, c.name);
@@ -902,10 +894,31 @@ impl Printer {
         }
     }
 
+    /// Print a concurrent assertion.
+    fn conc_assert(&mut self, a: &ConcAssert) {
+        let kind = match a.kind {
+            AssertKind::Assert => "assert property",
+            AssertKind::Assume => "assume property",
+            AssertKind::Cover => "cover property",
+            AssertKind::CoverSeq => "cover sequence",
+        };
+        let label = a.label.as_ref().map(|l| format!("{l}: ")).unwrap_or_default();
+        let dis = a.disable.as_ref().map(|d| format!("disable iff ({}) ", expr(d))).unwrap_or_default();
+        let end = a.endpoint.as_ref().map(|n| format!(" // end points: {n}")).unwrap_or_default();
+        self.line(format!("{label}{kind} ({} {dis}{}){end}", event_ctl(&a.clock), property(&a.prop)));
+        self.ind += 1;
+        self.stmt(&a.pass);
+        self.line("else");
+        self.stmt(&a.fail);
+        self.ind -= 1;
+    }
+
     /// Print a statement.
     fn stmt(&mut self, s: &Stmt) {
         match s {
             Stmt::Null => self.line(";"),
+            Stmt::ProcAssert(a) => self.conc_assert(a),
+            Stmt::AssertFlush => self.line("// flush procedural assertions"),
             Stmt::Block { name: n, decls, imports, params, typedefs, stmts, fork } => {
                 let (open, close) = match fork {
                     None => ("begin", "end"),

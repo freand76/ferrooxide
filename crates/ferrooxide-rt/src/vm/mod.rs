@@ -437,6 +437,9 @@ pub struct Sim {
     inactive: Vec<(u32, u32)>,
     /// processes waiting for the Reactive region (assertion action blocks): (process, gen)
     reactive: Vec<(u32, u32)>,
+    /// processes waiting for the Observed region of this time step (assertions giving the
+    /// end points of sequences): (process, its generation)
+    observed: Vec<(u32, u32)>,
     /// the running attempts of each concurrent assertion
     asserts: Vec<assert::AssertState>,
     /// always_comb / always_latch processes still to be woken for their time-0 run
@@ -795,6 +798,7 @@ impl Sim {
             comb_seq: u64::MAX,
             inactive: Vec::new(),
             reactive: Vec::new(),
+            observed: Vec::new(),
             asserts: vec![assert::AssertState::default(); prog.asserts.len()],
             kicks: Vec::new(),
             nba: Vec::new(),

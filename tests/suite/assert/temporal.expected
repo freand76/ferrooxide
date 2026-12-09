@@ -1,0 +1,17 @@
+15 u3 failed
+15 u4 failed
+25 fc covered
+35 n3 failed
+35 al failed
+35 e2 failed
+35 un failed
+35 uw failed
+55 nt failed
+temporal.v:42: $finish called at 80 (1ns)
+80 n2 failed
+80 sa failed
+80 ev failed
+80 u3 failed
+80 st failed
+80 nt failed
+80 fo failed

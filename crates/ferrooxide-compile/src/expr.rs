@@ -441,7 +441,7 @@ impl<'a> Compiler<'a> {
             ExprKind::Member(..) => self.md_norm(e, sid).is_some_and(|n| self.is_const(&n, sid)),
             ExprKind::Num(_) | ExprKind::Str(_) | ExprKind::Real(_) => true,
             ExprKind::Ident(n) => matches!(self.lookup(n, sid), Some(Sym::Const(_))),
-            ExprKind::Hier(_) => false,
+            ExprKind::Hier(_) | ExprKind::Matched(_) => false,
             ExprKind::Index(a, b) => self.is_const(a, sid) && self.is_const(b, sid),
             ExprKind::Range(a, b, c) | ExprKind::Cond(a, b, c) => {
                 self.is_const(a, sid) && self.is_const(b, sid) && self.is_const(c, sid)
@@ -828,6 +828,7 @@ impl<'a> Compiler<'a> {
                 self.expr(&x, sid, w, s)
             }
             ExprKind::Type(_) => self.err("a data type is not a value"),
+            ExprKind::Matched(_) => self.err("`.matched` is only allowed in a sequence"),
             ExprKind::Cast(..) => unreachable!("converted first (type_cast)"),
             ExprKind::ClassMember { class, name } => self.err(format!("'{class}::{name}' is not a value here")),
             ExprKind::Randomize { .. } => {

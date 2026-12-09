@@ -32,12 +32,10 @@ wait machinery must not assume static targets (A3).
 1. **Assertion engine** (`rt/assert.rs`: threads with frames of local variables; the
    compiled loop `Begin`/`Run`/`Next`/`Feed` evaluates the frames a step asks for, the
    step is retried until none is missing; same-tick reads of assigned locals substituted
-   at build time, `subst_edge`). Next: `first_match`, `.triggered`/`.matched`,
-   `nexttime`/`always`/`eventually`, strong sequences and `s_until`,
-   `accept_on`/`reject_on`, `#-#`/`#=#`, `case` properties, procedural assertions
-   (several attempts per tick, frozen automatic variables), `local input` formals,
-   several leading clocks without an outer one, sampled value functions under several
-   clocks.
+   at build time, `subst_edge`; `first_match` regions with tokens in the frame; strong
+   sequences fail in a `final` process at the end; procedural attempts queued with their
+   captured automatic variables). Left: the items under "Unsupported (known)"; merging
+   identical attempts (unbounded `always` starts one per tick that never ends).
 2. **Known bugs**: none listed. (The check of uncalled subroutines stops quietly past
    `CHECK_BUDGET` instructions per subroutine, so an error deep in a huge uncalled body
    may go unreported.)
@@ -205,19 +203,19 @@ Data / testbench:
   class properties only if all events are on them (wakes at each property write).
 - Nettypes with resolution functions or from packages; interconnect only 4-state ports of
   own width.
-- Assertions: in procedures, one attempt per tick however often the procedure reaches
-  it, automatic variables of the procedure not frozen (16.14.6.1), no flush when the
-  procedure runs again in the time step; local variables of types that are not integral,
-  arrays, `local input` formal arguments, sampled value functions of them; an initializer
-  reading another local variable of its declaration sees it unassigned; match-item call
-  arguments of non-integral types (evaluated when the call runs, not with local
-  variables); `$past` in action blocks other than in call arguments; `first_match`,
-  `nexttime`/`always`/`eventually`/`accept_on` & co., `until` of
-  non-boolean operands, `s_until`, `#-#`/`#=#`, `case` properties,
-  strong sequences, several clocks: joined by `##1` only, not inside repetitions or
-  operands of sequence `and`/`or`/`intersect`/`throughout`/`within`, without sampled
-  value functions or `$future_gclk`, no property with several leading clocks and no
-  outer clock (`(@(a) p) and (@(b) q)`), `.triggered`/`.matched` of sequences;
+- Assertions: in procedures, automatic variables of types that are not integral, and a
+  multiclocked one takes its queued attempts at a tick of any clock; local variables of
+  types that are not integral, arrays, `local inout`/`local output` formal arguments,
+  sampled value functions of them; an initializer reading another local variable of its
+  declaration sees it unassigned; match-item call arguments of non-integral types
+  (evaluated when the call runs, not with local variables); `$past` in action blocks
+  other than in call arguments; `until` of non-boolean operands; asynchronous
+  `accept_on`/`reject_on` read the condition's current value when it changes (not its
+  sampled value); `disable` of an assertion's label; several clocks: joined by `##1`
+  only, not inside repetitions or operands of sequence `and`/`or`/`intersect`/
+  `throughout`/`within`, without `$future_gclk`; `.matched` only in sequences; unbounded
+  `always`/`s_eventually` keep each attempt to the end of simulation (the work grows with
+  the ticks);
   `expect` run by two processes at once (they share its state); a
   deferred assertion run several times per activation reports the last; global clocking
   only the module's own block, `_gclk` functions only in assertions clocked by it; future

@@ -815,6 +815,9 @@ pub struct Subroutine {
 /// A port of a function or task.
 #[derive(Clone, Debug)]
 pub struct TfPort {
+    /// `local` (a local variable formal argument of a sequence or property, IEEE 1800-2017
+    /// 16.8.2)
+    pub local: bool,
     /// the direction (None: inherited)
     pub dir: Option<Dir>,
     /// `var` written

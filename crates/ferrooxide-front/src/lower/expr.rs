@@ -131,6 +131,9 @@ impl Lower {
                 return Ok(x);
             }
         }
+        if let Some(x) = self.seq_method(e)? {
+            return Ok(x);
+        }
         Ok(match &e.kind {
             t::ExprKind::Num(n) => ExprKind::Num(n.clone()).into(),
             t::ExprKind::Real(r) => ExprKind::Real(*r).into(),

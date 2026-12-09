@@ -226,6 +226,8 @@ pub struct Program {
     pub watch_ctl: Option<u32>,
     /// concurrent assertions (`Instr::Assert`)
     pub asserts: Vec<assert::AssertDef>,
+    /// per procedure with procedural assertions: those assertions (`AssertOp::Flush`)
+    pub flushes: Vec<Vec<u32>>,
     /// sampled values (IEEE 1800-2017 16.5.1): (from, to, words, signal of `to`) copied
     /// before each time step, so that `to` holds the values of `from` from before the step
     /// (Preponed region)
@@ -411,7 +413,8 @@ pub fn instr_slots(ins: &Instr) -> Vec<u32> {
         Instr::Assert(AssertOp::Tick { leaves, start, .. }) => [*leaves, *start].into_iter().filter(|&x| x != NONE).collect(),
         Instr::Assert(AssertOp::Begin { start, .. }) => [*start].into_iter().filter(|&x| x != NONE).collect(),
         Instr::Assert(AssertOp::Feed { leaves, .. }) => vec![*leaves],
-        Instr::Assert(AssertOp::Run { done: x, .. } | AssertOp::Next { got: x, .. } | AssertOp::Call { which: x, .. }) => vec![*x],
+        Instr::Assert(AssertOp::Run { done: x, .. } | AssertOp::Next { got: x, .. } | AssertOp::Call { which: x, .. } | AssertOp::Outcome { which: x, .. }) => vec![*x],
+        Instr::Assert(AssertOp::Abort { pass, fail, .. }) => vec![*pass, *fail],
         Instr::Assert(_) => vec![],
         Instr::RefHome { d, .. } => vec![*d],
         Instr::WatchRef { r, .. } => vec![*r],
@@ -2069,8 +2072,50 @@ pub enum AssertOp {
         /// the assertion (`Program::asserts`)
         id: u32,
     },
+    /// a procedural assertion `id` is reached (16.14.6.1): an attempt is queued, with the
+    /// values of its captured variables (`AssertDef::captures`, in their local variables)
+    Queue {
+        /// the assertion (`Program::asserts`)
+        id: u32,
+    },
+    /// the procedure of procedural assertions `ids` runs again: the attempts they queued
+    /// in this time step are dropped (16.14.6.2)
+    Flush {
+        /// the assertions (`Program::flushes` index)
+        ids: u32,
+    },
+    /// the next outcome of assertion `id` (with captured values) whose action block is to
+    /// run: its frame goes to the local variables, the 32-bit `which` gets 1 (passed), 2
+    /// (failed) or 0 (none left)
+    Outcome {
+        /// the assertion (`Program::asserts`)
+        id: u32,
+        /// slot of the 32-bit result
+        which: u32,
+    },
+    /// the condition of asynchronous abort `k` (`PropDef::Abort`) of assertion `id` became
+    /// true: the attempts it decides end; the numbers of passes and failures go to the
+    /// 32-bit `pass` and `fail`
+    Abort {
+        /// the assertion (`Program::asserts`)
+        id: u32,
+        /// the abort
+        k: u32,
+        /// slot of the 32-bit number of passes
+        pass: u32,
+        /// slot of the 32-bit number of failures
+        fail: u32,
+    },
+    /// simulation ends: the running attempts of assertion `id` end (strong sequences that
+    /// have not matched fail); the counts go to `AssertDef::counts`
+    Finish {
+        /// the assertion (`Program::asserts`)
+        id: u32,
+    },
     /// the process waits for the Reactive region of this time step (action blocks)
     Reactive,
+    /// the process waits for the Observed region of this time step (end points of sequences)
+    Observed,
     /// action process `proc` of a deferred assertion runs (from its start) in the Reactive
     /// region, or the Postponed one: once, also when scheduled again before it runs
     Defer {

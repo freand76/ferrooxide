@@ -704,6 +704,13 @@ impl<'a> Compiler<'a> {
         }
         match st {
             Stmt::Null => {}
+            Stmt::ProcAssert(a) => self.proc_assert(a, sid)?,
+            Stmt::AssertFlush => {
+                let g = self.prog.flushes.len() as u32;
+                self.prog.flushes.push(Vec::new());
+                self.code.flush_group = Some(g);
+                self.emit(Instr::Assert(rt::AssertOp::Flush { ids: g }));
+            }
             Stmt::IfMatches { cond, then_s, else_s, line } => {
                 self.line = *line;
                 let x = self.if_matches(cond, then_s, else_s.as_deref(), *line, sid)?;

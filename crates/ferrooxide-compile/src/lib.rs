@@ -511,7 +511,16 @@ pub(crate) struct Code<'a> {
     pub(crate) udp_index: HashMap<String, u32>,
     /// drive strength of the continuous assignment of each job (by index)
     pub(crate) job_strength: HashMap<usize, (u8, u8)>,
+    /// procedural assertions reached, to compile: their indexes in `Program::asserts` and
+    /// the automatic variables they capture (name, hidden variable)
+    pub(crate) proc_asserts: HashMap<*const ConcAssert, ProcAssert>,
+    /// the flush group (`Program::flushes`) of the procedure being compiled
+    pub(crate) flush_group: Option<u32>,
 }
+
+/// A procedural assertion reached (`Code::proc_asserts`): its index in `Program::asserts`
+/// and the automatic variables it captures (name, hidden variable).
+pub(crate) type ProcAssert = (u32, Vec<(String, u32)>);
 
 /// Functions and tasks: instances, inlining, recursion.
 #[derive(Default)]

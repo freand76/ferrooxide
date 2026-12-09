@@ -127,8 +127,16 @@ impl Sim {
                 self.apply_nba();
                 continue;
             }
-            // (IEEE 1800-2017 4.4.2.7: the Observed region has nothing here; the Reactive
-            // region runs assertion action blocks, then the active regions again)
+            // (IEEE 1800-2017 4.4.2.7: the Observed region finds the end points of sequences;
+            // the Reactive region runs assertion action blocks, then the active regions again)
+            if !self.observed.is_empty() {
+                for (p, g) in std::mem::take(&mut self.observed) {
+                    if self.procs[p as usize].gen == g {
+                        self.push_active(p);
+                    }
+                }
+                continue;
+            }
             if !self.reactive.is_empty() {
                 for (p, g) in std::mem::take(&mut self.reactive) {
                     if self.procs[p as usize].gen == g {

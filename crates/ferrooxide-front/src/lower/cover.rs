@@ -158,7 +158,7 @@ impl B {
     }
     /// An input port `ty n = default`.
     fn port(self, ty: DataType, n: &str, default: Option<Expr>) -> TfPort {
-        TfPort { dir: Some(Dir::Input), var: false, ty: Some(ty), name: n.into(), dims: vec![], default, loc: self.loc }
+        TfPort { local: false, dir: Some(Dir::Input), var: false, ty: Some(ty), name: n.into(), dims: vec![], default, loc: self.loc }
     }
     /// A function or task (`ret` None: a task).
     fn sub(self, quals: Vec<Kw>, ret: Option<DataType>, n: &str, ports: Vec<TfPort>, decls: Vec<Item>, stmts: Vec<Stmt>) -> Subroutine {

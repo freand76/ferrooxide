@@ -1,0 +1,91 @@
+module m (clk, a, b, c, k);
+  // file scope imports $unit::*
+  input wire(implicit) clk;
+  input wire(implicit) a;
+  input wire(implicit) b;
+  input wire(implicit) c;
+  input wire(implicit) [1:0] k;
+  default clocking  @(posedge clk);
+  endclocking
+  assert property (@(posedge clk) ((first_match((a ##[1:2] b)), $display(..)) |=> c))
+    ;
+    else
+    $error();
+  assert property (@(posedge clk) (a |-> ((##2 1) |-> b)))
+    ;
+    else
+    $error();
+  assert property (@(posedge clk) (a |-> (((##[1:2] 1) |-> b) and strong((##2 1)))))
+    ;
+    else
+    $error();
+  assert property (@(posedge clk) (a |-> (not ((##[1:2] 1) |-> not b) or not strong((##2 1)))))
+    ;
+    else
+    $error();
+  assert property (@(posedge clk) (a |-> not ((##[0:$] 1) |-> not b)))
+    ;
+    else
+    $error();
+  assert property (@(posedge clk) strong(((a && (!b))[*0:$] ##1 (a && b))))
+    ;
+    else
+    $error();
+  assert property (@(posedge clk) not (a |-> not b))
+    ;
+    else
+    $error();
+  assert property (@(posedge clk) strong((a ##1 b)))
+    ;
+    else
+    $error();
+  assert property (@(posedge clk) (accept_on (c) (a |=> b)))
+    ;
+    else
+    $error();
+  assert property (@(posedge clk) (sync_reject_on (c) (a |=> b)))
+    ;
+    else
+    $error();
+  assert property (@(posedge clk) (if (((k === 0) || (k === 1))) a else b))
+    ;
+    else
+    $error();
+  assert property (@(posedge clk) (init {$lv1_v = int'(k)} ((a, $lv1_v = int'(($lv1_v + 1))) ##1 (b == $lv1_v))))
+    ;
+    else
+    $error();
+  var int $lv1_v;
+  assert property (@(posedge clk) (a |-> $seq1.triggered))
+    ;
+    else
+    $error();
+  var event $seq1;
+  var int $seq1c;
+  cover sequence (@(posedge clk) (a ##1 b)) // end points: $seq1
+    ;
+    else
+    ;
+  assert property (@(negedge clk) $seq2.matched)
+    ;
+    else
+    $error();
+  var event $seq2;
+  var int $seq2c;
+  cover sequence (@(posedge clk) (a ##1 b)) // end points: $seq2
+    ;
+    else
+    ;
+  always
+    @(posedge clk) begin
+      // flush procedural assertions
+      begin
+        automatic var int i;
+        for (i = 0; (i < 2); i = (i + 1))
+          assert property (@(posedge clk) (k[i] |=> c))
+            ;
+            else
+            $error();
+      end
+    end
+endmodule

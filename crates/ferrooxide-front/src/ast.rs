@@ -916,9 +916,14 @@ pub struct ConcAssert {
     /// the property of an `expect` (IEEE 1800-2017 16.17): the 1-bit variable whose value 1
     /// at a tick starts the one attempt (the tick clears it); None: one starts at each tick
     pub start: Option<Expr>,
-    /// an assertion in a procedure (IEEE 1800-2017 16.14.6, `start` set where the procedure
-    /// reaches it): its ticks are in the Reactive region, after the procedure has run
+    /// an assertion in a procedure (IEEE 1800-2017 16.14.6, `Stmt::ProcAssert`): an attempt
+    /// is queued where the procedure reaches it, with the values of the automatic variables
+    /// it reads; its ticks are in the Reactive region, after the procedure has run
     pub procedural: bool,
+    /// a hidden `cover sequence` giving the end points of a sequence (`.triggered`,
+    /// `.matched`, 16.13.5-6): at each tick where an attempt matches, event `<n>` is
+    /// triggered and the 32-bit counter `<n>c` incremented (before the Reactive region)
+    pub endpoint: Option<String>,
     /// the hidden variables of the local variables of its sequences and properties (each
     /// thread of an attempt has its own values, IEEE 1800-2017 16.10), declared as module
     /// items
@@ -968,6 +973,22 @@ pub enum Property {
     /// `p` after its local variables (`ConcAssert::locals`) get their initial values,
     /// evaluated at its first tick (IEEE 1800-2017 16.10)
     Init(Vec<(String, Expr)>, Box<Property>),
+    /// `strong(s)` (16.12.2): as `Seq`, but at the end of simulation an attempt that has not
+    /// matched fails
+    Strong(Sequence),
+    /// `accept_on (c) p`, `reject_on (c) p` and their `sync_` forms (16.12.14): `p`, ended as
+    /// a success (`accept`) or a failure where `c` holds (on sampled values); not `sync`:
+    /// also where it held between the ticks
+    Abort {
+        /// `accept_on` (else `reject_on`)
+        accept: bool,
+        /// `sync_accept_on`, `sync_reject_on`: checked at the ticks only
+        sync: bool,
+        /// the abort condition
+        cond: Expr,
+        /// the property
+        prop: Box<Property>,
+    },
 }
 
 /// A number of clock ticks `[lo:hi]` (`##`, repetitions): `hi` None is `lo` alone; `$` is
@@ -1014,6 +1035,8 @@ pub enum Sequence {
     /// `s` after its local variables (`ConcAssert::locals`) get their initial values,
     /// evaluated at its first tick (IEEE 1800-2017 16.10)
     Init(Vec<(String, Expr)>, Box<Sequence>),
+    /// `first_match(s)` (16.9.8): the matches of `s` at the first tick where it matches
+    FirstMatch(Box<Sequence>),
 }
 
 /// A match item of a sequence.
@@ -1216,6 +1239,12 @@ pub enum Timing {
 pub enum Stmt {
     /// `;`
     Null,
+    /// a concurrent assertion in a procedure (IEEE 1800-2017 16.14.6): reaching it queues an
+    /// attempt, with the values the automatic variables it reads have here
+    ProcAssert(Box<ConcAssert>),
+    /// the procedure resumes: the attempts of its procedural assertions queued in this time
+    /// step are dropped (16.14.6.2)
+    AssertFlush,
     /// `begin ... end` or `fork ... join`
     Block {
         /// its name
@@ -1600,7 +1629,7 @@ impl Expr {
     pub fn for_each_child_mut(&mut self, f: &mut dyn FnMut(&mut Expr)) {
         use ExprKind as K;
         match &mut self.kind {
-            K::Num(_) | K::Real(_) | K::Str(_) | K::Ident(_) | K::Hier(_) | K::Type(_) | K::Null | K::EmptyArg | K::Last | K::ClassMember { .. } => {}
+            K::Num(_) | K::Real(_) | K::Str(_) | K::Ident(_) | K::Matched(_) | K::Hier(_) | K::Type(_) | K::Null | K::EmptyArg | K::Last | K::ClassMember { .. } => {}
             K::Index(a, b) | K::Binary(_, a, b) => {
                 f(a);
                 f(b);
@@ -1691,7 +1720,7 @@ impl Expr {
     pub fn for_each_child(&self, f: &mut dyn FnMut(&Expr)) {
         use ExprKind as K;
         match &self.kind {
-            K::Num(_) | K::Real(_) | K::Str(_) | K::Ident(_) | K::Hier(_) | K::Type(_) | K::Null | K::EmptyArg | K::Last | K::ClassMember { .. } => {}
+            K::Num(_) | K::Real(_) | K::Str(_) | K::Ident(_) | K::Matched(_) | K::Hier(_) | K::Type(_) | K::Null | K::EmptyArg | K::Last | K::ClassMember { .. } => {}
             K::Index(a, b) | K::Binary(_, a, b) | K::AssignExpr { lhs: a, rhs: b } => {
                 f(a);
                 f(b);
@@ -1876,6 +1905,10 @@ pub enum ExprKind {
     Str(String),
     /// a simple name (resolved by the compiler)
     Ident(String),
+    /// `s.matched` (IEEE 1800-2017 16.13.5), in a sequence: sequence `s` reached its end
+    /// point since the last tick of the clock of the sequence reading it; the name of the
+    /// counter of its end points (`ConcAssert::endpoint`)
+    Matched(String),
     /// hierarchical a.b.c
     Hier(Vec<String>),
     /// `a[i]`
