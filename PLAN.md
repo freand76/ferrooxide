@@ -1,9 +1,11 @@
 # ferrooxide — plan
 
 ## Status (2026-12-09)
-- sv-tests 5099/5109 (99.8%), baseline `target/svtests-baseline.res`; chapters 5, 6, 11, 20
-  complete outside UVM. 10 left, all apparently unwinnable (need what the standard
-  forbids, or files missing or not matching).
+- sv-tests 5095/5109 (99.7%), baseline `target/svtests-baseline.res`; chapters 5, 6, 11, 20
+  complete outside UVM. 14 left, all apparently unwinnable (need what the standard
+  forbids, or files missing or not matching; 4 CVA6 configurations, since the sv-tests
+  update of 2026-12-09, lack `cva6_config_pkg` in their file lists). Ibex
+  `ibex_simple_system` elaborates (`sv-tests/out/ibex-ferrooxide-repro.sh`).
 - Speed vs Icarus (cycles, `speed` profile): cpuish 13x, mixed 19x, real design 10-13x.
 - Debug: `-i`, `--mcp` (JSON-RPC stdio), `--cdsp` (CXXRTL protocol, value history in
   `rt/history.rs`), `--vcd`/`--trace`, `--lint`.

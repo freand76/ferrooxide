@@ -22,10 +22,10 @@ CPU cycles (`perf stat`) on the same machine, Icarus Verilog 14 (`iverilog` + `v
 
 | benchmark | Icarus | ferrooxide `release` | ferrooxide `speed` (LTO) | speed-up (`release` / `speed`) |
 |-----------|-------:|---------------------:|-------------------------:|-------------------------------:|
-| [`bench/cpuish.v`](bench/cpuish.v): 32 lanes of LFSR + ALU + accumulator, 200k clock cycles | 33.6 G | 2.68 G | 2.60 G | 12.5x / **13x** |
-| [`bench/mixed.v`](bench/mixed.v): combinational chain, 128-bit datapath, memory, FSM, 300k cycles | 13.2 G | 0.72 G | 0.68 G | 18x / **19x** |
+| [`bench/cpuish.v`](bench/cpuish.v): 32 lanes of LFSR + ALU + accumulator, 200k clock cycles | 35.0 G | 2.78 G | 2.73 G | 12.6x / **13x** |
+| [`bench/mixed.v`](bench/mixed.v): combinational chain, 128-bit datapath, memory, FSM, 300k cycles | 13.9 G | 0.77 G | 0.74 G | 18x / **19x** |
 
-Both simulators produce the same output. (Measured 2026-11-20, median of three runs.)
+Both simulators produce the same output. (Measured 2026-12-09, median of three runs.)
 
 `release` is the usual `cargo build --release`; `speed` is a release build with link-time
 optimisation (slower to build, a few percent faster), for measurements:
@@ -87,21 +87,33 @@ Verilog-2005 plus common SystemVerilog:
   static properties and methods, extern and pure virtual methods, forward `typedef class`,
   static members through type parameters), arrays and queues of class handles,
   parameterized classes, constraints and `randomize()`, mailboxes, semaphores and
-  `std::process` (`self`, `status`, `kill`, `await`), array methods (`sort`, `find`, `sum`,
+  `std::process` (`self`, `status`, `kill`, `await`), interface classes (`implements`),
+  tagged unions and `matches`, `randcase`/`randsequence`, clocking blocks (also through
+  interfaces and virtual interfaces), covergroups (coverpoints, bins, `illegal_bins`), DPI-C
+  imports and exports, array methods (`sort`, `find`, `sum`,
   ...), `string` parameters, `chandle`, `ref` arguments, `fork` in loops with `automatic`
   variables, `wait fork`, immediate assertions, `inside`, `foreach` (also over class members
   and strings), `unique`/`priority`, assignment patterns with type keys and replication
-- concurrent assertions: `assert`/`assume`/`cover property`, `cover sequence`, sequence
-  and property operators, named sequences and properties with arguments, default clocking,
-  multiclocked sequences and properties, `disable iff`, `$past`/`$rose`/`$fell`/`$stable`/`$changed`/
-  `$sampled`; checkers; deferred assertions (`assert #0`, `assert final`); elaboration system tasks; streaming
-  concatenations (`{<<8{a, b}}`, also as assignment targets)
+- concurrent assertions: `assert`/`assume`/`cover property`, `cover sequence`, all sequence
+  and property operators (`first_match`, `intersect`, `throughout`, `within`, repetitions,
+  `nexttime`/`always`/`eventually`/`until` and their strong forms, `#-#`/`#=#`,
+  `accept_on`/`reject_on` and their synchronous forms, `case` properties), local variables,
+  sequence end points (`.triggered`, `.matched`), named sequences and properties with
+  arguments (also `local input`), default clocking, multiclocked sequences and properties,
+  `disable iff`, assertions inside procedures (several attempts per time step, automatic
+  variables captured), strong properties failing at the end of simulation,
+  `$past`/`$rose`/`$fell`/`$stable`/`$changed`/`$sampled`; checkers; deferred assertions
+  (`assert #0`, `assert final`); elaboration system tasks; streaming concatenations (`{<<8{a, b}}`, also as assignment targets)
 
-Not yet: interface classes, tagged unions, `randsequence`, clocking blocks with clocking
-signals, concurrent assertions inside procedures, `%v` strength display, SDF, VPI.
-The full list is "Unsupported (known)" in [PLAN.md](PLAN.md).
-[sv-tests](https://github.com/chipsalliance/sv-tests) pass at 93.1% (4758 of 5112, run as its
-ferrooxide runner runs them: `tests/svtests.py`).
+Not yet: VPI, SDF and timing checks, FST, configurations and libraries, `%v` strength
+display. Some of the features above stop short of the full standard; the full list is
+"Unsupported (known)" in [PLAN.md](PLAN.md).
+[sv-tests](https://github.com/chipsalliance/sv-tests) pass at 99.7% (5095 of 5109, run as its
+ferrooxide runner runs them: `tests/svtests.py`). Of the 14 left, 4 are CVA6 configurations
+whose file lists lack their configuration package, the rest need what the standard forbids or
+files that do not match. The [Ibex](https://github.com/lowRISC/ibex) RISC-V
+core's simple system (`ibex_simple_system`, about 150 Ibex and OpenTitan files), which
+sv-tests also runs, elaborates.
 
 ## Usage
 
