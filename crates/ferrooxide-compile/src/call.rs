@@ -518,6 +518,15 @@ impl<'a> Compiler<'a> {
         if !f.refs.is_empty() {
             self.check_ref_args(f, fscope, &ports, args, &bound, sid)?;
         }
+        // a call that forks branches running on beside it: each call is an activation whose
+        // variables those branches keep (IEEE 1800-2017 6.21), so the branches still running
+        // from an earlier call give up the memory before this call sets it
+        let call_evict = (f.automatic && !elab && has_open_fork(&f.body) && self.code.pb.last().is_some_and(|p| !p.unit)).then(|| {
+            let e = self.emit(Instr::Evict { defs: Box::new([]) });
+            let depth = self.code.pb.last().unwrap().loops.len();
+            let mem = self.subr.func_inst[&key].mem;
+            (e, depth, mem)
+        });
         // an automatic function's queue result starts empty on each call
         if let (true, Some(r)) = (f.automatic, ret) {
             if let Type::Dyn { .. } = self.sig_type(r) {
@@ -629,7 +638,13 @@ impl<'a> Compiler<'a> {
         // (a select: the body with the formal's name replaced by the frozen select; kept for
         // the elaboration, as the declarations are)
         let f: &'a SubroutineDecl = if sels.is_empty() { f } else { Box::leak(Box::new(crate::this::bind_refs(f, &sels))) };
+        if let Some((e, depth, (lo, hi))) = call_evict {
+            self.code.pb.last_mut().unwrap().call_autos.push(crate::LoopAutos { depth, mem: vec![(lo, hi - lo)], evict: e });
+        }
         let r = self.auto_inits(f, fscope, fresh).and_then(|_| self.stmt(&f.body, fscope));
+        if call_evict.is_some() {
+            self.code.pb.last_mut().unwrap().call_autos.pop();
+        }
         for (n, old) in saved {
             match old {
                 Some(o) => self.scopes[fscope].syms.insert(n, o),

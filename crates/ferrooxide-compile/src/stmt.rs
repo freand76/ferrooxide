@@ -725,8 +725,10 @@ impl<'a> Compiler<'a> {
                 // a block in a loop: each pass is an activation with automatic variables of
                 // its own, which a branch forked from it keeps (see the fork below); the
                 // branches still running from earlier passes give up the memory first
+                // (also a block of such a call outside loops: the call is the activation)
                 let depth = self.code.pb.last().map_or(0, |p| p.loops.len());
-                let loop_evict = (fork.is_none() && has_autos && depth > 0).then(|| self.emit(Instr::Evict { defs: Box::new([]) }));
+                let in_call = self.code.pb.last().is_some_and(|p| p.call_autos.last().is_some_and(|c| c.depth == depth));
+                let loop_evict = (fork.is_none() && has_autos && (depth > 0 || in_call)).then(|| self.emit(Instr::Evict { defs: Box::new([]) }));
                 let bsid = if name.is_some() || !decls.is_empty() || !imports.is_empty() || !params.is_empty() || !typedefs.is_empty() {
                     let path = match name {
                         Some(n) => format!("{}.{}", self.scopes[sid].name, n),
@@ -1022,10 +1024,14 @@ impl<'a> Compiler<'a> {
                         // join_any, join_none: the branches keep the automatic variables of the
                         // blocks of this pass of the innermost loop (IEEE 1800-2017 6.21: each
                         // pass is another activation), taken when they start
+                        // (and those of the inlined automatic call the fork is in, each call
+                        // another activation; blocks of the call outside loops count as passes)
                         if join_k != 0 {
                             let pb = self.code.pb.last().unwrap();
                             let depth = pb.loops.len();
-                            let inner: Vec<(Vec<(u32, u32)>, usize)> = pb.loop_autos.iter().filter(|x| depth > 0 && x.depth == depth).map(|x| (x.mem.clone(), x.evict)).collect();
+                            let call_depth = pb.call_autos.last().map(|c| c.depth);
+                            let mut inner: Vec<(Vec<(u32, u32)>, usize)> = pb.loop_autos.iter().filter(|x| (depth > 0 || call_depth == Some(0)) && x.depth == depth).map(|x| (x.mem.clone(), x.evict)).collect();
+                            inner.extend(pb.call_autos.last().map(|x| (x.mem.clone(), x.evict)));
                             for (mem, e) in inner {
                                 for &c in &children {
                                     let pd = &mut self.prog.procs[c as usize];

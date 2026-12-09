@@ -281,6 +281,10 @@ pub(crate) struct PState {
     /// blocks being compiled inside a loop that have automatic variables: (the loop depth
     /// where the block is, the variables' memory, its `Evict` at the block's start)
     pub loop_autos: Vec<LoopAutos>,
+    /// inlined calls of automatic subroutines whose bodies fork with `join_any`/`join_none`:
+    /// each call is an activation whose variables the branches keep (`depth`: the loop depth
+    /// of the call; `mem`: the call's frame; `evict`: the `Evict` at the call's start)
+    pub call_autos: Vec<LoopAutos>,
 }
 
 /// A block with automatic variables compiled inside a loop (see `PState::loop_autos`).

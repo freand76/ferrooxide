@@ -68,9 +68,10 @@ wait machinery must not assume static targets (A3).
    formals of plain bits types done (not yet assoc. elements, properties, members of heap
    elements; in units: `@*` or nonblocking writes through the formal, other formal types,
    process subroutines), recursion from `join_any/none` with shared variables, waits on
-   run-time targets (`vif.clk`), VPI callbacks, MCP conditional breakpoints. Left: module
-   tasks shared between processes (and disabling a call by name), module functions with
-   fork (branches of a call repeated from the same place see the newer call's automatics);
+   run-time targets (`vif.clk`), VPI callbacks, MCP conditional breakpoints, branches of
+   `join_any/none` forks in inlined automatic calls (each call an activation whose frame
+   they keep: `PState::call_autos`; a branch shares it in place until the next activation's
+   `Evict`). Left: module tasks shared between processes (and disabling a call by name);
    virtual calls and `randomize()` via per-class tables (removes "used after a virtual
    call" for specializations, and the second elaboration a parameterized class used late
    costs: `late_used_classes`); array outputs/unpacked results of unit calls; the per-signal dynamic waiter

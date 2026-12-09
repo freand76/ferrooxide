@@ -356,12 +356,17 @@ impl Sim {
                     }
                 }
             };
-            // the fork block's automatic variables, as the forking process set them
+            // the fork block's automatic variables, as the forking process set them: the
+            // branch holds them in place, shared with the forking process until its next
+            // activation evicts them (`Instr::Evict`); a copy if another instance holds them
             if self.prog.procs[d as usize].capture {
-                let v = self.frame_words(d);
-                self.saved_frames.insert(c, v);
-                if self.resident[d as usize] == c {
-                    self.resident[d as usize] = FRAME_FREE;
+                let r = self.resident[d as usize];
+                if r == FRAME_FREE || r == c {
+                    self.saved_frames.remove(&c);
+                    self.resident[d as usize] = c;
+                } else {
+                    let v = self.frame_words(d);
+                    self.saved_frames.insert(c, v);
                 }
             }
             // a branch of a fork that a recursive call reached again shares that call's

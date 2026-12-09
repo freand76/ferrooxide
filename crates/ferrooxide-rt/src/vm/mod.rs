@@ -356,6 +356,9 @@ pub struct Sim {
     /// shared subroutines (`Program::units`): each call is an activation (numbered from 1);
     /// per unit, the activation whose frame is in memory (0: none)
     unit_res: Vec<u64>,
+    /// per unit: the fork branches with captured variables (`ProcDef::capture`) whose frames
+    /// overlap the unit's frame (a swap of the unit's frame evicts them first)
+    unit_branches: Vec<Box<[u32]>>,
     /// the frames of activations that are not in memory, and their total size in words
     unit_saved: HashMap<u64, Vec<u64>>,
     /// the total size of `unit_saved` in words
@@ -701,6 +704,14 @@ impl Sim {
             inertial_seq: 0,
             frames: HashMap::new(),
             unit_res: vec![0; prog.units.len()],
+            unit_branches: prog
+                .units
+                .iter()
+                .map(|u| {
+                    let overlaps = |f: &[(u32, u32)]| f.iter().any(|&(lo, n)| u.frame.iter().any(|&(ul, un)| lo < ul + un && ul < lo + n));
+                    (0..prog.procs.len() as u32).filter(|&d| prog.procs[d as usize].capture && overlaps(&prog.procs[d as usize].frame)).collect()
+                })
+                .collect(),
             unit_saved: HashMap::new(),
             unit_saved_words: 0,
             unit_next: 0,

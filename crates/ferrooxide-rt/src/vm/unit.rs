@@ -31,6 +31,19 @@ impl Sim {
         if r == act {
             return;
         }
+        // (a branch's captured variables inside the frame: saved before the swap overwrites
+        // them)
+        if !self.unit_branches[u as usize].is_empty() {
+            for k in 0..self.unit_branches[u as usize].len() {
+                let d = self.unit_branches[u as usize][k];
+                let q = self.resident[d as usize];
+                if q != FRAME_FREE && q != FRAME_OFF {
+                    let v = self.frame_words(d);
+                    self.saved_frames.insert(q, v);
+                    self.resident[d as usize] = FRAME_FREE;
+                }
+            }
+        }
         let frame = &self.prog.units[u as usize].frame;
         if !frame.is_empty() {
             if r != 0 {
