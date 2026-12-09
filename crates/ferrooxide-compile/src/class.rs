@@ -1731,7 +1731,7 @@ impl<'a> Compiler<'a> {
     }
 
     /// The class named `name` (of `C::new`).
-    fn named_class(&self, name: &str, sid: usize) -> R<u32> {
+    pub(crate) fn named_class(&self, name: &str, sid: usize) -> R<u32> {
         // inside a class (or a specialization of it), its own name is that class: the
         // current specialization (`C::m()` in a method of `C#(byte)`)
         if !name.contains(['#', ':']) {
@@ -2088,6 +2088,8 @@ impl<'a> Compiler<'a> {
 
     /// `obj.m(args)`: (result slot, width, signed).
     pub(crate) fn method_call(&mut self, obj: &Expr, m: &str, args: &[Expr], sid: usize) -> R<(Option<u32>, u32, bool)> {
+        // (an array result is wanted by this call, not by calls in the handle's expression)
+        let want = std::mem::take(&mut self.subr.want_array);
         if let Some(r) = self.mode_method(obj, m, args, sid)? {
             return Ok(r);
         }
@@ -2134,6 +2136,7 @@ impl<'a> Compiler<'a> {
         // a static method needs no object (8.10)
         if self.classes.list[owner as usize].decl.statics.iter().any(|s| s == m) {
             let scope = self.class_scope(owner);
+            self.subr.want_array = want;
             return self.call_resolved(f, scope, m, None, args, sid);
         }
         let h = self.handle_value(obj, sid)?;
@@ -2147,9 +2150,36 @@ impl<'a> Compiler<'a> {
         };
         let scope = self.class_scope(owner);
         if is_super || !self.is_virtual(owner, m) {
+            self.subr.want_array = want;
             return self.call_resolved(f, scope, m, Some(h), args, sid);
         }
+        self.subr.want_array = want;
         self.virtual_call(c, (f, owner), m, h, args, sid)
+    }
+
+    /// Whether method `m` called through `obj` has an unpacked array result.
+    pub(crate) fn method_ret_array(&mut self, obj: &Expr, m: &str, sid: usize) -> R<bool> {
+        let Some(c) = self.handle_class(obj, sid)? else { return Ok(false) };
+        self.ensure_declared(c)?;
+        let Some((f, owner)) = self.find_method(c, m) else { return Ok(false) };
+        let scope = self.class_scope(owner);
+        Ok(self.ret_array(f, scope))
+    }
+
+    /// A hidden variable of the unpacked array result type of `f` (declared in `def_scope`):
+    /// where the implementations of a virtual call leave their result.
+    pub(crate) fn result_array_var(&mut self, f: &'a SubroutineDecl, def_scope: usize) -> R<u32> {
+        self.subr.auto_count += 1;
+        let path = format!("{}.{}$res{}", self.scopes[def_scope].name, f.name, self.subr.auto_count);
+        let file = self.file.clone();
+        let fs = self.new_scope(path, Some(def_scope), file);
+        let names = vec![Declarator { name: "r".into(), dims: vec![], heap: None, inner: vec![], init: None, line: self.line }];
+        let items: &'a [Item] = Box::leak(vec![Item::Decl(Decl::var(f.ret.clone().unwrap(), names, false, self.line))].into_boxed_slice());
+        self.declarations(items, fs, false, &HashMap::new(), None)?;
+        match self.scopes[fs].syms.get("r") {
+            Some(&Sym::Sig(s)) => Ok(s),
+            _ => self.err(format!("method '{}': this array result type is not supported", f.name)),
+        }
     }
 
     /// The class of the method (or property initializer) compiled in scope `sid`, when
@@ -2331,6 +2361,8 @@ impl<'a> Compiler<'a> {
         args: &[Expr],
         sid: usize,
     ) -> R<(Option<u32>, u32, bool)> {
+        // (an array result is wanted: `Subr::want_array`, for each implementation's call)
+        let want = std::mem::take(&mut self.subr.want_array);
         // the classes derived from c by the implementation they use
         let mut impls: Vec<(u32, Vec<u32>)> = Vec::new();
         for d in 0..self.classes.list.len() as u32 {
@@ -2355,21 +2387,32 @@ impl<'a> Compiler<'a> {
         }
         if impls.is_empty() {
             let scope = self.class_scope(dflt.1);
+            self.subr.want_array = want;
             return self.call_resolved(dflt.0, scope, m, Some(h), args, sid);
         }
+        // an unpacked array result: each implementation's copied into one variable
+        let dscope = self.class_scope(dflt.1);
+        let arr = match want && self.ret_array(dflt.0, dscope) {
+            true => Some(self.result_array_var(dflt.0, dscope)?),
+            false => None,
+        };
         let cls = self.tmp(32);
         self.emit(Instr::Obj { op: ObjOp::Class, d: cls, a: h, b: NONE, off: 0, w: 0 });
-        let ret_t = if dflt.0.ret.is_none() {
+        let ret_t = if dflt.0.ret.is_none() || arr.is_some() {
             None
         } else {
             Some(self.func_ret_type(dflt.0, self.class_scope(dflt.1))?)
         };
         let res = ret_t.map(|t| (self.tmp(t.width()), t));
         let mut ends = Vec::new();
-        let result = |me: &mut Self, r: (Option<u32>, u32, bool)| {
+        let result = |me: &mut Self, r: (Option<u32>, u32, bool)| -> R<()> {
+            if let (Some(d), Some(s)) = (arr, me.subr.last_ret) {
+                return me.copy_array(d, s, sid);
+            }
             if let (Some((d, t)), Some(s)) = (res, r.0) {
                 me.emit(Instr::Copy { d, s, w: t.width() });
             }
+            Ok(())
         };
         for (owner, ids) in impls {
             let mut any = NONE;
@@ -2388,18 +2431,24 @@ impl<'a> Compiler<'a> {
             let skip = self.emit(Instr::Jz { c: any, w: 1, to: 0 });
             let (f, _) = self.find_method(owner, m).unwrap();
             let scope = self.class_scope(owner);
+            self.subr.want_array = want;
             let r = self.call_resolved(f, scope, m, Some(h), args, sid)?;
-            result(self, r);
+            result(self, r)?;
             ends.push(self.emit(Instr::Jmp { to: 0 }));
             let here = self.here();
             self.patch(skip, here);
         }
-        let scope = self.class_scope(dflt.1);
-        let r = self.call_resolved(dflt.0, scope, m, Some(h), args, sid)?;
-        result(self, r);
+        self.subr.want_array = want;
+        let r = self.call_resolved(dflt.0, dscope, m, Some(h), args, sid)?;
+        result(self, r)?;
         let end = self.here();
         for j in ends {
             self.patch(j, end);
+        }
+        if let Some(d) = arr {
+            self.subr.last_ret = Some(d);
+            let i = self.sig(d);
+            return Ok((Some(i.slot), i.width, i.signed));
         }
         Ok(match res {
             Some((d, t)) => (Some(d), t.width(), t.signed()),

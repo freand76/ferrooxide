@@ -504,16 +504,21 @@ impl<'a> Compiler<'a> {
 
     /// `lhs = rhs` of two unpacked arrays (or subarrays) as one assignment per element pair
     /// (None if `lhs` is not an array).
-    /// A call of a function with an unpacked array result: the call is made now and its
+    /// A call of a function or method with an unpacked array result: the call is made now and its
     /// result variable is named by the returned expression (in scope `sid`).
     pub(crate) fn array_call(&mut self, e: &Expr, sid: usize) -> R<Option<Expr>> {
-        let ExprKind::Call(name, args) = &e.kind else { return Ok(None) };
-        let Some((f, fs)) = self.lookup_func(name, sid) else { return Ok(None) };
-        if !self.ret_array(f, fs) {
+        let array = self.call_ret_array(e, sid)?;
+        if !array {
             return Ok(None);
         }
         self.subr.want_array = true;
-        let r = self.call(name, args, sid, false);
+        self.subr.last_ret = None;
+        let r = match &e.kind {
+            ExprKind::Call(name, args) => self.call(name, args, sid, false),
+            ExprKind::MethodCall(obj, m, args) => self.method_call(obj, m, args, sid),
+            ExprKind::StaticCall(cr, m, args) => self.static_call(cr, m, args, sid),
+            _ => unreachable!("a call"),
+        };
         self.subr.want_array = false;
         r?;
         let Some(ret) = self.subr.last_ret else { return Ok(None) };
@@ -521,6 +526,52 @@ impl<'a> Compiler<'a> {
         let n = format!("$call{}", self.subr.auto_count);
         self.scopes[sid].syms.insert(n.clone(), Sym::Sig(ret));
         Ok(Some(ExprKind::Ident(n).into()))
+    }
+
+    /// Whether `e` is a call (of a function, a method, a static method) with an unpacked
+    /// array result. Emits no code.
+    pub(crate) fn call_ret_array(&mut self, e: &Expr, sid: usize) -> R<bool> {
+        // (a function, a method through a handle or `this`, a static method)
+        let array = match &e.kind {
+            ExprKind::Call(name, _) => match self.lookup_func(name, sid) {
+                Some((f, fs)) => self.ret_array(f, fs),
+                None => match self.hier_handle(name, sid) {
+                    Some((obj, m)) => self.method_ret_array(&obj, &m, sid).unwrap_or(false),
+                    None => match self.class_static_method(name, sid) {
+                        Some((f, scope)) => self.ret_array(f, scope),
+                        None => false,
+                    },
+                },
+            },
+            // (errors are reported where the call is compiled)
+            ExprKind::MethodCall(obj, m, _) => self.method_ret_array(obj, m, sid).unwrap_or(false),
+            ExprKind::StaticCall(cr, m, _) => {
+                let Ok(cn) = self.class_ref(cr, sid) else { return Ok(false) };
+                let Ok(c) = self.named_class(&cn, sid) else { return Ok(false) };
+                if self.ensure_declared(c).is_err() {
+                    return Ok(false);
+                }
+                match self.find_method(c, m) {
+                    Some((f, owner)) => {
+                        let scope = self.class_scope(owner);
+                        self.ret_array(f, scope)
+                    }
+                    None => false,
+                }
+            }
+            _ => false,
+        };
+        Ok(array)
+    }
+
+    /// `dst = src` of two unpacked array variables of the same shape (in scope `sid`).
+    pub(crate) fn copy_array(&mut self, dst: u32, src: u32, sid: usize) -> R<()> {
+        self.subr.auto_count += 1;
+        let (d, s) = (format!("$dst{}", self.subr.auto_count), format!("$src{}", self.subr.auto_count));
+        self.scopes[sid].syms.insert(d.clone(), Sym::Sig(dst));
+        self.scopes[sid].syms.insert(s.clone(), Sym::Sig(src));
+        let st = Stmt::Assign { lhs: ExprKind::Ident(d).into(), rhs: ExprKind::Ident(s).into(), nonblocking: false, timing: None, line: self.line };
+        self.stmt(&st, sid)
     }
 
     /// The element assignments of an assignment of a whole unpacked array: (target element, value),

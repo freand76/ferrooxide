@@ -74,7 +74,9 @@ wait machinery must not assume static targets (A3).
    `Evict`). Left: module tasks shared between processes (and disabling a call by name);
    virtual calls and `randomize()` via per-class tables (removes "used after a virtual
    call" for specializations, and the second elaboration a parameterized class used late
-   costs: `late_used_classes`); array outputs/unpacked results of unit calls; the per-signal dynamic waiter
+   costs: `late_used_classes`); unpacked array outputs of recursive or deeply nested calls (results
+   are done: one value of all words through `RetSub`, `result_array_var`; methods with array
+   results or outputs are inlined, never units); the per-signal dynamic waiter
    list beside the static fan-out (`Sim::dyn_waiters`, filled by `Instr::WatchRef`) is
    used for unit refs only: also for other run-time targets; units to fast ops/JIT when
    hot; then decide on a precompiled UVM library.
@@ -236,7 +238,7 @@ Data / testbench:
   nets), properties/sequences inside, clocking in modports; a process woken by the raw clock
   in the block's time step may run before sampling.
 - Function results with several unpacked dims; unpacked array result in a continuous
-  assignment or method call; multi-dim arrays as subroutine arguments; array arguments of
+  assignment; multi-dim arrays as subroutine arguments; array arguments of
   recursive calls; `static` at top level of an automatic subroutine.
 - `ref` in an inlined call is a reference when given a whole variable, an element, bit or
   part select or whole struct member of one (indexes frozen at the call), or an element of

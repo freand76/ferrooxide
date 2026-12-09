@@ -719,6 +719,15 @@ impl<'a> Compiler<'a> {
         if let Some((n, sc)) = self.class_member(e, sid)? {
             return self.expr(&n, sc, w, s);
         }
+        // (a call with an unpacked array result compared: made now, its result named)
+        if let ExprKind::Binary(op @ (BinOp::Eq | BinOp::Ne | BinOp::CaseEq | BinOp::CaseNe), a, b) = &e.kind {
+            if self.call_ret_array(a, sid)? || self.call_ret_array(b, sid)? {
+                let a2 = self.array_call(a, sid)?.unwrap_or_else(|| (**a).clone());
+                let b2 = self.array_call(b, sid)?.unwrap_or_else(|| (**b).clone());
+                let x = Expr::new(ExprKind::Binary(*op, Box::new(a2), Box::new(b2)), e.line);
+                return self.expr(&x, sid, w, s);
+            }
+        }
         if let Some(x) = self.array_equality(e, sid)? {
             return self.expr(&x, sid, w, s);
         }

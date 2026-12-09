@@ -972,7 +972,7 @@ impl<'a> Compiler<'a> {
         let Some(ArrayElems { shape: lshape, elems: li, .. }) = self.array_elems(&port, fscope)? else {
             return self.err(format!("argument '{pname}': an array of this kind is not supported as an argument"));
         };
-        if into && matches!(a.kind, ExprKind::Pattern(..) | ExprKind::Call(..) | ExprKind::Cond(..)) {
+        if into && matches!(a.kind, ExprKind::Pattern(..) | ExprKind::Call(..) | ExprKind::MethodCall(..) | ExprKind::StaticCall(..) | ExprKind::Cond(..)) {
             // a pattern, a call's result or a choice of arrays: assigned to the port
             self.subr.auto_count += 1;
             let n = format!("$arg{}", self.subr.auto_count);
@@ -1111,14 +1111,10 @@ impl<'a> Compiler<'a> {
             let bound: Vec<(usize, String, RefBind)> = passed.iter().filter(|p| !matches!(p.2, UnitRef::Copy)).map(|p| (p.0, String::new(), RefBind::Sel)).collect();
             self.check_ref_args(f, fscope, &ports, args, &bound, sid)?;
         }
-        if let Some(r) = ret {
-            if self.sig(r).depth > 0 {
-                return self.err(if want_array {
-                    format!("an unpacked array result of '{}', called as a subroutine (recursive or nested deeply), is not supported", f.name)
-                } else {
-                    format!("the result of '{}' is an unpacked array: it can only be assigned to an array", f.name)
-                });
-            }
+        // (an unpacked array result comes back as one value of all its words)
+        let arr_ret = ret.filter(|&r| self.sig(r).depth > 0);
+        if arr_ret.is_some() && !want_array {
+            return self.err(format!("the result of '{}' is an unpacked array: it can only be assigned to an array", f.name));
         }
         for (i, a) in args.iter().enumerate() {
             let ps = ports[i].1;
@@ -1229,7 +1225,8 @@ impl<'a> Compiler<'a> {
         // results: the return value, then output ports
         let mut outs: Vec<(u32, u32)> = Vec::new();
         if let Some(r) = ret {
-            outs.push((r, self.sig(r).width));
+            let i = self.sig(r);
+            outs.push((r, if i.depth > 0 { 64 * rt::nw(i.width) as u32 * i.depth } else { i.width }));
         }
         for (i, a) in args.iter().enumerate() {
             let (dir, ps) = ports[i];
@@ -1267,6 +1264,15 @@ impl<'a> Compiler<'a> {
                 self.store_value(&stmt::Lhs::Expr(a, sid), dsts[k], w, rt::StoreMode::Blocking)?;
                 k += 1;
             }
+        }
+        if let Some(r) = arr_ret {
+            // (into a variable of the caller's: the result variable is the callee's frame)
+            let v = self.result_array_var(f, key.0)?;
+            let (slot, w) = (self.sig(v).slot, outs[0].1);
+            self.emit(Instr::Copy { d: slot, s: dsts[0], w });
+            self.subr.last_ret = Some(v);
+            let i = self.sig(r);
+            return Ok((Some(slot), i.width, i.signed));
         }
         Ok(match ret {
             Some(r) => {
@@ -1406,7 +1412,7 @@ impl<'a> Compiler<'a> {
             let mut srcs: Vec<(u32, u32)> = Vec::new();
             if let Some(r) = ret {
                 let s = self.sig(r);
-                srcs.push((s.slot, 2 * rt::nw(s.width) as u32));
+                srcs.push((s.slot, 2 * rt::nw(s.width) as u32 * s.depth.max(1)));
             }
             for &(dir, ps) in &ports {
                 if dir == Dir::Output || dir == Dir::Inout {
