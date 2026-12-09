@@ -258,7 +258,7 @@ impl<'a> Compiler<'a> {
 /// (except in a task, or join_none), `disable` (except `disable fork`), procedural continuous
 /// assignment, deferred assertion, or system task that
 /// starts a process or stops.
-fn unit_stmt(st: &Stmt, task: bool) -> bool {
+pub(crate) fn unit_stmt(st: &Stmt, task: bool) -> bool {
     let u = |s: &Stmt| unit_stmt(s, task);
     match st {
         Stmt::Timed { body, .. } | Stmt::Wait { body, .. } => task && u(body),

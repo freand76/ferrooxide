@@ -120,6 +120,8 @@ pub enum CType {
     BitVec,
     /// `svLogicVecVal*`: {aval, bval} per 32 bits (packed 4-state vector), always by pointer
     LogicVec,
+    /// a C struct of the members of an unpacked struct (`DpiArg::members`), by pointer
+    Struct,
 }
 
 /// An argument (or the result) of a DPI-C call: where its value is and how C sees it.
@@ -145,6 +147,39 @@ pub struct DpiArg {
     /// an open array (`int a[]`, 35.5.6.1): the variable is a dynamic array; C gets an
     /// `svOpenArrayHandle` (an `OpenArray`)
     pub open: bool,
+    /// a struct (`CType::Struct`): its members, nested structs' flattened
+    pub members: Vec<DpiMember>,
+    /// a struct: its size in C (bytes)
+    pub size: u32,
+}
+
+/// A member of an unpacked struct argument: where it is in the value and in C's struct.
+#[derive(Clone, Copy, Debug)]
+pub struct DpiMember {
+    /// its C type (not a struct)
+    pub ty: CType,
+    /// its width in bits
+    pub w: u32,
+    /// its lowest bit in the struct's value
+    pub bit: u32,
+    /// its offset in C's struct
+    pub byte: u32,
+}
+
+impl DpiArg {
+    /// The bytes one element (or the value) takes in C.
+    pub fn csize(&self) -> usize {
+        if self.ty == CType::Struct {
+            self.size as usize
+        } else {
+            self.ty.size(self.w)
+        }
+    }
+
+    /// A value of C type `ty`, `w` bits wide, as an argument of its own (for its layout).
+    pub fn leaf(ty: CType, w: u32) -> DpiArg {
+        DpiArg { slot: 0, w, signed: false, ty, out: false, inp: true, elems: 0, order: Vec::new(), open: false, members: Vec::new(), size: 0 }
+    }
 }
 
 /// What an `svOpenArrayHandle` points at during a call: the elements of an open array
@@ -173,6 +208,8 @@ impl CType {
             CType::Long | CType::Real | CType::Chandle | CType::Str => 8,
             CType::BitVec => 4 * w.div_ceil(32) as usize,
             CType::LogicVec => 8 * w.div_ceil(32) as usize,
+            // (`DpiArg::csize` knows a struct's)
+            CType::Struct => 0,
         }
     }
 }

@@ -2,7 +2,8 @@
 //! 1800-2017 35.3's command-line convention), shared libraries on the command line, and C
 //! and C++ sources on it, compiled into one library first (`cc`/`c++`, or `$CC`/`$CXX`).
 
-use ferrooxide_front::ast::{Item, Module, RealKw, TypeKind};
+use ferrooxide_front::ast::{DataType, Item, Module, RealKw, TypeKind};
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
@@ -43,9 +44,13 @@ impl Foreign {
     /// (a shim defining them, built first so the libraries find them), `-sv_lib`, shared
     /// files, the compiled sources.
     pub fn load(&self, modules: &[Module]) -> Result<(), String> {
+        let mut typedefs = HashMap::new();
+        for m in modules {
+            find_typedefs(&m.items, &mut typedefs);
+        }
         let mut exports = Vec::new();
         for m in modules {
-            find_exports(&m.items, &mut exports);
+            find_exports(&m.items, &typedefs, &mut exports);
         }
         if !exports.is_empty() {
             let dir = std::env::temp_dir().join(format!("ferrooxide-dpi-exports-{}", std::process::id()));
@@ -95,29 +100,57 @@ impl Foreign {
     }
 }
 
+/// The scalar typedefs among `items` (in generate blocks too), by name.
+fn find_typedefs<'m>(items: &'m [Item], out: &mut HashMap<&'m str, &'m DataType>) {
+    for it in items {
+        match it {
+            Item::Typedef(t) if t.dims.is_empty() && t.heap.is_empty() => {
+                out.entry(&t.name).or_insert(&t.ty);
+            }
+            Item::GenFor { items, .. } | Item::GenBlock { items, .. } => find_typedefs(items, out),
+            Item::GenIf { then_items, else_items, .. } => {
+                find_typedefs(then_items, out);
+                find_typedefs(else_items, out);
+            }
+            Item::GenCase { arms, .. } => {
+                for a in arms {
+                    find_typedefs(&a.2, out);
+                }
+            }
+            _ => {}
+        }
+    }
+}
+
+/// `t` is real, realtime or shortreal (through typedefs named in `typedefs`).
+fn is_real(t: &DataType, typedefs: &HashMap<&str, &DataType>, depth: u32) -> bool {
+    match &t.kind {
+        TypeKind::Real(RealKw::Real | RealKw::Shortreal | RealKw::Realtime) => true,
+        TypeKind::Named { name, .. } if depth < 32 => typedefs.get(name.as_str()).is_some_and(|x| is_real(x, typedefs, depth + 1)),
+        _ => false,
+    }
+}
+
 /// The exports among `items` (in generate blocks too) not yet in `out`: (C name, the
 /// function returns a real or shortreal).
-fn find_exports(items: &[Item], out: &mut Vec<(String, bool)>) {
+fn find_exports(items: &[Item], typedefs: &HashMap<&str, &DataType>, out: &mut Vec<(String, bool)>) {
     for it in items {
         match it {
             Item::DpiExport(e) => {
                 if out.iter().any(|x| x.0 == e.c_name) {
                     continue;
                 }
-                let float = items.iter().any(|x| {
-                    matches!(x, Item::Subroutine(f) if f.name == e.name
-                        && f.ret.as_ref().is_some_and(|t| matches!(t.kind, TypeKind::Real(RealKw::Real | RealKw::Shortreal | RealKw::Realtime))))
-                });
+                let float = items.iter().any(|x| matches!(x, Item::Subroutine(f) if f.name == e.name && f.ret.as_ref().is_some_and(|t| is_real(t, typedefs, 0))));
                 out.push((e.c_name.clone(), float));
             }
-            Item::GenFor { items, .. } | Item::GenBlock { items, .. } => find_exports(items, out),
+            Item::GenFor { items, .. } | Item::GenBlock { items, .. } => find_exports(items, typedefs, out),
             Item::GenIf { then_items, else_items, .. } => {
-                find_exports(then_items, out);
-                find_exports(else_items, out);
+                find_exports(then_items, typedefs, out);
+                find_exports(else_items, typedefs, out);
             }
             Item::GenCase { arms, .. } => {
                 for a in arms {
-                    find_exports(&a.2, out);
+                    find_exports(&a.2, typedefs, out);
                 }
             }
             _ => {}

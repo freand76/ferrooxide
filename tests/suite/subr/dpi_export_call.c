@@ -11,6 +11,8 @@ extern void sv_vec(const svBitVecVal *v, int *lo);
 extern int sv_count(void);
 extern int sv_fact(int n);
 extern svLogic sv_logic(svLogic a);
+extern int sv_task(int a, int *b);
+extern double sv_treal(double x);
 
 int c_run(void) {
   int b = 0, lo = 0;
@@ -27,6 +29,9 @@ int c_run(void) {
   sv_vec(w, &lo);
   ok &= lo == 0x78;
   ok &= sv_logic(sv_1) == sv_0 && sv_logic(sv_x) == sv_x;
+  b = 0;
+  ok &= sv_task(5, &b) == 0 && b == 50; /* (0: not disabled) */
+  ok &= sv_treal(1.25) == 2.5;
   return ok;
 }
 

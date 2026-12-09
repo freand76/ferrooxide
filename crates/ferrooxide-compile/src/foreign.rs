@@ -5,7 +5,7 @@
 use crate::types::{DynKind, Type};
 use crate::*;
 use ferrooxide_front::ast::{ForeignImport, ForeignPort, RealKw};
-use rt::dpi::{CType, DpiArg, DpiCall, DpiExport};
+use rt::dpi::{CType, DpiArg, DpiCall, DpiExport, DpiMember};
 
 impl<'a> Compiler<'a> {
     /// The body of an imported subroutine (in its scope `sid`): the call of its C function,
@@ -100,6 +100,7 @@ impl<'a> Compiler<'a> {
         } else {
             (0, Vec::new())
         };
+        let (mut members, mut struct_size) = (Vec::new(), 0);
         let ty = match &p.ty.kind {
             TypeKind::Chandle => CType::Chandle,
             TypeKind::Real(RealKw::Shortreal) => CType::ShortReal,
@@ -110,6 +111,14 @@ impl<'a> Compiler<'a> {
                     return self.err(format!("an unpacked or dynamic argument of an imported subroutine ('{}') is not supported", p.name));
                 }
                 match r.ty {
+                    // an unpacked struct: a C struct of its members (annex H), by pointer
+                    Type::Vec { .. } if pk.fields.as_ref().is_some_and(|f| !f.packed) && pk.dims.is_empty() => {
+                        let mut m = Vec::new();
+                        let (size, _) = self.dpi_struct(pk, 0, 0, &mut m, &p.name)?;
+                        members = m;
+                        struct_size = size;
+                        CType::Struct
+                    }
                     Type::Real if pk.short_real => CType::ShortReal,
                     Type::Real => CType::Real,
                     Type::Str => CType::Str,
@@ -137,8 +146,85 @@ impl<'a> Compiler<'a> {
             Dir::Output => (false, true),
             _ => (true, true),
         };
-        // (packed vectors and arrays always go by pointer, H.7.5, H.7.6)
-        Ok(DpiArg { slot: info.slot, w: info.width, signed: info.signed, ty, out, inp, elems, order, open })
+        // (a struct: a pointer to one, as to an array of one element)
+        let elems = if ty == CType::Struct && elems == 0 && !open { 1 } else { elems };
+        // (packed vectors, structs and arrays always go by pointer, H.7.5, H.7.6)
+        Ok(DpiArg { slot: info.slot, w: info.width, signed: info.signed, ty, out, inp, elems, order, open, members, size: struct_size })
+    }
+
+    /// The members of unpacked struct `t` (its value at bit `bit`) as C lays them out from
+    /// byte `byte` (natural alignment), into `out`: (the struct's size, its alignment).
+    /// `name`: the argument's, for errors.
+    fn dpi_struct(&mut self, t: &crate::types::Packed, bit: u32, byte: u32, out: &mut Vec<DpiMember>, name: &str) -> R<(u32, u32)> {
+        use crate::types::Leaf;
+        let f = t.fields.clone().unwrap();
+        if f.union {
+            return self.err(format!("argument '{name}' of an imported subroutine: an unpacked union is not supported"));
+        }
+        // (the last member in the lowest bits)
+        let mut offs = vec![0u32; f.fields.len()];
+        let mut o = bit;
+        for (k, (_, ft)) in f.fields.iter().enumerate().rev() {
+            offs[k] = o;
+            o += ft.width() as u32;
+        }
+        let (mut at, mut align) = (byte, 1u32);
+        for (k, (mname, ft)) in f.fields.iter().enumerate() {
+            let w = ft.width() as u32;
+            let bad = |c: &mut Self, why: &str| c.err(format!("argument '{name}' of an imported subroutine: member '{mname}' {why} is not supported"));
+            if ft.class.is_some() || ft.dyn_arr.is_some() {
+                return bad(self, "of a class or dynamic array type");
+            }
+            if let Some(nf) = ft.fields.as_ref().filter(|x| !x.packed) {
+                if !ft.dims.is_empty() || nf.union {
+                    return bad(self, "(an array of structs or a union)");
+                }
+                let mut sub = Vec::new();
+                let (_, a) = self.dpi_struct(ft, offs[k], 0, &mut sub, name)?;
+                let start = at.next_multiple_of(a);
+                let (size, a) = self.dpi_struct(ft, offs[k], start, out, name)?;
+                at = start + size;
+                align = align.max(a);
+                continue;
+            }
+            let ty = match ft.leaf {
+                Leaf::Real if ft.short_real => CType::ShortReal,
+                Leaf::Real => CType::Real,
+                Leaf::Str => CType::Str,
+                Leaf::Bits if ft.fields.is_some() => {
+                    if ft.two_state {
+                        CType::BitVec
+                    } else {
+                        CType::LogicVec
+                    }
+                }
+                Leaf::Bits if ft.dims.len() > 1 => return bad(self, "(an array or several packed dimensions)"),
+                Leaf::Bits if ft.int_kind && ft.two_state && ft.dims.len() == 1 => match w {
+                    8 => CType::Byte,
+                    16 => CType::Short,
+                    32 => CType::Int,
+                    _ => CType::Long,
+                },
+                Leaf::Bits if w == 1 && ft.dims.is_empty() => {
+                    if ft.two_state {
+                        CType::Bit
+                    } else {
+                        CType::Logic
+                    }
+                }
+                Leaf::Bits if ft.two_state => CType::BitVec,
+                Leaf::Bits => CType::LogicVec,
+            };
+            let a = match ty {
+                CType::BitVec | CType::LogicVec => 4,
+                _ => ty.size(w) as u32,
+            };
+            let start = at.next_multiple_of(a);
+            out.push(DpiMember { ty, w, bit: offs[k], byte: start });
+            at = start + ty.size(w) as u32;
+            align = align.max(a);
+        }
+        Ok(((at - byte).next_multiple_of(align), align))
     }
 
     /// The subroutines exported to foreign code (35.7): each a shared subroutine C calls
@@ -159,8 +245,9 @@ impl<'a> Compiler<'a> {
             if !rt::dpi::any_loaded() {
                 continue;
             }
-            if e.is_task {
-                return self.err(format!("exporting task '{}' to foreign code is not supported", e.name));
+            // (a task that consumes time would suspend C's stack, 35.6)
+            if e.is_task && !crate::unit::unit_stmt(&f.body, false) {
+                return self.err(format!("exported task '{}' consumes time or disables: calling it from foreign code is not supported", e.name));
             }
             let key = (sid, if f.automatic { format!("{}#unit", f.name) } else { f.name.clone() });
             let unit = match self.subr.units.get(&key).copied() {
@@ -169,7 +256,7 @@ impl<'a> Compiler<'a> {
                 None => None,
             };
             let Some(unit) = unit else {
-                return self.err(format!("exported function '{}' cannot be called from foreign code: it has unpacked array outputs or results", e.name));
+                return self.err(format!("exported {what} '{}' cannot be called from foreign code: it has unpacked array outputs or results", e.name));
             };
             self.file = self.scopes[sid].file.clone();
             self.line = e.line;
@@ -187,7 +274,7 @@ impl<'a> Compiler<'a> {
             let mut args = Vec::new();
             for (p, &(_, s)) in formals.iter().zip(&ports) {
                 if p.unpacked {
-                    return self.err(format!("argument '{}' of exported function '{}': unpacked arrays are not supported", p.name, e.name));
+                    return self.err(format!("argument '{}' of exported {what} '{}': unpacked arrays are not supported", p.name, e.name));
                 }
                 args.push(self.dpi_arg_of(s, p, fscope)?);
             }

@@ -1,5 +1,5 @@
 // args: dpi_export_call.c
-// Exported functions called from foreign code (IEEE 1800-2017 35.7): arguments and
+// Exported functions and a task without timing called from foreign code (IEEE 1800-2017 35.7): arguments and
 // results of the H.7.4 types, outputs, a recursion through an import, and the instance
 // a context import's scope or svSetScope chooses.
 module counter;
@@ -12,7 +12,10 @@ module counter;
   endfunction
 endmodule
 
+typedef real real_t;
+
 module top;
+  typedef real_t my_real;
   export "DPI-C" function sv_add;
   export "DPI-C" sv_half = function half;
   export "DPI-C" function sv_shalf;
@@ -21,6 +24,8 @@ module top;
   export "DPI-C" function sv_vec;
   export "DPI-C" function sv_fact;
   export "DPI-C" function sv_logic;
+  export "DPI-C" task sv_task;
+  export "DPI-C" function sv_treal;
   import "DPI-C" context function int c_run();
   import "DPI-C" context function int c_fact(input int n);
   import "DPI-C" context function int c_count_in(input string inst);
@@ -58,6 +63,13 @@ module top;
   function logic sv_logic(input logic x);
     return ~x;
   endfunction
+
+  function my_real sv_treal(input my_real x);
+    return x * 2;
+  endfunction
+  task sv_task(input int x, output int y);
+    y = x * 10;
+  endtask
 
   task check(input bit cond, input string what);
     if (!cond) begin

@@ -33,6 +33,30 @@ pub unsafe extern "C" fn fx_dpi_export(id: c_int, a: *const u64, d: *const f64) 
     sim.export_call(p, &name, ints, floats)
 }
 
+/// Bits `off .. off+w` of the plane `src` into `dst` (from its bit 0, `nw(w)` words).
+fn plane_get(src: &[u64], off: u32, w: u32, dst: &mut [u64]) {
+    let (q, r) = ((off / 64) as usize, off % 64);
+    for (k, d) in dst.iter_mut().enumerate() {
+        let lo = src.get(q + k).copied().unwrap_or(0) >> r;
+        let hi = if r == 0 { 0 } else { src.get(q + k + 1).copied().unwrap_or(0) << (64 - r) };
+        *d = lo | hi;
+    }
+    let n = dst.len();
+    if n > 0 {
+        dst[n - 1] &= ops::mask(w - 64 * (n as u32 - 1));
+    }
+}
+
+/// Set bits `off .. off+w` of the plane `dst` from `src` (from its bit 0).
+fn plane_put(dst: &mut [u64], off: u32, w: u32, src: &[u64]) {
+    for i in 0..w {
+        let b = (src[(i / 64) as usize] >> (i % 64)) & 1;
+        let at = off + i;
+        let word = &mut dst[(at / 64) as usize];
+        *word = (*word & !(1 << (at % 64))) | (b << (at % 64));
+    }
+}
+
 /// The storage behind one argument while the call runs.
 enum Held {
     /// nothing (passed by value)
@@ -134,6 +158,17 @@ impl Sim {
     /// words) in C's layout into `dst` (`texts`: keeps the text of strings alive).
     fn dpi_encode(&mut self, a: &DpiArg, v: &[u64], dst: &mut [u8], texts: &mut Vec<CString>) {
         let n = nw(a.w);
+        if a.ty == CType::Struct {
+            for m in &a.members {
+                let mw = nw(m.w);
+                let mut x = vec![0u64; 2 * mw];
+                plane_get(&v[..n], m.bit, m.w, &mut x[..mw]);
+                plane_get(&v[n..], m.bit, m.w, &mut x[mw..]);
+                let at = m.byte as usize;
+                self.dpi_encode(&DpiArg::leaf(m.ty, m.w), &x, &mut dst[at..at + m.ty.size(m.w)], texts);
+            }
+            return;
+        }
         let chunk = |plane: &[u64], k: usize| (plane[k / 2] >> (32 * (k % 2))) as u32;
         match a.ty {
             CType::BitVec => {
@@ -170,6 +205,19 @@ impl Sim {
     /// An element of type `a.ty` back from C's layout in `src` into words `v`.
     fn dpi_decode(&mut self, a: &DpiArg, src: &[u8], v: &mut [u64]) {
         let n = nw(a.w);
+        if a.ty == CType::Struct {
+            v.fill(0);
+            for m in &a.members {
+                let mw = nw(m.w);
+                let mut x = vec![0u64; 2 * mw];
+                let at = m.byte as usize;
+                self.dpi_decode(&DpiArg::leaf(m.ty, m.w), &src[at..at + m.ty.size(m.w)], &mut x);
+                let (lo, hi) = v.split_at_mut(n);
+                plane_put(lo, m.bit, m.w, &x[..mw]);
+                plane_put(hi, m.bit, m.w, &x[mw..]);
+            }
+            return;
+        }
         v.fill(0);
         let top = ops::mask(a.w - 64 * (n as u32 - 1));
         match a.ty {
@@ -216,7 +264,7 @@ impl Sim {
     /// The elements of array argument `a` in C's layout (`texts`: keeps the text of
     /// strings alive); an open array's from its heap array.
     fn dpi_array_in(&mut self, a: &DpiArg, texts: &mut Vec<CString>) -> (Vec<u64>, usize) {
-        let (sz, ew) = (a.ty.size(a.w), 2 * nw(a.w));
+        let (sz, ew) = (a.csize(), 2 * nw(a.w));
         let words: Vec<u64> = if a.open {
             self.harr(a.slot).to_vec()
         } else {
@@ -237,7 +285,7 @@ impl Sim {
 
     /// The elements of array argument `a` back from C's layout in `b` (`count` of them).
     fn dpi_array_out(&mut self, a: &DpiArg, b: &[u64], count: usize) {
-        let (sz, ew) = (a.ty.size(a.w), 2 * nw(a.w));
+        let (sz, ew) = (a.csize(), 2 * nw(a.w));
         // SAFETY: a byte view of the buffer
         let bytes = unsafe { std::slice::from_raw_parts(b.as_ptr() as *const u8, b.len() * 8) };
         let mut v = vec![0u64; ew];
@@ -264,7 +312,7 @@ impl Sim {
                 _ if a.open => {
                     let (mut b, n) = self.dpi_array_in(a, &mut texts);
                     let data = b.as_mut_ptr() as *mut u8;
-                    let mut d = Box::new(dpi::OpenArray { data, size: a.ty.size(a.w), n, ty: a.ty, w: a.w });
+                    let mut d = Box::new(dpi::OpenArray { data, size: a.csize(), n, ty: a.ty, w: a.w });
                     let p = &mut *d as *mut dpi::OpenArray as u64;
                     (Held::Open(b, d), p)
                 }
@@ -425,8 +473,8 @@ impl Sim {
             if !a.inp {
                 continue;
             }
-            let sz = a.ty.size(a.w);
-            let bytes: Vec<u8> = if a.out || matches!(a.ty, CType::BitVec | CType::LogicVec) {
+            let sz = a.csize();
+            let bytes: Vec<u8> = if a.out || matches!(a.ty, CType::BitVec | CType::LogicVec | CType::Struct) {
                 // SAFETY: C passed a pointer to the value (H.7.6)
                 unsafe { std::slice::from_raw_parts(v as *const u8, sz) }.to_vec()
             } else {
@@ -445,6 +493,11 @@ impl Sim {
             self.unit_susp.insert(p, x);
         }
         if stop {
+            if !self.finished {
+                // (it waited inside a task it called: C's stack cannot wait, 35.6)
+                let _ = writeln!(self.out, "ERROR: exported {name} waited while called from foreign code: not supported");
+                self.finished = true;
+            }
             return 0;
         }
         // outputs and the result back to C
@@ -455,7 +508,7 @@ impl Sim {
             let n = 2 * nw(a.w);
             let w = self.mem[e.dsts[0] as usize..e.dsts[0] as usize + n].to_vec();
             let mut b = [0u8; 8];
-            let sz = a.ty.size(a.w);
+            let sz = a.csize();
             self.dpi_encode(a, &w, &mut b[..sz], &mut texts);
             r = u64::from_le_bytes(b);
             j = 1;
@@ -468,7 +521,7 @@ impl Sim {
             let at = e.dsts[j] as usize;
             j += 1;
             let w = self.mem[at..at + n].to_vec();
-            let sz = a.ty.size(a.w);
+            let sz = a.csize();
             // SAFETY: C passed a pointer to the output (H.7.6)
             let dst = unsafe { std::slice::from_raw_parts_mut(v as *mut u8, sz) };
             self.dpi_encode(a, &w, dst, &mut texts);

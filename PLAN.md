@@ -157,24 +157,30 @@ wait machinery must not assume static targets (A3).
     current scope (or the only one), stores the inputs into the unit's formals, runs it
     with `call_unit` in the importing process's place (its unit chain saved) and writes
     outputs and the result back. Strings given to C live until the outermost foreign call
-    returns. Test `subr/dpi_export_call.v`.
+    returns. Exported tasks without timing too (C gets 0: not disabled); one that waits
+    is an error, one that waits in a task it calls stops the simulation. The shim knows
+    a real result from the function's type as written, typedefs followed. Test
+    `subr/dpi_export_call.v`.
 
-    Leftovers: exported tasks (see below); unpacked array arguments of exports; the shim
-    knows a real result only from the function's type as written in the same item list (a
-    typedef of real returns garbage); an export's C prototype is not checked against an
-    import of the same C name; `svGetCallerInfo` gives 0 (no call site kept); open arrays
-    have the bounds [0:n-1] (the actual's own ranges are lost in the copy to the dynamic
-    array), one unpacked dimension (`int a[][]`), no open packed dimension (`bit [] a`);
-    the variadic `svGetArrElemPtr` .. `svPutLogicArrElem` read one index (x86-64 and
-    AArch64 Linux pass it where a fixed argument goes, not Apple AArch64);
-    `svGetArrElemPtr2`/`3` and friends are missing. Unpacked struct arguments (C structs
-    of the member layouts); more than 16 integer or 8 real arguments; enum arguments as
-    their base type (now by their resolved vector type); an import and an export of the
-    same C name with different signatures (35.5.4).
+    Unpacked struct arguments (also as array elements and in exports): a pointer to a C
+    struct of the members in their own C types, naturally aligned, nested structs inline
+    (`DpiArg::members`, `size`; `CType::Struct`, passed as an array of one). Test
+    `subr/dpi_struct.v`.
+
+    Leftovers: exported tasks that wait (see below); unpacked array arguments of exports;
+    struct members that are arrays, unions, class handles or vectors of several packed
+    dimensions; an export's C prototype is not checked against an import of the same C
+    name; `svGetCallerInfo` gives 0 (no call site kept); open arrays have the bounds
+    [0:n-1] (the actual's own ranges are lost in the copy to the dynamic array), one
+    unpacked dimension (`int a[][]`), no open packed dimension (`bit [] a`); the variadic
+    `svGetArrElemPtr` .. `svPutLogicArrElem` read one index (x86-64 and AArch64 Linux pass
+    it where a fixed argument goes, not Apple AArch64); `svGetArrElemPtr2`/`3` and friends
+    are missing. More than 16 integer or 8 real arguments; enum arguments as their base
+    type (now by their resolved vector type); an import and an export of the same C name
+    with different signatures (35.5.4).
 
     Level 3, the rest (weeks):
-    - Exported tasks (a module task is no unit today: it can be disabled by name), and
-      those that consume time, called from an imported task (35.6): the C stack
+    - Exported tasks that consume time, called from an imported task (35.6): the C stack
       must be suspended at the wait. Run each imported task call on its own stack (a
       coroutine crate such as corosensei, or a thread with hand-off) and park it like a
       waiting unit (`unit_susp`). Needs item 3 (real calls, dynamic waiters) first.
