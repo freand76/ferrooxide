@@ -17,6 +17,8 @@ enum Held {
     Logic(Vec<SvLogicVecVal>),
     /// a string: the `const char*` C writes back for an output or inout
     Str(Box<*const std::ffi::c_char>),
+    /// an unpacked array: its C elements (8-byte aligned)
+    Array(Vec<u64>),
 }
 
 impl Sim {
@@ -93,6 +95,83 @@ impl Sim {
         }
     }
 
+    /// Element `k` (in C's order) of array argument `a`, as an argument of its own.
+    fn dpi_elem(a: &DpiArg, k: usize) -> DpiArg {
+        let e = a.order.get(k).map_or(k, |&e| e as usize);
+        let slot = a.slot + (e * 2 * nw(a.w)) as u32;
+        DpiArg { slot, elems: 0, order: Vec::new(), ..*a }
+    }
+
+    /// Element `a` in C's layout into `dst` (`texts`: keeps the text of strings alive).
+    fn dpi_encode(&mut self, a: &DpiArg, dst: &mut [u8], texts: &mut Vec<CString>) {
+        match a.ty {
+            CType::BitVec => {
+                for (k, c) in self.dpi_chunks(a, false).into_iter().enumerate() {
+                    dst[4 * k..4 * k + 4].copy_from_slice(&c.to_le_bytes());
+                }
+            }
+            CType::LogicVec => {
+                let (x, y) = (self.dpi_chunks(a, false), self.dpi_chunks(a, true));
+                for (k, (v, u)) in x.into_iter().zip(y).enumerate() {
+                    dst[8 * k..8 * k + 4].copy_from_slice(&v.to_le_bytes());
+                    dst[8 * k + 4..8 * k + 8].copy_from_slice(&u.to_le_bytes());
+                }
+            }
+            CType::Str => {
+                let text = self.str_at(a.slot);
+                let end = text.iter().position(|&b| b == 0).unwrap_or(text.len());
+                let s = CString::new(&text[..end]).unwrap_or_default();
+                dst.copy_from_slice(&(s.as_ptr() as u64).to_le_bytes());
+                texts.push(s);
+            }
+            _ => {
+                let v = self.dpi_scalar(a).to_le_bytes();
+                let n = dst.len();
+                dst.copy_from_slice(&v[..n]);
+            }
+        }
+    }
+
+    /// Element `a` back from C's layout in `src`.
+    fn dpi_decode(&mut self, a: &DpiArg, src: &[u8]) {
+        match a.ty {
+            CType::BitVec => {
+                let c: Vec<u32> = src.chunks(4).map(|b| u32::from_le_bytes(b.try_into().unwrap())).collect();
+                self.dpi_set_chunks(a, &c, false);
+                self.dpi_set_chunks(a, &[], true);
+            }
+            CType::LogicVec => {
+                let (x, y): (Vec<u32>, Vec<u32>) = src
+                    .chunks(8)
+                    .map(|b| (u32::from_le_bytes(b[..4].try_into().unwrap()), u32::from_le_bytes(b[4..].try_into().unwrap())))
+                    .unzip();
+                self.dpi_set_chunks(a, &x, false);
+                self.dpi_set_chunks(a, &y, true);
+            }
+            CType::Str => {
+                let p = u64::from_le_bytes(src.try_into().unwrap()) as *const std::ffi::c_char;
+                let text = if p.is_null() {
+                    Vec::new()
+                } else {
+                    // SAFETY: C left a NUL-terminated string's address in the array
+                    unsafe { std::ffi::CStr::from_ptr(p) }.to_bytes().to_vec()
+                };
+                self.put_str(a.slot, &text);
+            }
+            _ => {
+                let mut b = [0u8; 8];
+                b[..src.len()].copy_from_slice(src);
+                let v = u64::from_le_bytes(b);
+                let v = match a.ty {
+                    CType::Bit => v & 1,
+                    CType::Logic => v & 3,
+                    _ => v,
+                };
+                self.dpi_set_scalar(a, v);
+            }
+        }
+    }
+
     /// Call an imported DPI-C subroutine.
     pub(super) fn dpi_call(&mut self, c: &DpiCall) {
         let mut held = Vec::with_capacity(c.args.len());
@@ -100,8 +179,21 @@ impl Sim {
         let mut texts = Vec::new();
         let (mut ints, mut floats) = (Vec::new(), Vec::new());
         for a in &c.args {
-            let float = matches!(a.ty, CType::Real | CType::ShortReal) && !a.out;
+            let float = matches!(a.ty, CType::Real | CType::ShortReal) && !a.out && a.elems == 0;
             let (h, v) = match a.ty {
+                _ if a.elems > 0 => {
+                    let sz = a.ty.size(a.w);
+                    let mut b = vec![0u64; (sz * a.elems as usize).div_ceil(8)];
+                    if a.inp {
+                        // SAFETY: a byte view of the buffer, which outlives it
+                        let bytes = unsafe { std::slice::from_raw_parts_mut(b.as_mut_ptr() as *mut u8, b.len() * 8) };
+                        for k in 0..a.elems as usize {
+                            self.dpi_encode(&Self::dpi_elem(a, k), &mut bytes[k * sz..(k + 1) * sz], &mut texts);
+                        }
+                    }
+                    let p = b.as_mut_ptr() as u64;
+                    (Held::Array(b), p)
+                }
                 CType::BitVec => {
                     let mut b = if a.inp { self.dpi_chunks(a, false) } else { vec![0; a.w.div_ceil(32) as usize] };
                     let p = b.as_mut_ptr() as u64;
@@ -150,13 +242,20 @@ impl Sim {
         // declares them (IEEE 1800-2017 H.7); the pointers point into `held`, alive here
         let r = unsafe { dpi::call_raw(c.addr, &ints, &floats, float_ret) };
         dpi::flush_c();
-        drop(texts);
         // outputs
         for (a, h) in c.args.iter().zip(&held) {
             if !a.out {
                 continue;
             }
             match h {
+                Held::Array(b) => {
+                    let sz = a.ty.size(a.w);
+                    // SAFETY: a byte view of the buffer
+                    let bytes = unsafe { std::slice::from_raw_parts(b.as_ptr() as *const u8, b.len() * 8) };
+                    for k in 0..a.elems as usize {
+                        self.dpi_decode(&Self::dpi_elem(a, k), &bytes[k * sz..(k + 1) * sz]);
+                    }
+                }
                 Held::Bits(b) => {
                     self.dpi_set_chunks(a, b, false);
                     self.dpi_set_chunks(a, &[], true);
@@ -187,6 +286,8 @@ impl Sim {
                 Held::None => {}
             }
         }
+        // (C may have left our strings in outputs: read before they go)
+        drop(texts);
         if let Some(a) = &c.ret {
             match a.ty {
                 CType::Str => {

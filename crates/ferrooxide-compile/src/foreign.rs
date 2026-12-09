@@ -31,7 +31,7 @@ impl<'a> Compiler<'a> {
             }
             None => None,
         };
-        let floats = args.iter().filter(|a| matches!(a.ty, CType::Real | CType::ShortReal) && !a.out).count();
+        let floats = args.iter().filter(|a| matches!(a.ty, CType::Real | CType::ShortReal) && !a.out && a.elems == 0).count();
         if floats > rt::dpi::FLOAT_REGS || args.len() - floats > rt::dpi::INT_REGS {
             return self.err(format!(
                 "imported {what} '{}' has more arguments than are supported ({} integer or pointer, {} real)",
@@ -60,16 +60,34 @@ impl<'a> Compiler<'a> {
             return self.err(format!("argument '{}' of an imported subroutine is not a variable", p.name));
         };
         let info = self.sig(s).clone();
-        if p.unpacked || info.depth > 0 {
-            return self.err(format!("an unpacked array argument of an imported subroutine ('{}') is not supported", p.name));
-        }
+        // a fixed-size unpacked array: a C array of its elements, the left index first
+        // (H.7.5, H.11)
+        let (elems, order) = if info.depth > 0 {
+            if info.sparse {
+                return self.err(format!("argument '{}' of an imported subroutine is too large", p.name));
+            }
+            let ident: Expr = ExprKind::Ident(p.name.clone()).into();
+            let Some((_, _, dims)) = self.array_dims(&ident, sid)? else {
+                return self.err(format!("an unpacked array argument of an imported subroutine ('{}') is not supported", p.name));
+            };
+            let mut order = vec![0u32];
+            for &(_, n, desc) in &dims {
+                order = order.into_iter().flat_map(|x| (0..n).map(move |k| x * n + if desc { n - 1 - k } else { k })).collect();
+            }
+            if order.iter().enumerate().all(|(k, &e)| k as u32 == e) {
+                order.clear();
+            }
+            (info.depth, order)
+        } else {
+            (0, Vec::new())
+        };
         let ty = match &p.ty.kind {
             TypeKind::Chandle => CType::Chandle,
             TypeKind::Real(RealKw::Shortreal) => CType::ShortReal,
             _ => {
                 let r = self.expr_dt(&p.ty, sid)?;
                 let pk = &r.packed;
-                if !r.unpacked.is_empty() || !r.heap.is_empty() {
+                if (elems == 0 && !r.unpacked.is_empty()) || !r.heap.is_empty() {
                     return self.err(format!("an unpacked or dynamic argument of an imported subroutine ('{}') is not supported", p.name));
                 }
                 match r.ty {
@@ -100,7 +118,7 @@ impl<'a> Compiler<'a> {
             Dir::Output => (false, true),
             _ => (true, true),
         };
-        // (packed vectors always go by pointer, H.7.6)
-        Ok(DpiArg { slot: info.slot, w: info.width, signed: info.signed, ty, out, inp })
+        // (packed vectors and arrays always go by pointer, H.7.5, H.7.6)
+        Ok(DpiArg { slot: info.slot, w: info.width, signed: info.signed, ty, out, inp, elems, order })
     }
 }

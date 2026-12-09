@@ -96,6 +96,25 @@ pub struct DpiArg {
     pub out: bool,
     /// its value goes in (input, inout)
     pub inp: bool,
+    /// a fixed-size unpacked array of this many elements (0: not an array), passed as a
+    /// pointer to a C array of them
+    pub elems: u32,
+    /// for an array: the stored element at each C index (empty: the same index)
+    pub order: Vec<u32>,
+}
+
+impl CType {
+    /// The bytes one element of this type takes in a C array (`w`: its width in bits).
+    pub fn size(self, w: u32) -> usize {
+        match self {
+            CType::Byte | CType::Bit | CType::Logic => 1,
+            CType::Short => 2,
+            CType::Int | CType::ShortReal => 4,
+            CType::Long | CType::Real | CType::Chandle | CType::Str => 8,
+            CType::BitVec => 4 * w.div_ceil(32) as usize,
+            CType::LogicVec => 8 * w.div_ceil(32) as usize,
+        }
+    }
 }
 
 /// A call of an imported DPI-C subroutine.

@@ -134,8 +134,11 @@ wait machinery must not assume static targets (A3).
     Tests: `subr/dpi_*.v` (C files beside them via `// args:`), `tests/dpi` (cli.rs,
     `-sv_lib`); parser snapshot `parse/dpi_import`.
 
-    Level 2 leftovers: unpacked array and unpacked struct arguments (C arrays/structs of
-    the element layouts); more than 16 integer or 8 real arguments; enum arguments as
+    Fixed-size unpacked array arguments: a pointer to a C array of the elements in the
+    layouts above, the left index first (H.7.5; `DpiArg::elems`, `order` for descending
+    ranges and several dimensions). Test `subr/dpi_array.v`.
+
+    Level 2 leftovers: unpacked struct arguments (C structs of the member layouts); more than 16 integer or 8 real arguments; enum arguments as
     their base type (now by their resolved vector type); an import and an export of the
     same C name with different signatures (35.5.4); an export naming a subroutine not
     declared in its scope (35.7); `svGetNameFromScope`/`svGetScopeFromName`.
@@ -285,8 +288,7 @@ Data / testbench:
   module items: no automatic variables, not in classes or packages); without one outside
   an assertion (not inferred from the procedure). `$inferred_clock`/`$inferred_disable`
   defaults of property arguments.
-- DPI-C calls (declarations only; calling an import ends the simulation, see Next item
-  10); compound assignment in an expression to a target with side effects.
+- DPI-C: see Next item 10 (leftovers of levels 2 and 3); compound assignment in an expression to a target with side effects.
 - Streaming: fixed-size unpacked arrays, assoc arrays, queues/darrays of real/string/handle
   as items; `with` after the first queue/darray of a target.
 - Tagged unions: `unique case matches`, `unique/priority if` with pattern, patterns in case

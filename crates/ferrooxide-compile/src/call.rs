@@ -46,10 +46,23 @@ impl<'a> Compiler<'a> {
                 }
                 continue;
             }
-            if dl.dims.len() > 1 {
-                return self.err(format!("'{}': a multi-dimensional array in a subroutine is not supported", dl.name));
-            }
-            let (depth, lo, desc) = if let Some((a, b)) = dl.dims.first() {
+            // (a multi-dimensional array is stored flat, row-major, as in a module)
+            let mut md: Option<Vec<UnpackedDim>> = None;
+            let (depth, lo, desc) = if dl.dims.len() > 1 {
+                let mut dims = Vec::new();
+                let mut total: u64 = 1;
+                for (x, y) in &dl.dims {
+                    let (a, b) = (self.const_int(x, fs)?, self.const_int(y, fs)?);
+                    let n = ((a - b).abs() + 1) as u32;
+                    total *= n as u64;
+                    dims.push((a.min(b), n, a > b));
+                }
+                if total > u32::MAX as u64 {
+                    return self.err(format!("array '{}' is too large", dl.name));
+                }
+                md = Some(dims);
+                (total as u32, 0, false)
+            } else if let Some((a, b)) = dl.dims.first() {
                 let (a, b) = (self.const_int(a, fs)?, self.const_int(b, fs)?);
                 (((a - b).abs() + 1) as u32, a.min(b), a > b)
             } else {
@@ -61,6 +74,10 @@ impl<'a> Compiler<'a> {
             }
             if desc {
                 self.sigs.desc_arrays.insert(sg);
+            }
+            if let Some(d) = md {
+                self.sigs.md_dims.insert(sg, d);
+                self.scopes[fs].syms.insert(format!("$flat:{}", dl.name), Sym::Sig(sg));
             }
             if let Some(d) = &pk {
                 self.sigs.packed_dims.insert(sg, d.clone());
@@ -950,9 +967,14 @@ impl<'a> Compiler<'a> {
                 Self::shape_str(&rshape, rw)
             ));
         }
+        // (by the element type: reals, strings and handles are not vectors)
+        let ty = self.sig_type(ps);
         for (l, r) in li.into_iter().zip(ri) {
             let (src, ss, dst, ds) = if into { (r, sid, l, fscope) } else { (l, fscope, r, sid) };
-            let v = self.expr(&src, ss, w, false)?;
+            let v = match ty {
+                Type::Vec { .. } => self.expr(&src, ss, w, false)?,
+                _ => self.value_for(&src, ss, w, ty, None)?,
+            };
             self.store_value(&stmt::Lhs::Expr(&dst, ds), v, w, rt::StoreMode::Blocking)?;
         }
         Ok(())
