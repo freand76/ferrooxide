@@ -273,6 +273,7 @@ fn prop_clocked(p: &Property) -> bool {
         Property::Not(a) => prop_clocked(a),
         Property::And(x, y) | Property::Or(x, y) => prop_clocked(x) || prop_clocked(y),
         Property::If(_, x, y) => prop_clocked(x) || y.as_deref().is_some_and(prop_clocked),
+        Property::Clocked(..) => true,
     }
 }
 
@@ -323,9 +324,6 @@ impl<'a> Compiler<'a> {
         // (several clocks: the assertion steps at each tick of any of them)
         let multi = prop_clocked(&a.prop);
         if multi {
-            if !matches!(a.prop, Property::Seq(_)) {
-                return self.unsupported("a property with several clocks (only a sequence)");
-            }
             if future {
                 return self.unsupported("$future_gclk in a multiclocked sequence");
             }
@@ -333,7 +331,7 @@ impl<'a> Compiler<'a> {
         }
         let top = self.prop_def(&a.prop, &mut b, sid)?;
         if multi && !b.pasts.is_empty() {
-            return self.unsupported("sampled value functions in a multiclocked sequence");
+            return self.unsupported("sampled value functions in a multiclocked property");
         }
         debug_assert_eq!(top as usize, b.def.props.len() - 1);
         b.def.cover = a.kind == AssertKind::Cover;
@@ -559,8 +557,18 @@ impl<'a> Compiler<'a> {
         err.map_or(Ok(()), Err)
     }
 
-    /// Property `p` as `PropDef`s; returns the index of its top.
+    /// Property `p` as `PropDef`s; returns the index of its top. Under several clocks the
+    /// clock flows from left to right into what follows (an implication's consequent), but
+    /// not out of `p` (16.13.3: not out of an operand of `and`, `or`, `not`).
     fn prop_def(&mut self, p: &Property, b: &mut Build, sid: usize) -> R<u32> {
+        let saved = b.cur;
+        let r = self.prop_def_here(p, b, sid);
+        b.cur = saved;
+        r
+    }
+
+    /// (`prop_def`, the clock flowing out of `p`)
+    fn prop_def_here(&mut self, p: &Property, b: &mut Build, sid: usize) -> R<u32> {
         let d = match p {
             Property::Seq(s) => {
                 let f = self.seq_frag(s, b, sid)?.prune();
@@ -579,6 +587,23 @@ impl<'a> Compiler<'a> {
                 }
                 let ante = self.add_nfa(f, b)?;
                 PropDef::Implies { ante, next: *next, cons: self.prop_def(cons, b, sid)? }
+            }
+            Property::Clocked(ev, x) => {
+                b.cur = Some(self.clock_leaf(ev, b, sid)?);
+                return self.prop_def_here(x, b, sid);
+            }
+            // several clocks: the condition waits for a tick of its clock, as the antecedents
+            // of `(c |-> x) and (!c |-> y)` do (16.12.8)
+            Property::If(c, x, y) if !b.clocks.is_empty() => {
+                // (else: `c` not known true, x and z included)
+                let known = ExprKind::Binary(BinOp::CaseEq, Box::new(ExprKind::Unary(UnOp::RedOr, Box::new(c.clone())).into()), Box::new(bit_expr("1")));
+                let not_c = Expr::new(ExprKind::Unary(UnOp::LNot, Box::new(Expr::new(known, c.line))), c.line);
+                let yes = Property::Implies { ante: Sequence::Bool(c.clone()), next: false, cons: x.clone() };
+                let p = match y {
+                    Some(y) => Property::And(Box::new(yes), Box::new(Property::Implies { ante: Sequence::Bool(not_c), next: false, cons: y.clone() })),
+                    None => yes,
+                };
+                return self.prop_def_here(&p, b, sid);
             }
             Property::If(c, x, y) => {
                 let c = self.leaf(c, b, sid)?;

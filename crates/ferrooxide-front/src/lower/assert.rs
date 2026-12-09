@@ -643,8 +643,8 @@ impl Lower {
                 }
                 match self.sva_ref(e)? {
                     Some((d, env)) => self.sva_expand(&d, env, |l, body| match body {
-                        t::Prop::Clocked(ev, inner) if l.same_clock(ev, loc)? => l.sva_prop(inner),
-                        t::Prop::Clocked(..) | t::Prop::DisableIff(..) => l.unsupported(loc, "a clock or `disable iff` inside a property"),
+                        t::Prop::Clocked(ev, inner) => l.clocked_prop(ev, inner, loc),
+                        t::Prop::DisableIff(..) => l.unsupported(loc, "`disable iff` inside a property"),
                         _ => l.sva_prop(body),
                     })?,
                     None => Property::Seq(Sequence::Bool(self.expr(e)?)),
@@ -702,7 +702,7 @@ impl Lower {
             t::Prop::Unary(..) => return self.unsupported(loc, "this property operator (`nexttime`, `always`, `eventually`)"),
             t::Prop::Case(..) => return self.unsupported(loc, "a `case` property"),
             t::Prop::Abort(..) => return self.unsupported(loc, "an abort property (`accept_on`, `reject_on`)"),
-            t::Prop::Clocked(..) => return self.unsupported(loc, "a clock inside a property"),
+            t::Prop::Clocked(ev, inner) => return self.clocked_prop(ev, inner, loc),
             t::Prop::DisableIff(..) => return self.unsupported(loc, "`disable iff` inside a property"),
             t::Prop::Delay(..) | t::Prop::Repeat(..) | t::Prop::FirstMatch(..) | t::Prop::MatchItems(..) => unreachable!("sequences"),
         })
@@ -793,6 +793,19 @@ impl Lower {
         let r = self.sva_seq(inner);
         self.sva.clock_key = saved;
         Ok(Sequence::Clocked(ev, Box::new(r?)))
+    }
+
+    /// `@(ev) p` inside a property: `p` itself under the clock around it, else a property
+    /// of its own clock (16.13.2).
+    fn clocked_prop(&mut self, ev: &t::EventCtl, inner: &t::Prop, loc: t::Loc) -> Result<Property> {
+        if self.same_clock(ev, loc)? {
+            return self.sva_prop(inner);
+        }
+        let ev = self.event_ctl(ev, loc)?;
+        let saved = self.sva.clock_key.replace(crate::dump::event_ctl(&ev));
+        let r = self.sva_prop(inner);
+        self.sva.clock_key = saved;
+        Ok(Property::Clocked(ev, Box::new(r?)))
     }
 
     /// A cycle count or range (`##[a:b]`, `[*a:$]`).

@@ -93,7 +93,7 @@ Verilog-2005 plus common SystemVerilog:
   and strings), `unique`/`priority`, assignment patterns with type keys and replication
 - concurrent assertions: `assert`/`assume`/`cover property`, `cover sequence`, sequence
   and property operators, named sequences and properties with arguments, default clocking,
-  multiclocked sequences, `disable iff`, `$past`/`$rose`/`$fell`/`$stable`/`$changed`/
+  multiclocked sequences and properties, `disable iff`, `$past`/`$rose`/`$fell`/`$stable`/`$changed`/
   `$sampled`; deferred assertions (`assert #0`, `assert final`); elaboration system tasks; streaming
   concatenations (`{<<8{a, b}}`, also as assignment targets)
 

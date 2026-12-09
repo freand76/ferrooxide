@@ -958,6 +958,9 @@ pub enum Property {
     },
     /// `if (e) p [else q]`
     If(Expr, Box<Property>, Option<Box<Property>>),
+    /// `@(ev) p`: `p` on the ticks of another clock than the one around it (a multiclocked
+    /// property, IEEE 1800-2017 16.13.2)
+    Clocked(EventCtl, Box<Property>),
 }
 
 /// A number of clock ticks `[lo:hi]` (`##`, repetitions): `hi` None is `lo` alone; `$` is

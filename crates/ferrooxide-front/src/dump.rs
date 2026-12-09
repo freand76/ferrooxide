@@ -443,6 +443,7 @@ fn property(p: &Property) -> String {
             Some(b) => format!("(if ({}) {} else {})", expr(c), property(a), property(b)),
             None => format!("(if ({}) {})", expr(c), property(a)),
         },
+        Property::Clocked(ev, a) => format!("(@({}) {})", event_ctl(ev), property(a)),
     }
 }
 

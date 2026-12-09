@@ -30,9 +30,11 @@ Keep UVM possible: class features per specialization and for classes declared la
 wait machinery must not assume static targets (A3).
 
 1. **sv-tests by tests won**:
-   - assertions: several clocks in a property (multiclocked sequences are done:
-     `lower/assert.rs` `clocked_seq`, `assert.rs` `wait_on_clocks`); local variables
-     beyond fixed distances (needs an engine with attempt threads).
+   - assertions: local variables beyond fixed distances (needs an engine with attempt
+     threads). Multiclocked sequences and properties are done (`lower/assert.rs`
+     `clocked_seq`/`clocked_prop`, `assert.rs` `wait_on_clocks`, the clock flowing in
+     `prop_def`); left: several leading clocks without an outer one, sampled value
+     functions under several clocks.
    - `ref` of waiting tasks (needs item 3).
    - checkers, `extern [forkjoin]` tasks of interfaces and `task port.t()` (all parsed, not
      elaborated).
@@ -309,8 +311,10 @@ Data / testbench:
   other than in call arguments; match items, `first_match`,
   `nexttime`/`always`/`eventually`/`accept_on` & co., `until` of
   non-boolean operands, `s_until`, `#-#`/`#=#`, `case` properties,
-  strong sequences, several clocks in a property (only multiclocked sequences, joined
-  by `##1`, without sampled value functions), `.triggered`/`.matched` of sequences;
+  strong sequences, several clocks: joined by `##1` only, not inside repetitions or
+  operands of sequence `and`/`or`/`intersect`/`throughout`/`within`, without sampled
+  value functions or `$future_gclk`, no property with several leading clocks and no
+  outer clock (`(@(a) p) and (@(b) q)`), `.triggered`/`.matched` of sequences;
   `expect` run by two processes at once (they share its state); a
   deferred assertion run several times per activation reports the last; global clocking
   only the module's own block, `_gclk` functions only in assertions clocked by it; future
