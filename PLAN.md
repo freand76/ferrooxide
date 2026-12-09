@@ -36,8 +36,10 @@ wait machinery must not assume static targets (A3).
      `prop_def`); left: several leading clocks without an outer one, sampled value
      functions under several clocks.
    - `ref` of waiting tasks (needs item 3).
-   - checkers, `extern [forkjoin]` tasks of interfaces and `task port.t()` (all parsed, not
-     elaborated).
+   - `extern [forkjoin]` tasks of interfaces and `task port.t()` (parsed, not elaborated).
+     Checkers are done: an instance is the body expanded as a named generate block,
+     formals bound to actuals as for named sequences (`lower/checker.rs`, checker frames
+     in `Sva::env`).
    - covergroups: done as a class per covergroup (`lower/cover.rs`; leftovers under
      "Unsupported (known)").
    - DPI beyond declarations: see item 10.
@@ -216,6 +218,11 @@ wait machinery must not assume static targets (A3).
 Keep current as features stop short.
 
 Data / testbench:
+- Checkers: `rand` free variables (not parsed), output arguments, parameters, arrays of
+  instances, instances in procedures, checkers declared in modules or packages; typed
+  formals are not cast to their types; a checker variable hides an actual's name of the
+  instance's scope; names in the body resolve in the instance's scope (not the checker
+  declaration's).
 - Covergroups (`lower/cover.rs`): `ref` arguments, transition bins, cross bins
   (`binsof`/`intersect`, `ignore_bins` of a cross), bins from set expressions or with
   `with` filters, arrays of wildcard bins, `$` bounds in bin arrays, `default sequence`,

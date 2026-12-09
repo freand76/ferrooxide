@@ -10,6 +10,7 @@
 //! it fails with "... is not supported" at its line.
 
 mod assert;
+mod checker;
 mod class;
 mod constraint;
 mod cover;
@@ -63,6 +64,8 @@ pub(crate) struct Lower {
     /// the `bind` directives (IEEE 1800-2017 23.11): (target module, its instance, the
     /// file and location of the directive), added to the modules when all files are lowered
     binds: Vec<(String, Item, String, t::Loc)>,
+    /// the checkers of all files, by name (`checker.rs`)
+    checkers: HashMap<String, Rc<t::ModuleDecl>>,
     /// the `let` declarations of the packages, by package (their bodies with the package's
     /// names qualified)
     pub(crate) pkg_lets: HashMap<String, HashMap<String, Rc<t::LetDecl>>>,
@@ -167,6 +170,7 @@ struct PkgCtx {
 /// Lower the parsed files (one compilation unit unless `separate_units`).
 pub fn lower_files(files: &[t::SourceFile], opts: &Options) -> Result<Vec<Module>> {
     let mut l = Lower::new();
+    l.collect_checkers(files);
     let mut modules = Vec::new();
     // the built-in package `std`, imported (`import std::*`) into every compilation unit
     let (std, files) = match files.split_first() {
@@ -241,6 +245,7 @@ impl Lower {
             early: HashSet::new(),
             new_typedefs: Vec::new(),
             binds: Vec::new(),
+            checkers: HashMap::new(),
             pkg_lets: HashMap::new(),
             unit_lets: HashMap::new(),
             let_imports: Vec::new(),
@@ -342,7 +347,8 @@ impl Lower {
                     t::ModuleKind::Module | t::ModuleKind::Macromodule | t::ModuleKind::Interface | t::ModuleKind::Program => {
                         mods.push(self.module(m, false)?)
                     }
-                    t::ModuleKind::Checker => return self.unsupported(m.loc, "a checker"),
+                    // (expanded where instantiated, `checker.rs`)
+                    t::ModuleKind::Checker => {}
                 },
                 t::Description::Udp(u) => mods.push(self.primitive(u)?),
                 t::Description::Package(p) => self.package(p)?,

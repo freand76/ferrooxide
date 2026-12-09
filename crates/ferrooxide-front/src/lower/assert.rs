@@ -28,6 +28,22 @@ pub(crate) struct SvaDecl {
     loc: t::Loc,
 }
 
+/// The declarations of the assertion context that a checker's body may change.
+pub(crate) struct SvaScope {
+    /// named sequences and properties
+    decls: HashMap<String, Rc<SvaDecl>>,
+    /// clocking blocks by name
+    clockings: HashMap<String, t::EventCtl>,
+    /// the clock of `default clocking`
+    default_clock: Option<t::EventCtl>,
+    /// the clocking block `default clocking name;` names
+    default_name: Option<String>,
+    /// the condition of `default disable iff`
+    default_disable: Option<t::Expr>,
+    /// `let` declarations
+    lets: HashMap<String, Rc<t::LetDecl>>,
+}
+
 /// The assertion context of a module.
 #[derive(Default)]
 pub(crate) struct Sva {
@@ -48,6 +64,12 @@ pub(crate) struct Sva {
     /// the named sequences and properties being expanded, innermost last: their formal
     /// arguments and the actual ones
     pub(crate) env: Vec<HashMap<String, t::Expr>>,
+    /// the frames of `env` that bind the formal arguments of checker instances being
+    /// expanded: visible also from the frames above them (the checker's own named sequences,
+    /// properties and lets)
+    pub(crate) checker_frames: Vec<usize>,
+    /// the frames `sva_caller` keeps: those below the one `sva_actual` found its name in
+    caller: std::cell::Cell<usize>,
     /// `let` declarations
     pub(crate) lets: HashMap<String, Rc<t::LetDecl>>,
     /// the items that event controls on sequences need (`seq_event`), for the module's
@@ -478,7 +500,7 @@ impl Lower {
 
     /// The actual arguments of formal arguments `ports` of `name` (a named sequence or
     /// property, a `let`) from the arguments of a use: positional, named, defaults.
-    fn bind_formals(&mut self, ports: &[t::TfPort], args: &[t::Arg], name: &str, loc: t::Loc) -> Result<HashMap<String, t::Expr>> {
+    pub(crate) fn bind_formals(&mut self, ports: &[t::TfPort], args: &[t::Arg], name: &str, loc: t::Loc) -> Result<HashMap<String, t::Expr>> {
         let mut env = HashMap::new();
         for (k, a) in args.iter().enumerate() {
             let (port, actual) = match a {
@@ -574,18 +596,74 @@ impl Lower {
     }
 
     /// `f` where the actual arguments of the innermost expansion were written.
+    /// (After `sva_actual`: where the actual it returned was written.)
     pub(crate) fn sva_caller<X>(&mut self, f: impl FnOnce(&mut Self) -> Result<X>) -> Result<X> {
-        let top = self.sva.env.pop();
+        let cut = self.sva.caller.get().min(self.sva.env.len().saturating_sub(1));
+        let top = self.sva.env.split_off(cut);
         let r = f(self);
-        if let Some(t) = top {
-            self.sva.env.push(t);
-        }
+        self.sva.env.extend(top);
         r
     }
 
-    /// The actual argument for formal argument `n` of the innermost expansion.
+    /// The actual argument for formal argument `n` of the innermost expansion, else of the
+    /// innermost checker instance being expanded.
     pub(crate) fn sva_actual(&self, n: &str) -> Option<t::Expr> {
-        self.sva.env.last()?.get(n).cloned()
+        let env = &self.sva.env;
+        if let Some(a) = env.last()?.get(n) {
+            self.sva.caller.set(env.len() - 1);
+            return Some(a.clone());
+        }
+        let &k = self.sva.checker_frames.iter().rev().find(|&&k| k < env.len())?;
+        let a = env[k].get(n)?;
+        self.sva.caller.set(k);
+        Some(a.clone())
+    }
+
+    /// The declarations a checker's body may change (named sequences and properties,
+    /// clocking, `default disable iff`, `let`): saved before it is expanded.
+    pub(crate) fn sva_scope(&self) -> SvaScope {
+        let s = &self.sva;
+        SvaScope {
+            decls: s.decls.clone(),
+            clockings: s.clockings.clone(),
+            default_clock: s.default_clock.clone(),
+            default_name: s.default_name.clone(),
+            default_disable: s.default_disable.clone(),
+            lets: s.lets.clone(),
+        }
+    }
+
+    /// None of the declarations `sva_scope` saves (a checker's body, declared outside the
+    /// module, sees none of the module's).
+    pub(crate) fn clear_sva_scope(&mut self) {
+        let s = &mut self.sva;
+        s.decls.clear();
+        s.clockings.clear();
+        s.default_clock = None;
+        s.default_name = None;
+        s.default_disable = None;
+        s.lets.clear();
+    }
+
+    /// Restore the declarations `sva_scope` saved.
+    pub(crate) fn set_sva_scope(&mut self, x: SvaScope) {
+        let s = &mut self.sva;
+        s.decls = x.decls;
+        s.clockings = x.clockings;
+        s.default_clock = x.default_clock;
+        s.default_name = x.default_name;
+        s.default_disable = x.default_disable;
+        s.lets = x.lets;
+    }
+
+    /// The event of `default clocking` (`$inferred_clock`, IEEE 1800-2017 16.14.7).
+    pub(crate) fn default_clock(&self) -> Option<t::EventCtl> {
+        self.sva.default_clock.clone()
+    }
+
+    /// The condition of `default disable iff` (`$inferred_disable`).
+    pub(crate) fn default_disable(&self) -> Option<t::Expr> {
+        self.sva.default_disable.clone()
     }
 
     /// Whether `p` is a sequence (else a property).

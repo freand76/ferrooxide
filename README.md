@@ -94,7 +94,7 @@ Verilog-2005 plus common SystemVerilog:
 - concurrent assertions: `assert`/`assume`/`cover property`, `cover sequence`, sequence
   and property operators, named sequences and properties with arguments, default clocking,
   multiclocked sequences and properties, `disable iff`, `$past`/`$rose`/`$fell`/`$stable`/`$changed`/
-  `$sampled`; deferred assertions (`assert #0`, `assert final`); elaboration system tasks; streaming
+  `$sampled`; checkers; deferred assertions (`assert #0`, `assert final`); elaboration system tasks; streaming
   concatenations (`{<<8{a, b}}`, also as assignment targets)
 
 Not yet: interface classes, tagged unions, `randsequence`, clocking blocks with clocking

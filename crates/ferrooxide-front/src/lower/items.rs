@@ -355,7 +355,11 @@ impl Lower {
                     items.push(Item::Gate { kind: kind.clone(), inst_name, dims, terms, strength, delay: delay.clone(), line: gi.loc });
                 }
             }
-            t::Item::Instances(i) => items.push(self.instances(i)?),
+            t::Item::Instances(i) => {
+                if !self.checker_instances(i, items)? {
+                    items.push(self.instances(i)?);
+                }
+            }
             // (a deferred assertion outside a procedure is in an always_comb of its own,
             // IEEE 1800-2017 16.4.3)
             t::Item::Assertion(a) if matches!(a.body, t::AssertBody::Immediate { deferred: Some(_), .. }) => {

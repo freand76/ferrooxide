@@ -791,13 +791,21 @@ impl Lower {
                 }
             }
             // `@clk` of a formal argument whose actual is an event (`posedge c`, IEEE 1800-2017
-            // 16.8.2): that event, of the instance's context
+            // 16.8.2): that event, of the instance's context; whose actual is a name (perhaps a
+            // formal argument there, of a checker passing its own on): `@name` there
             t::EventCtl::List(items)
-                if matches!(items.as_slice(), [it] if it.edge.is_none() && it.iff.is_none() && matches!(&it.expr.kind, t::ExprKind::Ident(n) if matches!(self.sva_actual(n), Some(t::Expr { kind: t::ExprKind::EventArg(_), .. })))) =>
+                if matches!(items.as_slice(), [it] if it.edge.is_none() && it.iff.is_none() && matches!(&it.expr.kind, t::ExprKind::Ident(n) if matches!(self.sva_actual(n), Some(t::Expr { kind: t::ExprKind::EventArg(_) | t::ExprKind::Ident(_), .. })))) =>
             {
                 let t::ExprKind::Ident(n) = &items[0].expr.kind else { unreachable!("matched") };
-                let Some(t::Expr { kind: t::ExprKind::EventArg(a), .. }) = self.sva_actual(n) else { unreachable!("matched") };
-                self.sva_caller(|l| l.event_ctl_iff(&a, loc))
+                match self.sva_actual(n) {
+                    Some(t::Expr { kind: t::ExprKind::EventArg(a), .. }) => self.sva_caller(|l| l.event_ctl_iff(&a, loc)),
+                    Some(a) => {
+                        let mut it = items[0].clone();
+                        it.expr = a;
+                        self.sva_caller(|l| l.event_ctl_iff(&t::EventCtl::List(vec![it]), loc))
+                    }
+                    None => unreachable!("matched"),
+                }
             }
             t::EventCtl::List(items) => {
                 let mut v = Vec::new();
