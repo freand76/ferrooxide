@@ -919,6 +919,10 @@ pub struct ConcAssert {
     /// an assertion in a procedure (IEEE 1800-2017 16.14.6, `start` set where the procedure
     /// reaches it): its ticks are in the Reactive region, after the procedure has run
     pub procedural: bool,
+    /// the hidden variables of the local variables of its sequences and properties (each
+    /// thread of an attempt has its own values, IEEE 1800-2017 16.10), declared as module
+    /// items
+    pub locals: Vec<String>,
     /// where it is in the source
     pub line: Loc,
 }
@@ -961,6 +965,9 @@ pub enum Property {
     /// `@(ev) p`: `p` on the ticks of another clock than the one around it (a multiclocked
     /// property, IEEE 1800-2017 16.13.2)
     Clocked(EventCtl, Box<Property>),
+    /// `p` after its local variables (`ConcAssert::locals`) get their initial values,
+    /// evaluated at its first tick (IEEE 1800-2017 16.10)
+    Init(Vec<(String, Expr)>, Box<Property>),
 }
 
 /// A number of clock ticks `[lo:hi]` (`##`, repetitions): `hi` None is `lo` alone; `$` is
@@ -1001,6 +1008,22 @@ pub enum Sequence {
     /// `@(ev) s`: `s` on the ticks of another clock than the one around it (a multiclocked
     /// sequence, IEEE 1800-2017 16.13.1)
     Clocked(EventCtl, Box<Sequence>),
+    /// `(s, v = e, f(x))`: at each match of `s`, its match items in order (IEEE 1800-2017
+    /// 16.10, 16.11)
+    Match(Box<Sequence>, Vec<SeqItem>),
+    /// `s` after its local variables (`ConcAssert::locals`) get their initial values,
+    /// evaluated at its first tick (IEEE 1800-2017 16.10)
+    Init(Vec<(String, Expr)>, Box<Sequence>),
+}
+
+/// A match item of a sequence.
+#[derive(Debug, Clone)]
+pub enum SeqItem {
+    /// local variable `.0` (`ConcAssert::locals`) gets the value (cast to its type)
+    Assign(String, Expr),
+    /// a subroutine call, run in the Reactive region of the match's time step with the
+    /// arguments' values at the match
+    Call(Box<Stmt>),
 }
 
 /// A class declaration. Inside its methods, the class's properties and methods (also

@@ -29,68 +29,39 @@
 Keep UVM possible: class features per specialization and for classes declared later;
 wait machinery must not assume static targets (A3).
 
-1. **sv-tests by tests won**:
-   - assertions: local variables beyond fixed distances (needs an engine with attempt
-     threads). Multiclocked sequences and properties are done (`lower/assert.rs`
-     `clocked_seq`/`clocked_prop`, `assert.rs` `wait_on_clocks`, the clock flowing in
-     `prop_def`); left: several leading clocks without an outer one, sampled value
-     functions under several clocks.
-   - `ref` of waiting tasks (needs item 3).
-   - Done: `extern [forkjoin]` subroutines of interfaces with `task port.t()` bodies
-     (`Stmt::Exported`, `call.rs` `exported_call`: the bodies found by the port's instance
-     at the call; several only for `forkjoin`, run as a fork). Checkers are done: an instance is the body expanded as a named generate block,
-     formals bound to actuals as for named sequences (`lower/checker.rs`, checker frames
-     in `Sva::env`).
-   - covergroups: done as a class per covergroup (`lower/cover.rs`; leftovers under
-     "Unsupported (known)").
-   - DPI beyond declarations: see item 10.
-2. **Known bugs**: none listed. (The check of uncalled subroutines inlines methods, units
-   being off there; it stops quietly past `CHECK_BUDGET` instructions per subroutine, so
-   an error deep in a huge uncalled body may go unreported.)
-3. **A3 real calls, dynamic waiters** (gate for UVM). First, file splits (pure moves, one
-   commit each, suite + clippy): `rt/vm.rs` -> `vm/`, read sets -> `readset.rs`, functions
-   & tasks -> `call.rs` done; real numbers -> `real.rs` when that code changes.
-
-   Design note (review of calls, units and waiters, 2026-12-05):
-   - Calls today, three kinds: inlined per call site (static variables: one instance per
-     declaring scope; automatics re-initialized per call); deeper than `SUB_DEPTH` a process
-     subroutine (`CallSub`, temporaries saved); methods, recursion and deep calls of eligible
-     bodies a shared unit (code once, one fixed frame in memory, swapped per activation,
-     interpreted; a waiting call keeps its chain in `unit_susp`). Module tasks are never
-     units (disable by name).
-   - Waiters: static fan-out (signal -> process, ctl, edge; a process wakes when its `wait`
-     equals the ctl); dynamic lists beside it: `unit_waiters` per ctl (triggers still fixed
-     signals), event-object waiters (`Arm`), `awaiters`, suspended processes. A wait on a
-     run-time target (`vif.clk`) needs a per-signal dynamic list filled at the wait.
-   - `ref`, in steps: (a) inlined call, actual a whole variable: bind the formal's name to
-     the actual's signal while the body compiles (no copy); (b) a select with a run-time
-     index: a new symbol kind, base signal + index frozen at the call; (c) heap actuals
-     (queue/array elements, properties): a run-time reference (handle, index) with load and
-     store instructions; 7.10.3 needs elements to outlive their removal (queue storage);
-     (d) units compile the body once, so every `ref` formal there is (c)-style. Copy
-     in/out stays for what a step does not cover, with today's rejections.
-   Then: `ref` (a), (b) with struct members, (c) for queue/darray variables, (d) for
-   formals of plain bits types done (not yet assoc. elements, properties, members of heap
-   elements; in units: `@*` or nonblocking writes through the formal, other formal types,
-   process subroutines), recursion from `join_any/none` with shared variables, waits on
-   run-time targets (`vif.clk`), VPI callbacks, MCP conditional breakpoints, branches of
-   `join_any/none` forks in inlined automatic calls (each call an activation whose frame
-   they keep: `PState::call_autos`; a branch shares it in place until the next activation's
-   `Evict`). Left: module tasks shared between processes (and disabling a call by name);
-   virtual calls and `randomize()` via per-class tables (removes "used after a virtual
-   call" for specializations, and the second elaboration a parameterized class used late
-   costs: `late_used_classes`); unpacked array outputs of recursive or deeply nested calls (results
-   are done: one value of all words through `RetSub`, `result_array_var`; methods with array
-   results or outputs are inlined, never units); the per-signal dynamic waiter
-   list beside the static fan-out (`Sim::dyn_waiters`, filled by `Instr::WatchRef`) is
-   used for unit refs only: also for other run-time targets; units to fast ops/JIT when
-   hot; then decide on a precompiled UVM library.
+1. **Assertion engine** (`rt/assert.rs`: threads with frames of local variables; the
+   compiled loop `Begin`/`Run`/`Next`/`Feed` evaluates the frames a step asks for, the
+   step is retried until none is missing; same-tick reads of assigned locals substituted
+   at build time, `subst_edge`). Next: `first_match`, `.triggered`/`.matched`,
+   `nexttime`/`always`/`eventually`, strong sequences and `s_until`,
+   `accept_on`/`reject_on`, `#-#`/`#=#`, `case` properties, procedural assertions
+   (several attempts per tick, frozen automatic variables), `local input` formals,
+   several leading clocks without an outer one, sampled value functions under several
+   clocks.
+2. **Known bugs**: none listed. (The check of uncalled subroutines stops quietly past
+   `CHECK_BUDGET` instructions per subroutine, so an error deep in a huge uncalled body
+   may go unreported.)
+3. **A3 real calls, dynamic waiters** (gate for UVM). Calls are inlined per call site,
+   process subroutines deeper than `SUB_DEPTH` (`CallSub`), or shared units (methods,
+   recursion, deep eligible calls: code once, frame swapped per activation, interpreted;
+   module tasks never). Waiters: static fan-out plus dynamic lists (`unit_waiters`,
+   `Arm`, `awaiters`, `Sim::dyn_waiters` via `Instr::WatchRef`). `ref` steps: (a) whole
+   variables, (b) selects frozen at the call, (c) heap actuals as run-time references,
+   (d) units: every `ref` (c)-style; (a), (b), (c) for queue/darray variables and (d) for
+   plain bits types are done. Left:
+   - `ref` of assoc elements, properties, members of heap elements; in units: `@*` or
+     nonblocking writes through the formal, other formal types, process subroutines;
+     `ref` of waiting tasks;
+   - module tasks shared between processes (and disabling a call by name);
+   - virtual calls and `randomize()` via per-class tables (removes "used after a
+     virtual call" and the second elaboration of late classes, `late_used_classes`);
+   - unpacked array outputs of recursive or deeply nested calls;
+   - dynamic waiters for all run-time targets (`vif.clk`), not only unit refs;
+   - units to fast ops/JIT when hot; then decide on a precompiled UVM library.
+   File split left: real numbers -> `real.rs` when that code changes.
 4. **UVM** (168 sv-tests, `-DUVM_NO_DPI`; reproduce with the command `tests/svtests.py`
-   builds for a `uvm` test). 164 pass. Unwinnable: uvm_c_stimulus_bl_example (it
-   calls C code the runner never builds), 16.7--sequence-and-uvm (the
-   assertion fails by the standard), uvm_alu_config_analysis (file list broken in its
-   metadata), uvm_tb_build_ss_tb (imports a package compiled after it, 26.3). Error lines
-   in the test file are reported past its end.
+   builds for a `uvm` test): 164 pass, the other 4 are unwinnable. Error lines in the
+   test file are reported past its end.
 5. **Debug front ends**: Surfer bugs upstream (stale `cached_time_range`, `signal_id` for
    CXXRTL; fixed locally in `/projects/surfer`); MCP over HTTP and history queries; CDSP
    arrays, port directions, diagnostics; interactive watch/conditional breakpoints.
@@ -103,9 +74,9 @@ wait machinery must not assume static targets (A3).
 8. **Maintenance** (when the code around them changes):
    - compiler pseudo calls: `$__ticks`, `$__str`, `$__strbits`, `$__toreal`, `$__tostring`,
      `$__tag_check`, `$__pattern` (`$__process_*` stay: the `std` package's interface);
-   - `format!("{e:?}")` as expression identity (assertion leaves, `$past` registers,
-     `c ? a : b` array pairing, constraint variables): `Expr` needs `Eq`/`Hash` without
-     locations (`f64` literal is the obstacle);
+   - `format!("{e:?}")` as expression identity (assertion leaves and values, `$past`
+     registers, `c ? a : b` array pairing, constraint variables): `Expr` needs
+     `Eq`/`Hash` without locations (`f64` literal is the obstacle);
    - `Classes::specs` keyed by text; raw pointers as keys (`*const Stmt/Expr/Declarator`
      in `Code`, `Subr`);
    - front-end globals `FILES`, `LINE_MAPS` (block compiling two designs in one process);
@@ -114,100 +85,22 @@ wait machinery must not assume static targets (A3).
      elaboration/codegen on a large netlist.
 9. **Multi-threading** (A5): per-thread scratch (base pointer in JIT ABI), per-thread NBA
    queues merged in fixed order, only processes without system tasks. Last.
-10. **DPI-C** (IEEE 1800-2017 clause 35, annexes H and I). Wanted for testbenches with C
-    models; sv-tests gain little (the runner builds no C code).
-
-    Done (levels 1 and 2, declarations and calling C): `import "DPI-C"` at file scope,
-    in packages, modules, interfaces and generate blocks, with `pure`/`context`,
-    `c_name =`, prototype arguments without names (`arg#N`, see `TfPort::name`).
-    - Lowering (`lower/items.rs` `dpi_import`): an automatic subroutine whose body is
-      `Stmt::Foreign` (C name, ports with their types as written: chandle and shortreal
-      kept). `export "DPI-C"` is ignored.
-    - Compiler (`foreign.rs`): the body becomes one `SysTask::Dpi` over the formals'
-      variables (the call copies actuals in and out as for any subroutine, so inlined
-      calls, units and process subroutines all work). The C function is found with
-      `dlsym` when the body compiles; without it the body is the `$fatal` "has no
-      implementation" (at the call only). C types per H.7.4 (`rt::dpi::CType`).
-    - Runtime (`rt/dpi.rs`, `vm/foreign.rs`): one entry type with 16 integer-class and
-      8 double arguments (x86-64 SysV, AArch64: separate register files, extra integer
-      arguments in order on the stack), float as the low half of a double register.
-      Small values by value, outputs/inouts by pointer, packed vectors as 32-bit chunks /
-      {aval, bval} pairs, strings as NUL-terminated copies, C's stdout flushed after
-      each call. `svdpi.h` (`rt/src/svdpi.h`, own declarations) with the bit/part
-      select functions and `svDpiVersion`, exported from the binary (`-rdynamic`).
-    - CLI (`crates/ferrooxide/src/foreign.rs`): `-sv_lib name` / `-sv_root dir`, `.so`
-      files, `.c`/`.cc`/`.cpp` files compiled into a temporary library (`$CC`/`$CXX`)
-      with `svdpi.h` beside them.
-    - Checks: result types (35.5.5), `pure` with outputs or on a task (35.5.2), no
-      constant-function calls of imports.
-    Tests: `subr/dpi_*.v` (C files beside them via `// args:`), `tests/dpi` (cli.rs,
-    `-sv_lib`); parser snapshot `parse/dpi_import`.
-
-    Fixed-size unpacked array arguments: a pointer to a C array of the elements in the
-    layouts above, the left index first (H.7.5; `DpiArg::elems`, `order` for descending
-    ranges and several dimensions). Test `subr/dpi_array.v`.
-
-    Open arrays (`int a[]`, 35.5.6.1): the formal is a dynamic array (an output made
-    an inout in the lowering, so it has the actual's size); C gets an `svOpenArrayHandle`
-    (`rt::dpi::OpenArray`, the elements copied in and back as for a fixed-size array) with
-    the H.12 functions (`svLeft` .. `svSizeOfArray`, `svGetArrElemPtr`, the bit/logic
-    element get/put functions, their `1` forms). Test `subr/dpi_open_array.v`.
-
-    Context (35.5.3, H.9): each call makes the scope of the import's declaration
-    current (`DpiCall::scope`, a registry in `rt::dpi` that also holds every instance
-    for `svGetScopeFromName`); `svGetScope`/`svSetScope`, `svGetNameFromScope`,
-    `svPutUserData`/`svGetUserData`. Test `subr/dpi_context.v`.
-
-    Exports (35.7): `Item::DpiExport`; with foreign code loaded each exported function
-    becomes a shared unit (`foreign.rs` `dpi_exports`, `Program::dpi_exports`, one per
-    instance). The CLI finds the exports in the AST and first builds and loads a C shim
-    (`rt::dpi::export_shim`, `$CC`): each export takes the most integer and float
-    arguments and calls `fx_dpi_export` (`vm/foreign.rs`), which picks the instance of the
-    current scope (or the only one), stores the inputs into the unit's formals, runs it
-    with `call_unit` in the importing process's place (its unit chain saved) and writes
-    outputs and the result back. Strings given to C live until the outermost foreign call
-    returns. Exported tasks too (C gets 0: not disabled). Waiting (35.6): in a design
-    that exports tasks, an imported task called outside shared subroutines runs its C
-    code on a thread of its own (`dpi_task_call`, `Sim::dpi_tasks`); the threads hand
-    over strictly (`Req` over channels), so one side runs at a time. An export the
-    foreign code calls runs on the simulator; if it waits, the process suspends on the
-    import's instruction (the unit chain in `unit_susp`) and running it again continues
-    the export, then the foreign code. An export that waits under an imported function
-    or a task called in a unit stops the simulation (an error). Test
-    `subr/dpi_export_wait.v`. The shim knows
-    a real result from the function's type as written, typedefs followed. Test
-    `subr/dpi_export_call.v`.
-
-    Unpacked struct arguments (also as array elements and in exports): a pointer to a C
-    struct of the members in their own C types, naturally aligned, nested structs inline
-    (`DpiArg::members`, `size`; `CType::Struct`, passed as an array of one). Test
-    `subr/dpi_struct.v`.
-
-    Leftovers: an imported task waiting in an export from a class method (a unit chain
-    under the import); a process killed or disabled while its import waits leaves the C
-    thread blocked (no `svIsDisabledState`/`svAckDisabledState`, 35.9); C's thread-local
-    storage differs between imported task calls; unpacked array arguments of exports;
-    struct members that are arrays, unions, class handles or vectors of several packed
-    dimensions; an export's C prototype is not checked against an import of the same C
-    name; `svGetCallerInfo` gives 0 (no call site kept); open arrays have the bounds
-    [0:n-1] (the actual's own ranges are lost in the copy to the dynamic array), one
-    unpacked dimension (`int a[][]`), no open packed dimension (`bit [] a`); the variadic
-    `svGetArrElemPtr` .. `svPutLogicArrElem` read one index (x86-64 and AArch64 Linux pass
-    it where a fixed argument goes, not Apple AArch64); `svGetArrElemPtr2`/`3` and friends
-    are missing. More than 16 integer or 8 real arguments; enum arguments as their base
-    type (now by their resolved vector type); an import and an export of the same C name
-    with different signatures (35.5.4).
-
-    Level 3, the rest:
-    - UVM's own C code (`uvm_dpi.cc`: regex matching, `uvm_hdl_*` backdoor through VPI,
-      `uvm_dpi_get_tool_name`): needs VPI handle lookup (item 7, A4) for the HDL
-      backdoor; until then UVM keeps `-DUVM_NO_DPI`.
-
-    sv-tests: level 1 won basejump `*_dma`, `*_dpi_clock_gen`, `*_dramsim3`,
-    `*_ramulator_hbm` and `generated/easyUVM/top` (its import is never called).
-    `uvm_c_stimulus_bl_example` calls C code the runner never builds, so it cannot pass
-    even with level 3. `cva6_tb_cv64a6_imafdc_sv39` passes since large arrays are sparse
-    (its `tc_sram` has 2^25 64-bit words).
+10. **DPI-C** (clause 35, annexes H and I): levels 1 and 2 done (`lower/items.rs`
+    `dpi_import`, compiler `foreign.rs`, `rt/dpi.rs`, `vm/foreign.rs`, CLI
+    `crates/ferrooxide/src/foreign.rs`; tests `subr/dpi_*.v`, `tests/dpi`). Left:
+    - UVM's C code (`uvm_dpi.cc`): needs VPI handle lookup (item 7) for the HDL backdoor;
+      until then UVM keeps `-DUVM_NO_DPI`;
+    - an imported task waiting in an export from a class method; a process killed or
+      disabled while its import waits (no `svIsDisabledState`, 35.9); C thread-local
+      storage differs between imported task calls;
+    - unpacked array arguments of exports; struct members that are arrays, unions, class
+      handles or multi-dimensional packed vectors; export prototypes not checked against
+      an import of the same C name; `svGetCallerInfo` gives 0;
+    - open arrays: bounds [0:n-1], one unpacked dimension, no open packed dimension;
+      variadic `svGetArrElemPtr` .. `svPutLogicArrElem` read one index (not Apple
+      AArch64); `svGetArrElemPtr2`/`3` and friends missing;
+    - more than 16 integer or 8 real arguments; enum arguments as their base type; an
+      import and an export of one C name with different signatures (35.5.4).
 
 ## Testing pitfalls
 - Fork branches start last to first (trigger another branch after `#0`); `join_any` leaves
@@ -314,11 +207,11 @@ Data / testbench:
   own width.
 - Assertions: in procedures, one attempt per tick however often the procedure reaches
   it, automatic variables of the procedure not frozen (16.14.6.1), no flush when the
-  procedure runs again in the time step; local variables read after a part of variable
-  length (a range, a repetition, a sequence instance) or assigned other than by `v = e`;
-  subroutine calls of match items in a consequent, a negation or a condition's branch, or
-  in a sequence written in the assertion (not a named one); `$past` in action blocks
-  other than in call arguments; match items, `first_match`,
+  procedure runs again in the time step; local variables of types that are not integral,
+  arrays, `local input` formal arguments, sampled value functions of them; an initializer
+  reading another local variable of its declaration sees it unassigned; match-item call
+  arguments of non-integral types (evaluated when the call runs, not with local
+  variables); `$past` in action blocks other than in call arguments; `first_match`,
   `nexttime`/`always`/`eventually`/`accept_on` & co., `until` of
   non-boolean operands, `s_until`, `#-#`/`#=#`, `case` properties,
   strong sequences, several clocks: joined by `##1` only, not inside repetitions or
@@ -333,7 +226,8 @@ Data / testbench:
   module items: no automatic variables, not in classes or packages); without one outside
   an assertion (not inferred from the procedure). `$inferred_clock`/`$inferred_disable`
   defaults of property arguments.
-- DPI-C: see Next item 10 (leftovers of levels 2 and 3); compound assignment in an expression to a target with side effects.
+- DPI-C: see Next item 10.
+- Compound assignment in an expression to a target with side effects.
 - Streaming: fixed-size unpacked arrays, assoc arrays, queues/darrays of real/string/handle
   as items; `with` after the first queue/darray of a target.
 - Tagged unions: `unique case matches`, `unique/priority if` with pattern, patterns in case

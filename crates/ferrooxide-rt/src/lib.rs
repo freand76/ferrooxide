@@ -408,7 +408,10 @@ pub fn instr_slots(ins: &Instr) -> Vec<u32> {
         Instr::Obj { d, a, b, .. } => [*d, *a, *b].into_iter().filter(|&x| x != NONE).collect(),
         Instr::Ev { d, a, .. } => [*d, *a].into_iter().filter(|&x| x != NONE).collect(),
         Instr::Proc { d, a, .. } => [*d, *a].into_iter().filter(|&x| x != NONE).collect(),
-        Instr::Assert(AssertOp::Tick { leaves, pass, fail, start, .. }) => [*leaves, *pass, *fail, *start].into_iter().filter(|&x| x != NONE).collect(),
+        Instr::Assert(AssertOp::Tick { leaves, start, .. }) => [*leaves, *start].into_iter().filter(|&x| x != NONE).collect(),
+        Instr::Assert(AssertOp::Begin { start, .. }) => [*start].into_iter().filter(|&x| x != NONE).collect(),
+        Instr::Assert(AssertOp::Feed { leaves, .. }) => vec![*leaves],
+        Instr::Assert(AssertOp::Run { done: x, .. } | AssertOp::Next { got: x, .. } | AssertOp::Call { which: x, .. }) => vec![*x],
         Instr::Assert(_) => vec![],
         Instr::RefHome { d, .. } => vec![*d],
         Instr::WatchRef { r, .. } => vec![*r],
@@ -2005,8 +2008,9 @@ pub enum Instr {
 /// Operations of concurrent assertions (`Instr::Assert`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum AssertOp {
-    /// a tick of assertion `id` (`Program::asserts`): its leaves are the bits of the `n`-bit
-    /// value at `leaves`; the numbers of passes and failures go to the 32-bit `pass`, `fail`
+    /// a tick of assertion `id` (`Program::asserts`) without local variables: its leaves
+    /// are the bits of the `n`-bit value at `leaves`, its values in their variables
+    /// (`AssertDef::values`); the counts go to `AssertDef::counts`
     Tick {
         /// the assertion (`Program::asserts`)
         id: u32,
@@ -2014,13 +2018,51 @@ pub enum AssertOp {
         leaves: u32,
         /// number of leaf bits
         n: u32,
-        /// slot of the pass count (32 bits)
-        pass: u32,
-        /// slot of the failure count (32 bits)
-        fail: u32,
         /// slot of a 1-bit value: a new attempt starts only if it is 1 (`expect`); NONE: at
         /// each tick
         start: u32,
+    },
+    /// a tick of assertion `id` with local variables begins (`Run`, `Next`, `Feed` follow)
+    Begin {
+        /// the assertion (`Program::asserts`)
+        id: u32,
+        /// as for `Tick`
+        start: u32,
+    },
+    /// step the attempts of assertion `id`: the 1-bit `done` is 1 if the step completed
+    /// (the counts are in `AssertDef::counts`), 0 if frames are to be evaluated first
+    Run {
+        /// the assertion (`Program::asserts`)
+        id: u32,
+        /// slot of the 1-bit result
+        done: u32,
+    },
+    /// the next frame of assertion `id` to evaluate goes to its local variables; the 1-bit
+    /// `got` is 0 if there is none
+    Next {
+        /// the assertion (`Program::asserts`)
+        id: u32,
+        /// slot of the 1-bit result
+        got: u32,
+    },
+    /// the evaluation of the frame `Next` gave: the `n` leaf bits at `leaves`, the values
+    /// in their variables
+    Feed {
+        /// the assertion (`Program::asserts`)
+        id: u32,
+        /// slot of the leaf bits
+        leaves: u32,
+        /// number of leaf bits
+        n: u32,
+    },
+    /// the next subroutine call of a match item of assertion `id` to run: its arguments go
+    /// to their values' variables, the 32-bit `which` gets the call's index plus one (0:
+    /// none left)
+    Call {
+        /// the assertion (`Program::asserts`)
+        id: u32,
+        /// slot of the 32-bit result
+        which: u32,
     },
     /// `disable iff`: the running attempts of assertion `id` end
     Disable {

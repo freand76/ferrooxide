@@ -19,11 +19,8 @@ pub(crate) struct SvaDecl {
     body: t::Prop,
     /// a property (else a sequence)
     property: bool,
-    /// the declarations of its local variables (the body is rewritten at each expansion,
-    /// `svalocal.rs`)
+    /// the declarations of its local variables (hidden variables at each expansion)
     locals: Vec<t::Item>,
-    /// its body has match items (rewritten as with local variables)
-    match_items: bool,
     /// where it is declared
     loc: t::Loc,
 }
@@ -87,6 +84,12 @@ pub(crate) struct Sva {
     clock_key: Option<String>,
     /// lowering a concurrent assertion (depth)
     in_assert: u32,
+    /// the hidden variables of the local variables of the assertion being lowered
+    local_names: Vec<String>,
+    /// the types of the local variables' hidden variables, by name
+    local_types: HashMap<String, Rc<DataType>>,
+    /// the number of local variables made (for their names)
+    local_count: usize,
 }
 
 /// A concurrent assertion's clock and `disable iff`, as found while lowering its property.
@@ -96,6 +99,18 @@ struct Head {
     clock: Option<EventCtl>,
     /// the `disable iff` condition
     disable: Option<Expr>,
+}
+
+/// Initial values of local variables: (hidden variable, value).
+type Inits = Vec<(String, Expr)>;
+
+/// `p` after initializers `v` (if any).
+fn prop_init(v: Inits, p: Property) -> Property {
+    if v.is_empty() {
+        p
+    } else {
+        Property::Init(v, Box::new(p))
+    }
 }
 
 /// `Box::new`, for the property constructors.
@@ -121,11 +136,11 @@ impl Lower {
     pub(crate) fn sva_item(&mut self, it: &t::Item) -> Result<bool> {
         match it {
             t::Item::Property(d) => {
-                let decl = SvaDecl { ports: d.ports.clone(), body: d.prop.clone(), property: true, locals: d.decls.clone(), match_items: format!("{:?}", d.prop).contains("MatchItems("), loc: d.loc };
+                let decl = SvaDecl { ports: d.ports.clone(), body: d.prop.clone(), property: true, locals: d.decls.clone(), loc: d.loc };
                 self.sva_decl(&d.name, decl);
             }
             t::Item::Sequence(d) => {
-                let decl = SvaDecl { ports: d.ports.clone(), body: d.seq.clone(), property: false, locals: d.decls.clone(), match_items: format!("{:?}", d.seq).contains("MatchItems("), loc: d.loc };
+                let decl = SvaDecl { ports: d.ports.clone(), body: d.seq.clone(), property: false, locals: d.decls.clone(), loc: d.loc };
                 self.sva_decl(&d.name, decl);
             }
             t::Item::Clocking(c) => {
@@ -234,6 +249,7 @@ impl Lower {
         };
         let mut head = Head::default();
         self.sva.gclk_used = false;
+        let outer_locals = std::mem::take(&mut self.sva.local_names);
         // (the clock it gets when its property has none, for named sequences inside it)
         let fallback = match self.sva.proc_clock.clone().or_else(|| self.sva.default_clock.clone()) {
             Some(ev) => Some(crate::dump::event_ctl(&self.event_ctl(&ev, a.loc)?)),
@@ -244,6 +260,7 @@ impl Lower {
         let prop = self.sva_top(body, &mut head, a.loc);
         self.sva.in_assert -= 1;
         self.sva.clock_key = saved;
+        let locals = std::mem::replace(&mut self.sva.local_names, outer_locals);
         let prop = prop?;
         let gclk = std::mem::take(&mut self.sva.gclk_used);
         if kind == AssertKind::CoverSeq && !matches!(prop, Property::Seq(_)) {
@@ -284,7 +301,7 @@ impl Lower {
             None => Stmt::SysTask { name: "$error".into(), args: Vec::new(), line },
         };
         let label = a.label.as_ref().map(|l| self.name(l, a.loc));
-        Ok(Some(ConcAssert { kind, label, clock, disable, prop, pass, fail, start: None, procedural: false, line }))
+        Ok(Some(ConcAssert { kind, label, clock, disable, prop, pass, fail, start: None, procedural: false, locals, line }))
     }
 
     /// `@seq` (IEEE 1800-2017 9.4.2.4): if `e` names a sequence, a hidden event that the
@@ -414,7 +431,10 @@ impl Lower {
                 self.sva_top(inner, head, loc)
             }
             t::Prop::Expr(e) => match self.sva_ref(e)? {
-                Some((d, env)) => self.sva_expand(&d, env, |l, body| l.sva_top(body, head, loc)),
+                Some((d, env)) => {
+                    let (p, inits) = self.sva_expand(&d, env, |l, body| l.sva_top(body, head, loc))?;
+                    Ok(prop_init(inits, p))
+                }
                 None => self.sva_prop(p),
             },
             _ => self.sva_prop(p),
@@ -491,11 +511,6 @@ impl Lower {
             out.insert(n, Rc::new(t::LetDecl { expr, ..(*d).clone() }));
         }
         self.pkg_lets.insert(pkg.to_string(), out);
-    }
-
-    /// Whether `e` is an instance of a named sequence or property.
-    pub(crate) fn sva_is_instance(&mut self, e: &t::Expr) -> Result<bool> {
-        Ok(self.sva_ref(e)?.is_some())
     }
 
     /// The actual arguments of formal arguments `ports` of `name` (a named sequence or
@@ -584,15 +599,94 @@ impl Lower {
         r.map(Some)
     }
 
-    /// `f` on the body of named sequence or property `d` with its formal arguments bound.
-    fn sva_expand<X>(&mut self, d: &SvaDecl, env: HashMap<String, t::Expr>, f: impl FnOnce(&mut Self, &t::Prop) -> Result<X>) -> Result<X> {
+    /// `f` on the body of named sequence or property `d` with its formal arguments bound,
+    /// and the initial values of its local variables (each a hidden variable, declared as a
+    /// module item, that its name stands for in the body).
+    fn sva_expand<X>(&mut self, d: &SvaDecl, mut env: HashMap<String, t::Expr>, f: impl FnOnce(&mut Self, &t::Prop) -> Result<X>) -> Result<(X, Inits)> {
         if self.sva.env.len() > 64 {
             return self.err(d.loc, "named sequences or properties nested too deeply (a recursive one?)");
         }
+        let mut inits = Vec::new();
+        for it in &d.locals {
+            let t::Item::Var(v) = it else { return self.unsupported(super::item_loc(it), "this declaration in a sequence or property") };
+            for x in &v.decls {
+                if !x.dims.is_empty() {
+                    return self.unsupported(x.loc, "an array local variable of a sequence or property");
+                }
+                self.sva.local_count += 1;
+                let name = format!("$lv{}_{}", self.sva.local_count, x.name);
+                env.insert(x.name.clone(), t::Expr::new(t::ExprKind::Ident(name.clone()), x.loc));
+                let Some(ty) = self.data_type(&v.ty)? else { return self.unsupported(v.loc, "a local variable of this type") };
+                self.sva.local_types.insert(name.clone(), Rc::new(ty));
+                if self.sva.probing == 0 {
+                    let decl = t::Declarator { name: name.clone(), dims: vec![], init: None, loc: x.loc };
+                    let item = t::Item::Var(t::VarDecl { const_: false, var: true, lifetime: None, ty: v.ty.clone(), decls: vec![decl], loc: v.loc });
+                    for dd in self.block_decls(&[item])?.decls {
+                        self.sva.seq_items.push(Item::Decl(dd));
+                    }
+                    self.sva.local_names.push(name.clone());
+                }
+                if let Some(e) = &x.init {
+                    inits.push((name, e));
+                }
+            }
+        }
         self.sva.env.push(env);
-        let r = if d.locals.is_empty() && !d.match_items { f(self, &d.body) } else { self.sva_locals(&d.locals, &d.body).and_then(|b| f(self, &b)) };
+        let r = self.sva_inits(inits).and_then(|i| Ok((f(self, &d.body)?, i)));
         self.sva.env.pop();
         r
+    }
+
+    /// Initializers of local variables `v` (hidden name, value as written): the values cast
+    /// to the variables' types.
+    fn sva_inits(&mut self, v: Vec<(String, &t::Expr)>) -> Result<Inits> {
+        let mut out = Vec::new();
+        for (n, e) in v {
+            let x = self.expr(e)?;
+            out.push((n.clone(), self.local_cast(&n, x)));
+        }
+        Ok(out)
+    }
+
+    /// `T'(e)` for the hidden variable `n` of a local variable of type T.
+    fn local_cast(&self, n: &str, e: Expr) -> Expr {
+        let line = e.line;
+        Expr::new(ExprKind::Cast(self.sva.local_types[n].clone(), Box::new(e)), line)
+    }
+
+    /// The hidden variable of the local variable that match item target `e` names.
+    fn local_target(&mut self, e: &t::Expr) -> Result<String> {
+        if let t::ExprKind::Ident(n) = &e.kind {
+            if let Some(t::Expr { kind: t::ExprKind::Ident(h), .. }) = self.sva_actual(n) {
+                if self.sva.local_types.contains_key(&h) {
+                    return Ok(h);
+                }
+            }
+            return self.err(e.loc, format!("'{n}' is not a local variable of the sequence or property"));
+        }
+        self.unsupported(e.loc, "a match item assigning to something that is not a local variable")
+    }
+
+    /// A match item.
+    fn match_item(&mut self, it: &t::Expr) -> Result<SeqItem> {
+        let one = || t::Expr::new(t::ExprKind::Num(crate::lexer::Number { size: None, signed: true, base: 10, based: false, digits: "1".into(), fill: false }), it.loc);
+        let (lhs, op, rhs) = match &it.kind {
+            t::ExprKind::Call { .. } | t::ExprKind::SysCall { .. } => {
+                let st = self.stmt(&t::Stmt { kind: t::StmtKind::Expr(it.clone()), label: None, loc: it.loc })?;
+                return Ok(SeqItem::Call(Box::new(st)));
+            }
+            t::ExprKind::Assign(op, lhs, rhs) => (lhs, *op, (**rhs).clone()),
+            t::ExprKind::IncDec { inc, e, .. } => (e, if *inc { t::AssignOp::Add } else { t::AssignOp::Sub }, one()),
+            _ => return self.unsupported(it.loc, "a match item other than an assignment to a local variable or a subroutine call"),
+        };
+        let n = self.local_target(lhs)?;
+        let r = self.expr(&rhs)?;
+        let v = match super::stmt::assign_binop(op) {
+            Some(b) => Expr::new(ExprKind::Binary(b, Box::new(Expr::new(ExprKind::Ident(n.clone()), it.loc)), Box::new(r)), it.loc),
+            None => r,
+        };
+        let v = self.local_cast(&n, v);
+        Ok(SeqItem::Assign(n, v))
     }
 
     /// `f` where the actual arguments of the innermost expansion were written.
@@ -685,7 +779,7 @@ impl Lower {
                     Ok(Some((d, env))) => {
                         let d2 = d.clone();
                         self.sva.probing += 1;
-                        let r = !d.property || self.sva_expand(&d2, env, |l, b| Ok(l.sva_is_seq(b))).unwrap_or(false);
+                        let r = !d.property || self.sva_expand(&d2, env, |l, b| Ok(l.sva_is_seq(b))).map(|r| r.0).unwrap_or(false);
                         self.sva.probing -= 1;
                         r
                     }
@@ -720,11 +814,14 @@ impl Lower {
                     return self.sva_prop(q);
                 }
                 match self.sva_ref(e)? {
-                    Some((d, env)) => self.sva_expand(&d, env, |l, body| match body {
-                        t::Prop::Clocked(ev, inner) => l.clocked_prop(ev, inner, loc),
-                        t::Prop::DisableIff(..) => l.unsupported(loc, "`disable iff` inside a property"),
-                        _ => l.sva_prop(body),
-                    })?,
+                    Some((d, env)) => {
+                        let (p, inits) = self.sva_expand(&d, env, |l, body| match body {
+                            t::Prop::Clocked(ev, inner) => l.clocked_prop(ev, inner, loc),
+                            t::Prop::DisableIff(..) => l.unsupported(loc, "`disable iff` inside a property"),
+                            _ => l.sva_prop(body),
+                        })?;
+                        prop_init(inits, p)
+                    }
                     None => Property::Seq(Sequence::Bool(self.expr(e)?)),
                 }
             }
@@ -805,10 +902,17 @@ impl Lower {
                 }
                 match self.sva_ref(e)? {
                     Some((d, _)) if d.property => return self.err(loc, "a property where a sequence is expected"),
-                    Some((d, env)) => self.sva_expand(&d, env, |l, body| match body {
-                        t::Prop::Clocked(ev, inner) => l.clocked_seq(ev, inner, loc),
-                        _ => l.sva_seq(body),
-                    })?,
+                    Some((d, env)) => {
+                        let (s, inits) = self.sva_expand(&d, env, |l, body| match body {
+                            t::Prop::Clocked(ev, inner) => l.clocked_seq(ev, inner, loc),
+                            _ => l.sva_seq(body),
+                        })?;
+                        if inits.is_empty() {
+                            s
+                        } else {
+                            Sequence::Init(inits, boxed(s))
+                        }
+                    }
                     None => Sequence::Bool(self.expr(e)?),
                 }
             }
@@ -854,7 +958,11 @@ impl Lower {
                 _ => return self.err(loc, "a property where a sequence is expected"),
             },
             t::Prop::FirstMatch(..) => return self.unsupported(loc, "first_match"),
-            t::Prop::MatchItems(..) => return self.unsupported(loc, "a sequence with match items (local variables)"),
+            t::Prop::MatchItems(s, items) => {
+                let s = self.sva_seq(s)?;
+                let items = items.iter().map(|it| self.match_item(it)).collect::<Result<Vec<_>>>()?;
+                Sequence::Match(boxed(s), items)
+            }
             t::Prop::Clocked(ev, inner) => return self.clocked_seq(ev, inner, loc),
             _ => return self.err(loc, "a property where a sequence is expected"),
         })

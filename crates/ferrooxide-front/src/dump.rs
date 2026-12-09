@@ -428,6 +428,11 @@ fn sequence(s: &Sequence) -> String {
         Sequence::Throughout(e, b) => format!("({} throughout {})", expr(e), sequence(b)),
         Sequence::Within(a, b) => format!("({} within {})", sequence(a), sequence(b)),
         Sequence::Clocked(ev, a) => format!("(@({}) {})", event_ctl(ev), sequence(a)),
+        Sequence::Match(a, items) => {
+            let items: Vec<String> = items.iter().map(match_item).collect();
+            format!("({}, {})", sequence(a), items.join(", "))
+        }
+        Sequence::Init(v, a) => format!("(init {} {})", inits(v), sequence(a)),
     }
 }
 
@@ -444,7 +449,26 @@ fn property(p: &Property) -> String {
             None => format!("(if ({}) {})", expr(c), property(a)),
         },
         Property::Clocked(ev, a) => format!("(@({}) {})", event_ctl(ev), property(a)),
+        Property::Init(v, a) => format!("(init {} {})", inits(v), property(a)),
     }
+}
+
+/// A match item.
+fn match_item(m: &SeqItem) -> String {
+    match m {
+        SeqItem::Assign(n, e) => format!("{n} = {}", expr(e)),
+        SeqItem::Call(s) => match &**s {
+            Stmt::SysTask { name, .. } | Stmt::TaskCall { name, .. } => format!("{name}(..)"),
+            Stmt::Discard { e, .. } => expr(e),
+            _ => "call".into(),
+        },
+    }
+}
+
+/// The initializers of local variables.
+fn inits(v: &[(String, Expr)]) -> String {
+    let v: Vec<String> = v.iter().map(|(n, e)| format!("{n} = {}", expr(e))).collect();
+    format!("{{{}}}", v.join(", "))
 }
 
 /// A delay or event control.

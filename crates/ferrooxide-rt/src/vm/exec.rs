@@ -1494,22 +1494,102 @@ impl Sim {
         false
     }
 
+    /// Whether an attempt starts at this tick (`AssertOp::Tick`'s `start`).
+    fn assert_start(&self, start: u32) -> bool {
+        let m = &self.mem;
+        start == NONE || (m[start as usize] & 1 == 1 && m[start as usize + 1] & 1 == 0)
+    }
+
+    /// The evaluation of a frame of assertion `id`: the `n` leaf bits at `leaves` (true:
+    /// known 1), the values from their variables.
+    fn assert_eval(&self, id: u32, leaves: u32, n: u32) -> assert::Ev {
+        let m = &self.mem;
+        let words = nw(n);
+        let at = leaves as usize;
+        let bits = if n == 0 { Vec::new() } else { (0..words).map(|w| m[at + w] & !m[at + words + w]).collect() };
+        let def = &self.prog.asserts[id as usize];
+        let mut values = Vec::with_capacity(def.value_words());
+        for p in &def.values {
+            values.extend_from_slice(&m[p.slot as usize..(p.slot + p.words) as usize]);
+        }
+        assert::Ev { leaves: bits, values }
+    }
+
+    /// Store the counts of a tick of assertion `id` (passes, failures) and the number of
+    /// subroutine calls to run.
+    fn assert_counts(&mut self, id: u32, (pass, fail): (u32, u32)) {
+        let def = &self.prog.asserts[id as usize];
+        let calls = self.asserts[id as usize].pending_calls() as u64;
+        for (s, v) in def.counts.into_iter().zip([pass as u64, fail as u64, calls]) {
+            if s != NONE {
+                self.mem[s as usize] = v;
+                self.mem[s as usize + 1] = 0;
+            }
+        }
+    }
+
     /// A concurrent assertion operation (`Instr::Assert`); true if the process suspends.
     pub(super) fn exec_assert(&mut self, p: u32, op: AssertOp, pc: usize) -> bool {
         match op {
-            AssertOp::Tick { id, leaves, n, pass, fail, start } => {
-                let m = &self.mem;
-                let new = start == NONE || (m[start as usize] & 1 == 1 && m[start as usize + 1] & 1 == 0);
-                let words = nw(n);
-                let bit = |l: u32| {
-                    let (w, b) = ((l / 64) as usize, l % 64);
-                    (m[leaves as usize + w] >> b) & 1 == 1 && (m[leaves as usize + words + w] >> b) & 1 == 0
-                };
-                let (np, nf) = self.asserts[id as usize].tick(&self.prog.asserts[id as usize], &bit, new);
-                for (s, v) in [(pass, np), (fail, nf)] {
-                    self.mem[s as usize] = v as u64;
-                    self.mem[s as usize + 1] = 0;
+            AssertOp::Tick { id, leaves, n, start } => {
+                let new = self.assert_start(start);
+                let ev = self.assert_eval(id, leaves, n);
+                let def = &self.prog.asserts[id as usize];
+                let st = &mut self.asserts[id as usize];
+                st.begin(def, new);
+                st.feed(ev);
+                let r = st.run(def);
+                self.assert_counts(id, r.unwrap_or_default());
+                false
+            }
+            AssertOp::Begin { id, start } => {
+                let new = self.assert_start(start);
+                self.asserts[id as usize].begin(&self.prog.asserts[id as usize], new);
+                false
+            }
+            AssertOp::Run { id, done } => {
+                let r = self.asserts[id as usize].run(&self.prog.asserts[id as usize]);
+                if let Some(r) = r {
+                    self.assert_counts(id, r);
                 }
+                self.mem[done as usize] = r.is_some() as u64;
+                self.mem[done as usize + 1] = 0;
+                false
+            }
+            AssertOp::Next { id, got } => {
+                let def = &self.prog.asserts[id as usize];
+                let f = self.asserts[id as usize].next_frame();
+                let ok = f.is_some();
+                if let Some(f) = f {
+                    for l in &def.locals {
+                        self.mem[l.slot as usize..(l.slot + l.words) as usize].copy_from_slice(&f[l.off as usize..(l.off + l.words) as usize]);
+                    }
+                }
+                self.mem[got as usize] = ok as u64;
+                self.mem[got as usize + 1] = 0;
+                false
+            }
+            AssertOp::Feed { id, leaves, n } => {
+                let ev = self.assert_eval(id, leaves, n);
+                self.asserts[id as usize].feed(ev);
+                false
+            }
+            AssertOp::Call { id, which } => {
+                let def = &self.prog.asserts[id as usize];
+                let k = match self.asserts[id as usize].next_call() {
+                    Some((k, args)) => {
+                        let mut at = 0;
+                        for &v in &def.calls[k as usize] {
+                            let p = def.values[v as usize];
+                            self.mem[p.slot as usize..(p.slot + p.words) as usize].copy_from_slice(&args[at..at + p.words as usize]);
+                            at += p.words as usize;
+                        }
+                        k as u64 + 1
+                    }
+                    None => 0,
+                };
+                self.mem[which as usize] = k;
+                self.mem[which as usize + 1] = 0;
                 false
             }
             AssertOp::Disable { id } => {

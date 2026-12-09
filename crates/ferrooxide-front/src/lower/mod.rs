@@ -19,7 +19,6 @@ mod items;
 mod matches;
 mod randseq;
 mod stmt;
-mod svalocal;
 mod types;
 
 use crate::ast::*;

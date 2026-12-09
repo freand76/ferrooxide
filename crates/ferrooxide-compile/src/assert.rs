@@ -7,9 +7,15 @@
 //! registers shifted at each tick; `$rose`, `$fell`, `$stable` and `$changed` compare the
 //! sampled value with `$past`. `disable iff` reads current values: a second process ends the
 //! running attempts when it becomes true, and no attempt starts at a tick where it is.
+//!
+//! Local variables (16.10) are hidden variables that hold the frame being evaluated: with
+//! them, the process loops over the frames the step asks for, evaluating the leaves and the
+//! values that match items assign or pass to calls, until the step completes. Within one
+//! transition, a read of a local variable assigned before it in the same tick reads the
+//! assigned value (`subst_edge`).
 
 use crate::*;
-use ferrooxide_rt::assert::{AssertDef, Lit, Nfa, PropDef};
+use ferrooxide_rt::assert::{Act, AssertDef, Edge, Lit, Nfa, Part, PropDef};
 use std::collections::{HashMap, VecDeque};
 
 /// The most states an assertion's automata may have.
@@ -22,6 +28,11 @@ struct Frag {
     nfa: Nfa,
     /// it matches the empty sequence
     empty: bool,
+}
+
+/// An edge without actions.
+fn edge(cond: Vec<Lit>, to: u32) -> Edge {
+    Edge { cond, acts: Vec::new(), to }
 }
 
 impl Frag {
@@ -37,7 +48,12 @@ impl Frag {
 
     /// One tick whose leaves satisfy `cond`.
     fn tick(cond: Vec<Lit>) -> Frag {
-        Frag { nfa: Nfa { start: vec![0], accept: vec![false, true], trans: vec![vec![(cond, 1)], vec![]] }, empty: false }
+        Frag { nfa: Nfa { start: vec![0], accept: vec![false, true], trans: vec![vec![edge(cond, 1)], vec![]] }, empty: false }
+    }
+
+    /// The transitions of the first tick, moved by `off` states.
+    fn firsts(&self, off: u32) -> Vec<Edge> {
+        self.nfa.start.iter().flat_map(|&s| self.nfa.trans[s as usize].iter().map(move |e| Edge { to: e.to + off, ..e.clone() })).collect()
     }
 
     /// `b`'s states after `a`'s: (a's automaton with room for b, the offset of b's states).
@@ -45,7 +61,7 @@ impl Frag {
         let off = a.n();
         let mut n = a.nfa.clone();
         n.accept.extend(b.nfa.accept.iter().copied());
-        n.trans.extend(b.nfa.trans.iter().map(|ts| ts.iter().map(|(c, t)| (c.clone(), t + off)).collect::<Vec<_>>()));
+        n.trans.extend(b.nfa.trans.iter().map(|ts| ts.iter().map(|e| Edge { to: e.to + off, ..e.clone() }).collect::<Vec<_>>()));
         (n, off)
     }
 
@@ -59,7 +75,7 @@ impl Frag {
     /// `a ##1 b`
     fn concat(a: &Frag, b: &Frag) -> Frag {
         let (mut n, off) = Frag::joined(a, b);
-        let firsts: Vec<(Vec<Lit>, u32)> = b.nfa.start.iter().flat_map(|&s| b.nfa.trans[s as usize].iter().map(|(c, t)| (c.clone(), t + off))).collect();
+        let firsts = b.firsts(off);
         for s in 0..a.n() as usize {
             if a.nfa.accept[s] {
                 n.trans[s].extend(firsts.iter().cloned());
@@ -73,33 +89,10 @@ impl Frag {
         Frag { nfa: n, empty: a.empty && b.empty }
     }
 
-    /// `a ##0 b`: b's first tick is a's last (no match with an empty side)
-    fn fuse(a: &Frag, b: &Frag) -> Frag {
-        let (mut n, off) = Frag::joined(a, b);
-        let firsts: Vec<(Vec<Lit>, u32)> = b.nfa.start.iter().flat_map(|&s| b.nfa.trans[s as usize].iter().map(|(c, t)| (c.clone(), t + off))).collect();
-        for s in 0..a.n() as usize {
-            let mut add = Vec::new();
-            for (c, t) in &a.nfa.trans[s] {
-                if a.nfa.accept[*t as usize] {
-                    for (c2, t2) in &firsts {
-                        if let Some(c) = and_cond(c, c2) {
-                            add.push((c, *t2));
-                        }
-                    }
-                }
-            }
-            n.trans[s].extend(add);
-        }
-        for s in 0..a.n() as usize {
-            n.accept[s] = false;
-        }
-        Frag { nfa: n, empty: false }
-    }
-
     /// `a[*0:$]`
     fn star(a: &Frag) -> Frag {
         let mut n = a.nfa.clone();
-        let firsts: Vec<(Vec<Lit>, u32)> = a.nfa.start.iter().flat_map(|&s| a.nfa.trans[s as usize].clone()).collect();
+        let firsts = a.firsts(0);
         for s in 0..a.n() as usize {
             if a.nfa.accept[s] {
                 n.trans[s].extend(firsts.iter().cloned());
@@ -108,7 +101,7 @@ impl Frag {
         Frag { nfa: n, empty: true }
     }
 
-    /// `a intersect b`: both match, of the same length
+    /// `a intersect b`: both match, of the same length (the actions of both, a's first)
     fn intersect(a: &Frag, b: &Frag) -> Frag {
         let mut ids: HashMap<(u32, u32), u32> = HashMap::new();
         let mut q = VecDeque::new();
@@ -129,11 +122,12 @@ impl Frag {
         }
         while let Some((x, y)) = q.pop_front() {
             let from = id((x, y), &mut n, &mut q);
-            for (c1, t1) in &a.nfa.trans[x as usize] {
-                for (c2, t2) in &b.nfa.trans[y as usize] {
-                    if let Some(c) = and_cond(c1, c2) {
-                        let to = id((*t1, *t2), &mut n, &mut q);
-                        n.trans[from as usize].push((c, to));
+            for e1 in &a.nfa.trans[x as usize] {
+                for e2 in &b.nfa.trans[y as usize] {
+                    if let Some(c) = and_cond(&e1.cond, &e2.cond) {
+                        let to = id((e1.to, e2.to), &mut n, &mut q);
+                        let acts = e1.acts.iter().chain(&e2.acts).copied().collect();
+                        n.trans[from as usize].push(Edge { cond: c, acts, to });
                     }
                 }
             }
@@ -151,10 +145,10 @@ impl Frag {
             fwd[s as usize] = true;
         }
         while let Some(s) = q.pop_front() {
-            for (_, t) in &self.nfa.trans[s as usize] {
-                if !fwd[*t as usize] {
-                    fwd[*t as usize] = true;
-                    q.push_back(*t);
+            for e in &self.nfa.trans[s as usize] {
+                if !fwd[e.to as usize] {
+                    fwd[e.to as usize] = true;
+                    q.push_back(e.to);
                 }
             }
         }
@@ -162,7 +156,7 @@ impl Frag {
         loop {
             let mut changed = false;
             for s in 0..n {
-                if !back[s] && self.nfa.trans[s].iter().any(|(_, t)| back[*t as usize]) {
+                if !back[s] && self.nfa.trans[s].iter().any(|e| back[e.to as usize]) {
                     back[s] = true;
                     changed = true;
                 }
@@ -184,7 +178,7 @@ impl Frag {
         for s in 0..n {
             if keep[s] {
                 out.accept.push(self.nfa.accept[s]);
-                out.trans.push(self.nfa.trans[s].iter().filter(|(_, t)| keep[*t as usize]).map(|(c, t)| (c.clone(), map[*t as usize])).collect());
+                out.trans.push(self.nfa.trans[s].iter().filter(|e| keep[e.to as usize]).map(|e| Edge { to: map[e.to as usize], ..e.clone() }).collect());
             }
         }
         out.start = self.nfa.start.iter().filter(|s| keep[**s as usize]).map(|s| map[*s as usize]).collect();
@@ -211,11 +205,33 @@ fn and_cond(a: &[Lit], b: &[Lit]) -> Option<Vec<Lit>> {
     Some(c)
 }
 
+/// A value that actions use (`AssertDef::values`).
+struct Value {
+    /// the expression (on values, before sampling)
+    src: Expr,
+    /// its hidden variable
+    var: String,
+    /// the expression on sampled values
+    sampled: Expr,
+}
+
 /// An assertion being compiled: its leaves (on sampled values) and automata.
 #[derive(Default)]
 struct Build {
     /// the boolean leaves, evaluated at each tick
     leaves: Vec<Expr>,
+    /// the expression of each leaf before sampling (None: a leaf of a clock), for leaves
+    /// that read local variables assigned in the same tick (`subst_edge`)
+    leaf_src: Vec<Option<Expr>>,
+    /// the local variables: hidden variable names and signals
+    locals: Vec<(String, u32)>,
+    /// the values of actions, and their indexes by text
+    values: Vec<Value>,
+    /// the index of each value by its text
+    value_keys: HashMap<String, u32>,
+    /// the subroutine calls of match items: the statement (arguments not replaced yet) and
+    /// per argument (`call_args`) its value, if it is replaced by one
+    calls: Vec<(Stmt, Vec<Option<u32>>)>,
     /// the index of each leaf by its text (one leaf per distinct expression)
     keys: HashMap<String, u32>,
     /// `$past` registers shifted at each tick: (value, registers newest first)
@@ -251,7 +267,7 @@ fn seq_clocked(s: &Sequence) -> bool {
         Sequence::Clocked(..) => true,
         Sequence::Bool(_) | Sequence::Goto(..) | Sequence::NonCons(..) => false,
         Sequence::Delay(x, _, y) => x.as_deref().is_some_and(seq_clocked) || seq_clocked(y),
-        Sequence::Repeat(x, _) | Sequence::Throughout(_, x) => seq_clocked(x),
+        Sequence::Repeat(x, _) | Sequence::Throughout(_, x) | Sequence::Match(x, _) | Sequence::Init(_, x) => seq_clocked(x),
         Sequence::Or(x, y) | Sequence::And(x, y) | Sequence::Intersect(x, y) | Sequence::Within(x, y) => seq_clocked(x) || seq_clocked(y),
     }
 }
@@ -260,7 +276,7 @@ fn seq_clocked(s: &Sequence) -> bool {
 fn seq_starts_clocked(s: &Sequence) -> bool {
     match s {
         Sequence::Clocked(..) => true,
-        Sequence::Delay(Some(x), ..) => seq_starts_clocked(x),
+        Sequence::Delay(Some(x), ..) | Sequence::Match(x, _) | Sequence::Init(_, x) => seq_starts_clocked(x),
         _ => false,
     }
 }
@@ -270,15 +286,51 @@ fn prop_clocked(p: &Property) -> bool {
     match p {
         Property::Seq(s) => seq_clocked(s),
         Property::Implies { ante, cons, .. } => seq_clocked(ante) || prop_clocked(cons),
-        Property::Not(a) => prop_clocked(a),
+        Property::Not(a) | Property::Init(_, a) => prop_clocked(a),
         Property::And(x, y) | Property::Or(x, y) => prop_clocked(x) || prop_clocked(y),
         Property::If(_, x, y) => prop_clocked(x) || y.as_deref().is_some_and(prop_clocked),
         Property::Clocked(..) => true,
     }
 }
 
-/// A transition: its condition and target state.
-type Trans = (Vec<Lit>, u32);
+/// `e` with the hidden variables of local variables in `m` replaced by their values.
+fn subst(e: &Expr, m: &HashMap<String, Expr>) -> Expr {
+    if let ExprKind::Ident(n) = &e.kind {
+        if let Some(v) = m.get(n) {
+            return v.clone();
+        }
+    }
+    let mut out = e.clone();
+    out.for_each_child_mut(&mut |c| *c = subst(c, m));
+    out
+}
+
+/// Whether `e` names one of `names` (by `Ident`).
+fn mentions(e: &Expr, names: &dyn Fn(&str) -> bool) -> bool {
+    if let ExprKind::Ident(n) = &e.kind {
+        if names(n) {
+            return true;
+        }
+    }
+    let mut found = false;
+    e.for_each_child(&mut |c| found = found || mentions(c, names));
+    found
+}
+
+/// The arguments of the subroutine call of statement `st` (a match item), the format
+/// string of a system task not among them (None: not a call).
+fn call_args(st: &mut Stmt) -> Option<Vec<&mut Expr>> {
+    let v: Vec<&mut Expr> = match st {
+        Stmt::SysTask { args, .. } => args.iter_mut().flatten().collect(),
+        Stmt::TaskCall { args, .. } => args.iter_mut().collect(),
+        Stmt::Discard { e, .. } => match &mut e.kind {
+            ExprKind::Call(_, a) | ExprKind::SysCall(_, a) | ExprKind::MethodCall(_, _, a) => a.iter_mut().collect(),
+            _ => return None,
+        },
+        _ => return None,
+    };
+    Some(v.into_iter().filter(|e| !matches!(e.kind, ExprKind::Str(_))).collect())
+}
 
 /// Automaton `n` of a multiclocked sequence (each transition needs a tick of its clock, a
 /// leaf of `clocks`) stepped at every tick of any clock: a state waits for its clocks
@@ -286,12 +338,12 @@ type Trans = (Vec<Lit>, u32);
 /// so that waiting matches no more).
 fn wait_on_clocks(mut n: Nfa, clocks: &[u32]) -> Nfa {
     for s in 0..n.states() {
-        let mut groups: Vec<(u32, Vec<Trans>)> = Vec::new();
-        for (c, t) in &n.trans[s] {
-            let k = c.iter().find(|(l, pos)| *pos && clocks.contains(l)).map_or(u32::MAX, |x| x.0);
+        let mut groups: Vec<(u32, Vec<Edge>)> = Vec::new();
+        for e in &n.trans[s] {
+            let k = e.cond.iter().find(|(l, pos)| *pos && clocks.contains(l)).map_or(u32::MAX, |x| x.0);
             match groups.iter_mut().find(|g| g.0 == k) {
-                Some(g) => g.1.push((c.clone(), *t)),
-                None => groups.push((k, vec![(c.clone(), *t)])),
+                Some(g) => g.1.push(e.clone()),
+                None => groups.push((k, vec![e.clone()])),
             }
         }
         let alone = groups.len() == 1 && !n.accept[s];
@@ -305,10 +357,10 @@ fn wait_on_clocks(mut n: Nfa, clocks: &[u32]) -> Nfa {
                 let w = n.states() as u32;
                 n.accept.push(false);
                 n.trans.push(ts);
-                n.trans[w as usize].push((vec![(k, false)], w));
+                n.trans[w as usize].push(edge(vec![(k, false)], w));
                 w
             };
-            n.trans[s].push((vec![(k, false)], w));
+            n.trans[s].push(edge(vec![(k, false)], w));
         }
     }
     n
@@ -321,6 +373,14 @@ impl<'a> Compiler<'a> {
         let id = self.prog.asserts.len() as u32;
         let mut b = Build { shift: u32::from(format!("{:?}", a.prop).contains("\"$future\"")), id, ..Build::default() };
         let future = b.shift > 0;
+        // the local variables (16.10): their hidden variables, of integral types
+        for n in &a.locals {
+            let Some(Sym::Sig(s)) = self.lookup(n, sid) else { return self.err(format!("local variable '{n}' not found")) };
+            if !matches!(self.sig_type(s), types::Type::Vec { .. }) {
+                return self.unsupported("a local variable of a type that is not integral");
+            }
+            b.locals.push((n.clone(), s));
+        }
         // (several clocks: the assertion steps at each tick of any of them)
         let multi = prop_clocked(&a.prop);
         if multi {
@@ -336,7 +396,6 @@ impl<'a> Compiler<'a> {
         debug_assert_eq!(top as usize, b.def.props.len() - 1);
         b.def.cover = a.kind == AssertKind::Cover;
         b.def.all_matches = a.kind == AssertKind::CoverSeq;
-        self.prog.asserts.push(std::mem::take(&mut b.def));
         // the numbers of passes and failures of a tick (for the action blocks)
         let counter = |c: &mut Self, what: &str| -> R<(String, u32)> {
             let name = format!("$assert{id}{what}");
@@ -348,6 +407,31 @@ impl<'a> Compiler<'a> {
         };
         let (pass_n, pass_slot) = counter(self, "pass")?;
         let (fail_n, fail_slot) = counter(self, "fail")?;
+        let (calls_n, calls_slot) = if b.calls.is_empty() { (String::new(), NONE) } else { counter(self, "calls")? };
+        b.def.counts = [pass_slot, fail_slot, calls_slot];
+        // frames: the local variables' words; unassigned, the type's default (x, or 0 for
+        // 2-state types)
+        let mut off = 0;
+        for &(_, s) in &b.locals {
+            let (slot, w) = (self.sig(s).slot, self.sig(s).width);
+            let n = rt::nw(w);
+            let words = 2 * n as u32;
+            b.def.locals.push(Part { slot, off, words });
+            let two = self.sigs.two_state.contains(&s);
+            let top = |i: usize| if i + 1 == n { rt::tmask(w) } else { !0 };
+            b.def.init_frame.extend((0..n).map(|i| if two { 0 } else { top(i) }));
+            b.def.init_frame.extend((0..n).map(|i| if two { 0 } else { top(i) }));
+            off += words;
+        }
+        let mut off = 0;
+        for v in &b.values {
+            let Some(Sym::Sig(s)) = self.lookup(&v.var, sid) else { unreachable!("declared by `value`") };
+            let words = 2 * rt::nw(self.sig(s).width) as u32;
+            b.def.values.push(Part { slot: self.sig(s).slot, off, words });
+            off += words;
+        }
+        b.def.calls = b.calls.iter().map(|c| c.1.iter().flatten().copied().collect()).collect();
+        self.prog.asserts.push(std::mem::take(&mut b.def));
         let name = self.scopes[sid].name.clone();
         self.begin_proc(name.clone(), ProcClass::Normal);
         let top_pc = self.here();
@@ -390,14 +474,6 @@ impl<'a> Compiler<'a> {
             let here = self.here();
             self.patch(j, here);
         }
-        let n = b.leaves.len() as u32;
-        let leaves = if n == 0 {
-            NONE
-        } else {
-            // leaf i is bit i
-            let v: Expr = ExprKind::Concat(b.leaves.iter().rev().cloned().collect()).into();
-            self.expr(&v, sid, n, false)?
-        };
         let flag = |k: usize| -> Expr { ExprKind::Ident(format!("$assert{id}clk{k}")).into() };
         // (several clocks: attempts start at the ticks of the first)
         let start = match (&a.start, multi) {
@@ -410,7 +486,31 @@ impl<'a> Compiler<'a> {
             Some(v) => self.expr(v, sid, 1, false)?,
             None => NONE,
         };
-        self.emit(Instr::Assert(rt::AssertOp::Tick { id, leaves, n, pass: pass_slot, fail: fail_slot, start }));
+        let n = b.leaves.len() as u32;
+        if b.locals.is_empty() {
+            let leaves = self.assert_eval(&b, sid, a.line)?;
+            self.emit(Instr::Assert(rt::AssertOp::Tick { id, leaves, n, start }));
+        } else {
+            // step; while it needs frames evaluated: evaluate them, step again
+            let (done_n, done) = counter(self, "done")?;
+            let (got_n, got) = counter(self, "got")?;
+            self.emit(Instr::Assert(rt::AssertOp::Begin { id, start }));
+            let again = self.here();
+            self.emit(Instr::Assert(rt::AssertOp::Run { id, done }));
+            let (c, cw) = self.truth(&ExprKind::Ident(done_n).into(), sid)?;
+            let to_eval = self.emit(Instr::Jz { c, w: cw, to: 0 });
+            let over = self.emit(Instr::Jmp { to: 0 });
+            let eval = self.here();
+            self.patch(to_eval, eval);
+            self.emit(Instr::Assert(rt::AssertOp::Next { id, got }));
+            let (c, cw) = self.truth(&ExprKind::Ident(got_n).into(), sid)?;
+            self.emit(Instr::Jz { c, w: cw, to: again });
+            let leaves = self.assert_eval(&b, sid, a.line)?;
+            self.emit(Instr::Assert(rt::AssertOp::Feed { id, leaves, n }));
+            self.emit(Instr::Jmp { to: eval });
+            let here = self.here();
+            self.patch(over, here);
+        }
         for k in 0..b.clocks.len() {
             self.stmt(&Stmt::Assign { lhs: flag(k), rhs: bit_expr("0"), nonblocking: false, timing: None, line: a.line }, sid)?;
         }
@@ -459,15 +559,23 @@ impl<'a> Compiler<'a> {
         if !matches!(pass, Stmt::Null) {
             actions.push(Stmt::Repeat { count: count(&pass_n), body: Box::new(pass), line: a.line });
         }
-        if !actions.is_empty() {
-            let any: Expr = ExprKind::Binary(BinOp::Or, Box::new(count(&pass_n)), Box::new(count(&fail_n))).into();
+        if !actions.is_empty() || !b.calls.is_empty() {
+            let mut any: Expr = ExprKind::Binary(BinOp::Or, Box::new(count(&pass_n)), Box::new(count(&fail_n))).into();
+            if !b.calls.is_empty() {
+                any = ExprKind::Binary(BinOp::Or, Box::new(any), Box::new(count(&calls_n))).into();
+            }
             let (c, cw) = self.truth(&any, sid)?;
             self.emit(Instr::Jz { c, w: cw, to: top_pc });
             if !a.procedural && !multi {
                 self.emit(Instr::Assert(rt::AssertOp::Reactive));
             }
-            let body = Stmt::Block { name: a.label.clone(), decls: vec![], imports: vec![], params: vec![], typedefs: vec![], stmts: actions, fork: None };
-            self.stmt(&body, sid)?;
+            if !b.calls.is_empty() {
+                self.match_calls(&b, id, sid, a.line)?;
+            }
+            if !actions.is_empty() {
+                let body = Stmt::Block { name: a.label.clone(), decls: vec![], imports: vec![], params: vec![], typedefs: vec![], stmts: actions, fork: None };
+                self.stmt(&body, sid)?;
+            }
         }
         self.emit(Instr::Jmp { to: top_pc });
         self.end_proc();
@@ -500,6 +608,52 @@ impl<'a> Compiler<'a> {
             self.prog.ctls[ctl as usize].triggers = trig;
             self.end_proc();
         }
+        Ok(())
+    }
+
+    /// Evaluate the values (into their variables) and the leaves of assertion `b` in the
+    /// frame in the local variables; the slot of the leaf bits.
+    fn assert_eval(&mut self, b: &Build, sid: usize, line: Loc) -> R<u32> {
+        for v in &b.values {
+            let st = Stmt::Assign { lhs: ExprKind::Ident(v.var.clone()).into(), rhs: v.sampled.clone(), nonblocking: false, timing: None, line };
+            self.stmt(&st, sid)?;
+        }
+        let n = b.leaves.len() as u32;
+        if n == 0 {
+            return Ok(NONE);
+        }
+        // leaf i is bit i
+        let v: Expr = ExprKind::Concat(b.leaves.iter().rev().cloned().collect()).into();
+        self.expr(&v, sid, n, false)
+    }
+
+    /// Run the subroutine calls of match items of assertion `id` that its ticks made, each
+    /// with its arguments' values.
+    fn match_calls(&mut self, b: &Build, id: u32, sid: usize, line: Loc) -> R<()> {
+        let name = format!("$assert{id}which");
+        let full = format!("{}.{name}", self.scopes[sid].name);
+        let s = self.new_var(full, 32, false);
+        self.prog.names.pop();
+        self.scopes[sid].syms.insert(name.clone(), Sym::Sig(s));
+        let which = self.sig(s).slot;
+        let top = self.here();
+        self.emit(Instr::Assert(rt::AssertOp::Call { id, which }));
+        let (c, cw) = self.truth(&ExprKind::Ident(name.clone()).into(), sid)?;
+        let done = self.emit(Instr::Jz { c, w: cw, to: 0 });
+        for (k, (st, args)) in b.calls.iter().enumerate() {
+            let mut st = st.clone();
+            for (e, v) in call_args(&mut st).unwrap().into_iter().zip(args) {
+                if let Some(v) = v {
+                    *e = Expr::new(ExprKind::Ident(b.values[*v as usize].var.clone()), e.line);
+                }
+            }
+            let k = ExprKind::Num(Number { size: None, signed: false, base: 10, based: false, digits: (k + 1).to_string(), fill: false });
+            let cond: Expr = ExprKind::Binary(BinOp::Eq, Box::new(ExprKind::Ident(name.clone()).into()), Box::new(k.into())).into();
+            self.stmt(&Stmt::If { cond, then_s: Box::new(st), else_s: None, line }, sid)?;
+        }
+        self.emit(Instr::Jmp { to: top });
+        let here = self.here();
+        self.patch(done, here);
         Ok(())
     }
 
@@ -592,6 +746,10 @@ impl<'a> Compiler<'a> {
                 b.cur = Some(self.clock_leaf(ev, b, sid)?);
                 return self.prop_def_here(x, b, sid);
             }
+            Property::Init(v, x) => {
+                let acts = self.init_acts(v, b, sid)?;
+                PropDef::Init(acts, self.prop_def(x, b, sid)?)
+            }
             // several clocks: the condition waits for a tick of its clock, as the antecedents
             // of `(c |-> x) and (!c |-> y)` do (16.12.8)
             Property::If(c, x, y) if !b.clocks.is_empty() => {
@@ -636,6 +794,215 @@ impl<'a> Compiler<'a> {
         }
         b.def.nfas.push(f.nfa);
         Ok(b.def.nfas.len() as u32 - 1)
+    }
+
+    /// The values of local variables (hidden variable names) for `subst`, after `acts`.
+    fn bind_map(b: &Build, acts: &[Act]) -> HashMap<String, Expr> {
+        let mut m = HashMap::new();
+        for a in acts {
+            if let Act::Assign { local, value } = *a {
+                m.insert(b.locals[local as usize].0.clone(), b.values[value as usize].src.clone());
+            }
+        }
+        m
+    }
+
+    /// The index of the local variable whose hidden variable is `n`.
+    fn local_index(&self, n: &str, b: &Build) -> R<u32> {
+        match b.locals.iter().position(|l| l.0 == n) {
+            Some(k) => Ok(k as u32),
+            None => self.err(format!("'{n}' is not a local variable of this assertion")),
+        }
+    }
+
+    /// The index of the value of `e` (on values, not sampled; evaluated in a frame).
+    fn value(&mut self, e: &Expr, b: &mut Build, sid: usize) -> R<u32> {
+        let named = self.named(e, sid);
+        let key = format!("{:?}", *named);
+        if let Some(&k) = b.value_keys.get(&key) {
+            return Ok(k);
+        }
+        let src: Expr = (*named).clone();
+        let sampled = self.at(e.line, |c| c.sampled(&src, b, sid))?;
+        let (w, signed) = match self.type_of(&sampled, sid)? {
+            types::Type::Vec { w, signed } => (w, signed),
+            _ => return self.unsupported("a value of this type in a match item"),
+        };
+        let k = b.values.len() as u32;
+        let name = format!("$assert{}val{k}", b.id);
+        let full = format!("{}.{name}", self.scopes[sid].name);
+        let sg = self.new_var(full, w, signed);
+        self.prog.names.pop();
+        self.scopes[sid].syms.insert(name.clone(), Sym::Sig(sg));
+        b.values.push(Value { src, var: name, sampled });
+        b.value_keys.insert(key, k);
+        Ok(k)
+    }
+
+    /// Edge `e` done after actions `binds` in the same tick: its leaves and values that read
+    /// local variables those assign read the assigned values instead. None: its condition
+    /// cannot hold.
+    fn subst_edge(&mut self, binds: &[Act], e: &Edge, b: &mut Build, sid: usize) -> R<Option<Edge>> {
+        let m = Self::bind_map(b, binds);
+        if m.is_empty() {
+            return Ok(Some(e.clone()));
+        }
+        let bound = |n: &str| m.contains_key(n);
+        let mut cond = Vec::new();
+        for &(l, pos) in &e.cond {
+            let l = match b.leaf_src[l as usize].clone() {
+                Some(src) if mentions(&src, &bound) => self.leaf(&subst(&src, &m), b, sid)?,
+                _ => l,
+            };
+            cond.push((l, pos));
+        }
+        let Some(cond) = and_cond(&[], &cond) else { return Ok(None) };
+        let mut acts = Vec::new();
+        for a in &e.acts {
+            acts.push(match *a {
+                Act::Assign { local, value } => {
+                    let src = b.values[value as usize].src.clone();
+                    let value = if mentions(&src, &bound) { self.value(&subst(&src, &m), b, sid)? } else { value };
+                    Act::Assign { local, value }
+                }
+                Act::Call(k) => {
+                    let (st, args) = b.calls[k as usize].clone();
+                    if !args.iter().flatten().any(|&v| mentions(&b.values[v as usize].src, &bound)) {
+                        Act::Call(k)
+                    } else {
+                        let mut out = Vec::new();
+                        for v in args {
+                            out.push(match v {
+                                Some(v) => {
+                                    let src = b.values[v as usize].src.clone();
+                                    Some(self.value(&subst(&src, &m), b, sid)?)
+                                }
+                                None => None,
+                            });
+                        }
+                        b.calls.push((st, out));
+                        Act::Call(b.calls.len() as u32 - 1)
+                    }
+                }
+            });
+        }
+        Ok(Some(Edge { cond, acts, to: e.to }))
+    }
+
+    /// `a ##0 b`: b's first tick is a's last (no match with an empty side); b's first tick
+    /// sees the local variables a's last assigns.
+    fn fuse(&mut self, a: &Frag, bf: &Frag, b: &mut Build, sid: usize) -> R<Frag> {
+        let (mut n, off) = Frag::joined(a, bf);
+        let firsts = bf.firsts(off);
+        for s in 0..a.n() as usize {
+            let mut add = Vec::new();
+            for e in &a.nfa.trans[s] {
+                if !a.nfa.accept[e.to as usize] {
+                    continue;
+                }
+                for f in &firsts {
+                    let Some(f) = self.subst_edge(&e.acts, f, b, sid)? else { continue };
+                    if let Some(c) = and_cond(&e.cond, &f.cond) {
+                        add.push(Edge { cond: c, acts: e.acts.iter().chain(&f.acts).copied().collect(), to: f.to });
+                    }
+                }
+            }
+            n.trans[s].extend(add);
+        }
+        for s in 0..a.n() as usize {
+            n.accept[s] = false;
+        }
+        Ok(Frag { nfa: n, empty: false })
+    }
+
+    /// `(f, items)`: the match items as actions of the transitions that end a match (on
+    /// copies of them that lead to a state of their own, the original ones going on).
+    fn match_frag(&mut self, f: Frag, items: &[SeqItem], b: &mut Build, sid: usize) -> R<Frag> {
+        if f.empty {
+            return self.unsupported("match items of a sequence that can match the empty sequence");
+        }
+        let mut n = f.nfa.clone();
+        let old = n.states();
+        for s in 0..old {
+            for e in &f.nfa.trans[s] {
+                if !f.nfa.accept[e.to as usize] {
+                    continue;
+                }
+                let mut acts = e.acts.clone();
+                for it in items {
+                    let m = Self::bind_map(b, &acts);
+                    match it {
+                        SeqItem::Assign(name, v) => {
+                            let local = self.local_index(name, b)?;
+                            let value = self.value(&subst(v, &m), b, sid)?;
+                            acts.push(Act::Assign { local, value });
+                        }
+                        SeqItem::Call(st) => {
+                            let k = self.match_call(st, &m, b, sid)?;
+                            acts.push(Act::Call(k));
+                        }
+                    }
+                }
+                let t = n.states() as u32;
+                n.accept.push(true);
+                n.trans.push(Vec::new());
+                n.trans[s].push(Edge { cond: e.cond.clone(), acts, to: t });
+            }
+        }
+        n.accept[..old].fill(false);
+        Ok(Frag { nfa: n, empty: false }.prune())
+    }
+
+    /// A subroutine call of a match item (`m`: the local variables assigned before it in
+    /// its tick): its index in `Build::calls`. Its arguments of integral types are values
+    /// of the tick; others are evaluated when it runs.
+    fn match_call(&mut self, st: &Stmt, m: &HashMap<String, Expr>, b: &mut Build, sid: usize) -> R<u32> {
+        let mut copy = st.clone();
+        let Some(args) = call_args(&mut copy) else { return self.unsupported("this match item") };
+        let mut out = Vec::new();
+        for a in args {
+            let src = subst(a, m);
+            let integral = matches!(self.type_of(&src, sid), Ok(types::Type::Vec { .. }));
+            if integral {
+                out.push(Some(self.value(&src, b, sid)?));
+            } else if mentions(&src, &|n| b.locals.iter().any(|l| l.0 == n)) {
+                return self.unsupported("a local variable in an argument of this type of a match item's call");
+            } else {
+                out.push(None);
+            }
+        }
+        b.calls.push((st.clone(), out));
+        Ok(b.calls.len() as u32 - 1)
+    }
+
+    /// The actions of initializers `v` of local variables (at a sequence's or property's
+    /// first tick, before it).
+    fn init_acts(&mut self, v: &[(String, Expr)], b: &mut Build, sid: usize) -> R<Vec<Act>> {
+        let mut acts = Vec::new();
+        for (n, e) in v {
+            let m = Self::bind_map(b, &acts);
+            let local = self.local_index(n, b)?;
+            let value = self.value(&subst(e, &m), b, sid)?;
+            acts.push(Act::Assign { local, value });
+        }
+        Ok(acts)
+    }
+
+    /// `f` after actions `acts` (initializers) at its first tick: a start state of its own
+    /// whose transitions do them first.
+    fn init_frag(&mut self, f: Frag, acts: &[Act], b: &mut Build, sid: usize) -> R<Frag> {
+        let mut n = f.nfa.clone();
+        let s0 = n.states() as u32;
+        let mut es = Vec::new();
+        for e in f.firsts(0) {
+            if let Some(e) = self.subst_edge(acts, &e, b, sid)? {
+                es.push(Edge { cond: e.cond, acts: acts.iter().chain(&e.acts).copied().collect(), to: e.to });
+            }
+        }
+        n.accept.push(false);
+        n.trans.push(es);
+        n.start = vec![s0];
+        Ok(Frag { nfa: n, empty: f.empty }.prune())
     }
 
     /// The tick counts of `c`: (lo, hi; None: unbounded).
@@ -723,8 +1090,8 @@ impl<'a> Compiler<'a> {
                     None
                 };
                 let f = match (lo, late) {
-                    (0, Some(l)) => Frag::or(&Frag::fuse(&x, &y), &l),
-                    (0, None) => Frag::fuse(&x, &y),
+                    (0, Some(l)) => Frag::or(&self.fuse(&x, &y, b, sid)?, &l),
+                    (0, None) => self.fuse(&x, &y, b, sid)?,
                     (_, Some(l)) => l,
                     (_, None) => unreachable!(),
                 };
@@ -770,6 +1137,15 @@ impl<'a> Compiler<'a> {
                 let any = Frag::star(&b.tick(vec![]));
                 Frag::intersect(&Frag::concat(&Frag::concat(&any, &x), &any), &y).prune()
             }
+            Sequence::Match(x, items) => {
+                let x = self.seq_frag(x, b, sid)?;
+                self.match_frag(x, items, b, sid)?
+            }
+            Sequence::Init(v, x) => {
+                let x = self.seq_frag(x, b, sid)?;
+                let acts = self.init_acts(v, b, sid)?;
+                self.init_frag(x, &acts, b, sid)?
+            }
         })
         .and_then(|f| {
             self.check_size(&f)?;
@@ -793,6 +1169,7 @@ impl<'a> Compiler<'a> {
         let t: Expr = ExprKind::Binary(BinOp::CaseEq, Box::new(ExprKind::Ident(name).into()), Box::new(one)).into();
         let k = b.leaves.len() as u32;
         b.leaves.push(t);
+        b.leaf_src.push(None);
         b.clocks.push((key, ev.clone(), k));
         Ok(k)
     }
@@ -810,6 +1187,7 @@ impl<'a> Compiler<'a> {
         }
         let k = b.leaves.len() as u32;
         b.leaves.push(t);
+        b.leaf_src.push(Some(e.clone()));
         b.keys.insert(key, k);
         Ok(k)
     }
@@ -827,6 +1205,10 @@ impl<'a> Compiler<'a> {
                     _ => unreachable!(),
                 };
                 let Some(Sym::Sig(s)) = sym else { return Ok(e.clone()) };
+                // (a local variable: the value of the thread's frame)
+                if b.locals.iter().any(|l| l.1 == s) {
+                    return Ok(e.clone());
+                }
                 let v = at(ExprKind::Ident(self.sample_sig(s, sid)?));
                 if b.shift == 0 {
                     return Ok(v);
@@ -855,6 +1237,9 @@ impl<'a> Compiler<'a> {
                 let v = self.sampled(x, b, sid)?;
                 if f == "$sampled" {
                     return Ok(v);
+                }
+                if mentions(&v, &|n| b.locals.iter().any(|l| l.0 == n)) {
+                    return self.unsupported(&format!("{f} of a local variable"));
                 }
                 let n = match args.get(1) {
                     Some(k) => self.const_int(k, sid)?,
