@@ -294,9 +294,34 @@ impl<'a> Compiler<'a> {
         if i.depth == 0 || self.sigs.md_dims.contains_key(&s) || i.real || i.string {
             return Ok(None);
         }
+        self.not_sparse(s)?;
+        let i = self.sig(s);
         let (lo, n) = (i.arr_lo, i.depth as i64);
         let idx = if self.sigs.desc_arrays.contains(&s) { (0..n).map(|k| lo + n - 1 - k).collect() } else { (0..n).map(|k| lo + k).collect() };
         Ok(Some((s, idx)))
+    }
+
+    /// An error for an operation on the whole of sparse array `s` (or on a subarray): it
+    /// goes element by element, too many to compile.
+    pub(crate) fn not_sparse(&self, s: u32) -> R<()> {
+        let i = self.sig(s);
+        if i.sparse {
+            return self.err(format!(
+                "array '{}' has {} elements: only its elements can be used, not the whole array or a part of it",
+                i.name, i.depth
+            ));
+        }
+        Ok(())
+    }
+
+    /// An error for an automatic array stored sparsely (its written elements would outlive
+    /// the call or block).
+    pub(crate) fn not_sparse_auto(&self, s: u32) -> R<()> {
+        let i = self.sig(s);
+        if i.sparse {
+            return self.err(format!("automatic array '{}' has {} elements, more than an automatic array can have here", i.name, i.depth));
+        }
+        Ok(())
     }
 
     /// The elements of the unpacked array named by `e` (a whole array, or a multi-dimensional
@@ -380,6 +405,7 @@ impl<'a> Compiler<'a> {
         if nidx >= dims.len() {
             return Ok(None);
         }
+        self.not_sparse(s)?;
         dims.drain(..nidx);
         Ok(Some((s, e.clone(), dims)))
     }

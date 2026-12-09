@@ -828,6 +828,7 @@ impl<'a> Compiler<'a> {
                                 self.sigs.has_dyn = true;
                             }
                             if (d.automatic || in_auto) && !shared {
+                                self.not_sparse_auto(s)?;
                                 self.sigs.automatic.insert(s);
                             }
                             if desc {
@@ -863,7 +864,7 @@ impl<'a> Compiler<'a> {
                                 self.subr.static_vars.insert(key, s);
                                 let i = self.sig(s);
                                 let lo = i.slot;
-                                let hi = lo + rt::words(i.width) * i.depth.max(1);
+                                let hi = lo + rt::words(i.width) * i.stored_elems() as u32;
                                 self.subr.static_mem.push((lo, hi));
                                 if let Some(init) = &dl.init {
                                     let init = &self.named(init, b);

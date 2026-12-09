@@ -775,6 +775,23 @@ impl<'a> Compiler<'a> {
             self.nets.cur_strength = None;
             return Ok(());
         }
+        // a sparse array with one constant value for every element: the value its memory's
+        // element holds for all of them
+        if self.sig(s).sparse {
+            if let ExprKind::Pattern(_, items) = &init.kind {
+                if let [PatItem::Default(v)] = items.as_slice() {
+                    if !is_real && self.is_const(v, sid) {
+                        let c = self.const_eval_in(v, width, sid)?;
+                        let (slot, n) = (self.sig(s).slot as usize, rt::nw(width));
+                        for i in 0..n {
+                            self.prog.mem[slot + i] = c.a[i];
+                            self.prog.mem[slot + n + i] = c.b[i];
+                        }
+                        return Ok(());
+                    }
+                }
+            }
+        }
         // an initializer that is not a constant expression (6.8: it need not be one) is
         // assigned at time 0, before the processes start
         if self.decl_init_const(init, s, nkind, is_real, depth, width, sid).is_err() {

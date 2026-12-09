@@ -1076,6 +1076,11 @@ impl Sim {
                 Instr::ArrRead { d, sig, ix } => {
                     let r = self.sigs[*sig as usize];
                     match self.index(ix) {
+                        Some(e) if e >= 0 && e < r.depth as i64 && self.is_sparse(*sig) => {
+                            let n = 2 * nw(r.width);
+                            let v = self.sparse_elem(*sig, e as u32).to_vec();
+                            self.mem[*d as usize..*d as usize + n].copy_from_slice(&v);
+                        }
                         Some(e) if e >= 0 && e < r.depth as i64 => {
                             let n = 2 * nw(r.width);
                             let src = r.slot as usize + e as usize * n;

@@ -56,6 +56,9 @@ impl<'a> Compiler<'a> {
                 (0, 0, false)
             };
             let sg = self.new_signal(format!("{path}.{}", dl.name), w, signed, depth, m, l, lo, SigKind::Reg);
+            if f.automatic {
+                self.not_sparse_auto(sg)?;
+            }
             if desc {
                 self.sigs.desc_arrays.insert(sg);
             }

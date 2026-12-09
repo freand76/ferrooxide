@@ -67,6 +67,10 @@ pub(crate) struct ArrayElems {
 /// Size of the shared scratch region for process temporaries, at the start of memory.
 const SCRATCH_WORDS: u32 = 1 << 16;
 
+/// An array of a variable needing this many memory words (64 MB) or more is stored
+/// sparsely (`SignalInfo::sparse`).
+const SPARSE_WORDS: u64 = 1 << 23;
+
 /// What a name in a scope stands for.
 #[derive(Clone, Debug)]
 pub(crate) enum Sym {
@@ -1057,7 +1061,9 @@ impl<'a> Compiler<'a> {
     ) -> u32 {
         let total_w = width;
         let mut depth = depth;
-        let mut elems = depth.max(1);
+        // a large array of a variable: one element in memory, the rest sparse (`SPARSE_WORDS`)
+        let sparse = kind != SigKind::Wire && depth > 0 && depth as u64 * 2 * rt::nw(total_w) as u64 >= SPARSE_WORDS;
+        let mut elems = if sparse { 1 } else { depth.max(1) };
         // refuse designs that would not fit (instead of running the machine out of memory)
         let need = elems as u64 * 2 * rt::nw(total_w) as u64 + self.prog.mem.len() as u64;
         if need > self.sigs.mem_limit_words {
@@ -1106,6 +1112,7 @@ impl<'a> Compiler<'a> {
             forced: false,
             string: false,
             event: false,
+            sparse,
         }, types::Type::vec(width, signed));
         self.prog.names.push((name, id));
         id
@@ -1147,7 +1154,7 @@ impl<'a> Compiler<'a> {
     /// Named events start at 0: a trigger toggles them, so every trigger is a change.
     pub(crate) fn zero_init(&mut self, s: u32) {
         let info = &self.prog.signals[s as usize];
-        let (slot, n) = (info.slot as usize, rt::words(info.width) as usize * info.depth.max(1) as usize);
+        let (slot, n) = (info.slot as usize, rt::words(info.width) as usize * info.stored_elems());
         for w in &mut self.prog.mem[slot..slot + n] {
             *w = 0;
         }
@@ -1168,7 +1175,7 @@ impl<'a> Compiler<'a> {
         info.real = true;
         self.sigs.types[s as usize] = types::Type::Real;
         let info = &self.prog.signals[s as usize];
-        let (slot, n) = (info.slot as usize, rt::words(info.width) as usize * info.depth.max(1) as usize);
+        let (slot, n) = (info.slot as usize, rt::words(info.width) as usize * info.stored_elems());
         for w in &mut self.prog.mem[slot..slot + n] {
             *w = 0;
         }

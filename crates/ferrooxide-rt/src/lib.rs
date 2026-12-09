@@ -101,6 +101,21 @@ pub struct SignalInfo {
     pub string: bool,
     /// a named event (a 1-bit signal toggled by each trigger)
     pub event: bool,
+    /// a large array stored sparsely: `slot` holds one element, the initial value of every
+    /// element not yet written; written ones live in pages outside the memory
+    /// (`vm::Sim`'s sparse store, keyed by `slot`)
+    pub sparse: bool,
+}
+
+impl SignalInfo {
+    /// The number of elements the signal's memory holds (one for a sparse array).
+    pub fn stored_elems(&self) -> usize {
+        if self.sparse {
+            1
+        } else {
+            self.depth.max(1) as usize
+        }
+    }
 }
 
 /// One trigger of an event control: (signal, edge, array element or NONE for the whole

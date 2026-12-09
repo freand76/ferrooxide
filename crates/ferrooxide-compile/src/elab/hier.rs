@@ -10,7 +10,7 @@ impl<'a> Compiler<'a> {
         let arr = self.array_of(a, ps)?;
         let e = self.const_value(i, ps)? - self.sig(arr).arr_lo;
         let info = self.sig(arr).clone();
-        if info.width != width || e < 0 || e >= info.depth as i64 {
+        if info.width != width || e < 0 || e >= info.depth as i64 || info.sparse {
             return None;
         }
         let e = e as u32;
@@ -33,6 +33,7 @@ impl<'a> Compiler<'a> {
             forced: false,
             string: info.string,
             event: info.event,
+            sparse: false,
         }, ty);
         self.nets.elem_alias.insert((arr, e), id);
         Some(id)

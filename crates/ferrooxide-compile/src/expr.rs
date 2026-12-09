@@ -890,8 +890,10 @@ impl<'a> Compiler<'a> {
                             let c = self.const_slot(&Const::fill('x', info.width));
                             return Ok(self.resize(c, info.width, w, s));
                         }
-                        let es = info.slot + e as u32 * rt::words(info.width);
-                        return Ok(self.resize(es, info.width, w, s));
+                        if !info.sparse {
+                            let es = info.slot + e as u32 * rt::words(info.width);
+                            return Ok(self.resize(es, info.width, w, s));
+                        }
                     }
                     let ix = self.index_of(i, sid, false, -info.arr_lo)?;
                     let d = self.tmp(info.width);
@@ -2105,10 +2107,12 @@ impl<'a> Compiler<'a> {
                 let info = self.sig(arr).clone();
                 if self.is_const(i, sid) {
                     let e = self.const_index(i, sid)?.map_or(-1, |v| v - info.arr_lo);
-                    if e >= 0 && e < info.depth as i64 {
+                    if e >= 0 && e < info.depth as i64 && !info.sparse {
                         return Ok(info.slot + e as u32 * rt::words(64));
                     }
-                    return Ok(rconst(self, 0.0));
+                    if e < 0 || e >= info.depth as i64 {
+                        return Ok(rconst(self, 0.0));
+                    }
                 }
                 let ix = self.index_of(i, sid, false, -info.arr_lo)?;
                 let d = self.tmp(64);

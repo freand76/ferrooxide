@@ -797,8 +797,14 @@ pub fn lower(code: &[Instr], sigs: &[SignalInfo], elem_sig: &std::collections::H
 /// Lower one instruction: a narrow op, else a wide one, else `Op::Gen`.
 fn lower1(ins: &Instr, sigs: &[SignalInfo], elem_sig: &std::collections::HashMap<(u32, u32), u32>) -> Op {
     if let Instr::Store { t, .. } = ins {
-        if sigs[t_sig(t) as usize].forced {
-            return Op::Gen; // the generic store applies the force mask
+        let i = &sigs[t_sig(t) as usize];
+        if i.forced || i.sparse {
+            return Op::Gen; // the generic store applies the force mask, finds sparse elements
+        }
+    }
+    if let Instr::ArrRead { sig, .. } = ins {
+        if sigs[*sig as usize].sparse {
+            return Op::Gen;
         }
     }
     let op = lower_narrow(ins, sigs, elem_sig);

@@ -168,12 +168,8 @@ wait machinery must not assume static targets (A3).
     sv-tests: level 1 won basejump `*_dma`, `*_dpi_clock_gen`, `*_dramsim3`,
     `*_ramulator_hbm` and `generated/easyUVM/top` (its import is never called).
     `uvm_c_stimulus_bl_example` calls C code the runner never builds, so it cannot pass
-    even with level 3. `cva6_tb_cv64a6_imafdc_sv39` gets
-    past its imports and then aborts ("memory allocation of 2147483648 bytes failed"):
-    `tc_sram`'s `init_val` needs ~2 GB, the runner caps the address space at 2 GB and
-    our own cap (`FX_MAX_MEM_MB`, 2048) lets the allocation through; it elaborates with
-    more memory. Fix: sparse storage for large unpacked arrays, or at least a clean
-    error instead of the abort (the cap should leave room for the rest of the process).
+    even with level 3. `cva6_tb_cv64a6_imafdc_sv39` passes since large arrays are sparse
+    (its `tc_sram` has 2^25 64-bit words).
 
 ## Testing pitfalls
 - Fork branches start last to first (trigger another branch after `#0`); `join_any` leaves
@@ -195,6 +191,10 @@ Data / testbench:
   only by ignored values still counts, and overlapping ignore ranges are counted twice;
   `$get_coverage` and the `$coverage_*` functions still report no coverage.
 - `shortreal` in struct members, properties, array elements holds a double.
+- Sparse arrays (variables of 64 MB or more, `SignalInfo::sparse`, `vm/sparse.rs`): only
+  element by element (no whole-array or slice assignment, comparison, port connection,
+  initializer other than `'{default: constant}`), not automatic; an edge on one element
+  (`@(posedge m[3])`) wakes on any change of the array.
 - Assoc arrays with unpacked struct keys: `foreach` only over array variables; arrays
   nested in a key's array members compare by handle. A process naming `blk.v` of a later
   block fails if it also declares a named block itself.

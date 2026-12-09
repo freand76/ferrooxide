@@ -96,7 +96,13 @@ impl Sim {
                     let r = self.sigs[*sig as usize];
                     let n = 2 * nw(r.width);
                     let base = r.slot as usize;
-                    let mut items: Vec<String> = (0..r.depth.max(1) as usize).map(|k| self.pattern_elem(&self.mem[base + k * n..base + (k + 1) * n], r.width, *signed, *elem)).collect();
+                    let sparse = self.is_sparse(*sig);
+                    let mut items: Vec<String> = (0..r.depth.max(1) as usize)
+                        .map(|k| {
+                            let words = if sparse { self.sparse_elem(*sig, k as u32) } else { &self.mem[base + k * n..base + (k + 1) * n] };
+                            self.pattern_elem(words, r.width, *signed, *elem)
+                        })
+                        .collect();
                     if *desc {
                         items.reverse();
                     }
@@ -471,7 +477,14 @@ impl Sim {
         ops::set_x(&mut self.mem, d, sw);
         let r = self.sigs[sig as usize];
         let nws = nw(r.width);
+        // (a sparse array's element: a copy of it)
+        let held: Option<Vec<u64>> = match res {
+            Res::Elem(e) | Res::ElemBits { e, .. } if self.is_sparse(sig) => Some(self.sparse_elem(sig, e).to_vec()),
+            _ => None,
+        };
         let (base, lsb, w, soff) = match res {
+            Res::Elem(_) if held.is_some() => (0, 0, r.width, 0),
+            Res::ElemBits { lsb, w, soff, .. } if held.is_some() => (0, lsb, w, soff),
             Res::Whole => (r.slot as usize, 0, r.width, 0),
             Res::Bits { lsb, w, soff } => (r.slot as usize, lsb, w, soff),
             Res::Elem(e) => (r.slot as usize + e as usize * 2 * nws, 0, r.width, 0),
@@ -481,7 +494,8 @@ impl Sim {
         let mut i = 0;
         while i < w {
             let len = (w - i).min(64);
-            let (va, xa) = (ops::get_bits(&self.mem, base, lsb + i, len), ops::get_bits(&self.mem, base + nws, lsb + i, len));
+            let src = held.as_deref().unwrap_or(&self.mem);
+            let (va, xa) = (ops::get_bits(src, base, lsb + i, len), ops::get_bits(src, base + nws, lsb + i, len));
             ops::set_bits(&mut self.mem, d, soff + i, len, va);
             ops::set_bits(&mut self.mem, d + nd, soff + i, len, xa);
             i += len;

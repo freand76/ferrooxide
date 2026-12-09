@@ -517,6 +517,10 @@ impl Sim {
 
     /// Write `src` (planes of a `sw`-bit value) into a signal, notifying on change.
     pub(super) fn apply(&mut self, sig: u32, res: Res, src: &[u64], sw: u32) {
+        if matches!(res, Res::Elem(_) | Res::ElemBits { .. }) && self.is_sparse(sig) {
+            self.sparse_apply(sig, res, src, nw(sw));
+            return;
+        }
         let r = self.sigs[sig as usize];
         let n = nw(r.width);
         let ns = nw(sw);
@@ -822,7 +826,16 @@ impl Sim {
                 let hn = n / 2;
                 let rs = self.sigs[sig as usize];
                 let nws = nw(rs.width);
+                // (a sparse array's element: a copy of it)
+                let held: Option<Vec<u64>> = match res {
+                    Res::Elem(e) | Res::ElemBits { e, .. } if self.is_sparse(sig) => Some(self.sparse_elem(sig, e).to_vec()),
+                    _ => None,
+                };
                 let (base, lsb0) = match res {
+                    _ if held.is_some() => (0, match res {
+                        Res::ElemBits { lsb, soff, .. } => lsb as i64 - soff as i64,
+                        _ => 0,
+                    }),
                     Res::Whole => (rs.slot as usize, 0),
                     Res::Bits { lsb, soff, .. } => (rs.slot as usize, lsb as i64 - soff as i64),
                     Res::Elem(e) => (rs.slot as usize + e as usize * 2 * nws, 0),
@@ -840,8 +853,9 @@ impl Sim {
                 for i in 0..nbits {
                     let (na, nb) = (ops::get_bits(&self.mem, s, i, 1), ops::get_bits(&self.mem, s + hn, i, 1));
                     let tb = lsb0 + i as i64;
+                    let old = held.as_deref().unwrap_or(&self.mem);
                     let (oa, ob) = if tb >= 0 && (tb as u32) < rs.width {
-                        (ops::get_bits(&self.mem, base, tb as u32, 1), ops::get_bits(&self.mem, base + nws, tb as u32, 1))
+                        (ops::get_bits(old, base, tb as u32, 1), ops::get_bits(old, base + nws, tb as u32, 1))
                     } else {
                         (na, nb)
                     };

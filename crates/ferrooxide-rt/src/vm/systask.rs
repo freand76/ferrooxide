@@ -765,8 +765,13 @@ impl Sim {
         loop {
             let e = a - lo;
             if e >= 0 && e < r.depth as i64 {
-                let base = r.slot as usize + e as usize * 2 * n;
-                let v = fmt::Val { a: &self.mem[base..base + n], b: &self.mem[base + n..base + 2 * n], w: r.width, signed: false };
+                let words = if self.is_sparse(sig) {
+                    self.sparse_elem(sig, e as u32)
+                } else {
+                    let base = r.slot as usize + e as usize * 2 * n;
+                    &self.mem[base..base + 2 * n]
+                };
+                let v = fmt::Val { a: &words[..n], b: &words[n..], w: r.width, signed: false };
                 out.push_str(&fmt::fmt_radix(&v, if hex { 4 } else { 1 }, true));
                 out.push('\n');
             }

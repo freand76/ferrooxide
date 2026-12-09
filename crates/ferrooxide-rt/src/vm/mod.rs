@@ -16,6 +16,7 @@ mod heap;
 mod systask;
 mod dist;
 mod foreign;
+mod sparse;
 
 pub(crate) use sched::comb_graph;
 use self::{dist::*, sched::*, unit::*};
@@ -397,6 +398,8 @@ pub struct Sim {
     group_rev: Vec<bool>,
     /// (array, element) -> virtual signal of that element
     elem_sig: HashMap<(u32, u32), u32>,
+    /// the written pages of sparse arrays, by the array's slot (`sparse.rs`)
+    sparse: HashMap<u32, sparse::Pages>,
     /// per signal: some element of this array has its own (virtual or alias) signal
     has_elem: Vec<bool>,
     /// number of real signals (virtual element signals follow)
@@ -558,7 +561,8 @@ impl Sim {
         }
         for c in &prog.ctls {
             for &(sig, _, e) in &c.triggers {
-                if e != NONE && !elem_sig.contains_key(&(sig, e)) {
+                // (a sparse array's elements have no memory of their own: the array wakes)
+                if e != NONE && !prog.signals[sig as usize].sparse && !elem_sig.contains_key(&(sig, e)) {
                     elem_sig.insert((sig, e), (nsig + vsig_of.len()) as u32);
                     vsig_of.push((sig, e));
                 }
@@ -586,7 +590,7 @@ impl Sim {
                 },
             };
             for &(sig, edge, e) in &c.triggers {
-                let sig = if e != NONE { elem_sig[&(sig, e)] } else { sig };
+                let sig = if e != NONE && !prog.signals[sig as usize].sparse { elem_sig[&(sig, e)] } else { sig };
                 if proc != NONE && proc < nprocs && ranks[proc as usize] != NONE {
                     per_sig_c[sig as usize].push(ranks[proc as usize]);
                 } else {
@@ -753,6 +757,7 @@ impl Sim {
                 v
             },
             elem_sig,
+            sparse: HashMap::new(),
             nreal: nsig as u32,
             mem: prog.mem.clone(),
             sigs,

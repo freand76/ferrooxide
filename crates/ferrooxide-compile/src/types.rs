@@ -830,7 +830,7 @@ impl<'a> Compiler<'a> {
             if !two.is_empty() {
                 let info = self.sig(s);
                 let (slot, n) = (info.slot as usize, rt::nw(info.width) as usize);
-                for e in 0..info.depth.max(1) as usize {
+                for e in 0..info.stored_elems() {
                     let base = slot + 2 * n * e;
                     for &(off, w) in &two {
                         for b in off..off + w {
@@ -855,7 +855,7 @@ impl<'a> Compiler<'a> {
                 self.intern(b"");
                 let info = self.sig(s);
                 let (slot, n) = (info.slot as usize, rt::nw(info.width) as usize);
-                for e in 0..info.depth.max(1) as usize {
+                for e in 0..info.stored_elems() {
                     let base = slot + 2 * n * e;
                     for &off in &zero {
                         for b in off..off + 64 {

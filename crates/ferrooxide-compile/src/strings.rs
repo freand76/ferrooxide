@@ -30,7 +30,7 @@ impl<'a> Compiler<'a> {
         i.string = true;
         self.sigs.types[s as usize] = Type::Str;
         let i = &self.prog.signals[s as usize];
-        let (slot, n) = (i.slot as usize, 2 * rt::nw(i.width) * i.depth.max(1) as usize);
+        let (slot, n) = (i.slot as usize, 2 * rt::nw(i.width) * i.stored_elems());
         for k in 0..n {
             self.prog.mem[slot + k] = 0;
         }
