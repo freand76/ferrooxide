@@ -1149,6 +1149,17 @@ impl<'a> Compiler<'a> {
                     self.line = *line;
                     self.file = self.scopes[*scope].file.clone();
                     self.check_no_assign_expr(expr)?;
+                    // an untyped assignment pattern takes the port's type (IEEE 1800-2017
+                    // 10.9: an assignment-like context, 23.3.2)
+                    let typed;
+                    let expr = if untyped_pattern(expr) {
+                        let i = self.sig(*child_sig);
+                        let t = self.layout(*child_sig).map(|l| (*l).clone()).unwrap_or_else(|| crate::types::Packed::vector(vec![(i.msb, i.lsb)], i.signed, false));
+                        typed = self.with_target(expr, Some(&t), *scope)?;
+                        typed.as_ref().unwrap_or(expr)
+                    } else {
+                        expr
+                    };
                     self.assign_proc(stmt::Lhs::Sig(*child_sig), stmt::Rhs::Expr(expr, *scope), None)?;
                 }
                 Job::Udp { module, terms, delay, scope, line } => {
@@ -1164,6 +1175,15 @@ impl<'a> Compiler<'a> {
             }
         }
         Ok(())
+    }
+}
+
+/// `e` is an assignment pattern without a type, or a conditional choosing one.
+fn untyped_pattern(e: &Expr) -> bool {
+    match &e.kind {
+        ExprKind::Pattern(None, _) => true,
+        ExprKind::Cond(_, a, b) => untyped_pattern(a) || untyped_pattern(b),
+        _ => false,
     }
 }
 

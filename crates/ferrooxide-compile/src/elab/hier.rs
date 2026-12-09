@@ -425,8 +425,9 @@ impl<'a> Compiler<'a> {
         }
         for (k, pn) in m.ports.iter().enumerate() {
             let Some(Some(e)) = port_conns.get(pn) else { continue };
-            // `'0`, `'1`, `'x`, `'z` take the port's width (IEEE 1800-2017 5.7.1)
-            if matches!(&e.kind, ExprKind::Num(n) if n.fill) {
+            // `'0`, `'1`, `'x`, `'z` take the port's width (IEEE 1800-2017 5.7.1), an untyped
+            // assignment pattern its type
+            if matches!(&e.kind, ExprKind::Num(n) if n.fill) || matches!(&e.kind, ExprKind::Pattern(None, _)) {
                 continue;
             }
             let Some(Sym::Sig(s)) = self.scopes[sid].syms.get(pn).cloned() else { continue };

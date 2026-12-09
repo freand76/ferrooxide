@@ -1307,7 +1307,7 @@ impl<'a> Compiler<'a> {
             Sel::Part(_, w, _) => self.const_value(w, sid)?,
             _ => return None,
         };
-        Some(Packed { dims: vec![(w - 1, 0)], signed: false, int_kind: false, fields: None, leaf: Leaf::Bits, enum_names: None, enum_dims: 0, class: None, dyn_arr: None, two_state: false, short_real: false })
+        Some(Packed::vector(vec![(w - 1, 0)], false, false))
     }
 
     /// `e` with the assignment patterns at its top (or in a conditional's branches) resolved
