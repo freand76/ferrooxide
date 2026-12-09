@@ -1483,6 +1483,9 @@ impl<'a> Compiler<'a> {
                 self.sys_task(name, args, sid)?;
             }
             Stmt::Foreign(f) => self.foreign_call(f, sid)?,
+            // (a prototype checked as an uncalled subroutine: its calls go to its bodies,
+            // `exported_call`)
+            Stmt::Exported { .. } => {}
             Stmt::MethodCall { obj, name, args, line } => {
                 self.line = *line;
                 if self.mode_method(obj, name, args, sid)?.is_some() {

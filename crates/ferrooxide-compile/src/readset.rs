@@ -213,7 +213,7 @@ impl<'a> Compiler<'a> {
     /// (`reads_stmt`; `locals`: the variables of the blocks inside)
     fn reads_stmt_inner(&self, st: &Stmt, sid: usize, out: &mut Vec<(u32, u32)>, locals: &mut Vec<u32>) {
         match st {
-            Stmt::Null | Stmt::Foreign(_) | Stmt::Disable { .. } | Stmt::Trigger { .. } | Stmt::Break { .. } | Stmt::Continue { .. } | Stmt::WaitFork { .. } | Stmt::NoMatch { .. } => {}
+            Stmt::Null | Stmt::Foreign(_) | Stmt::Exported { .. } | Stmt::Disable { .. } | Stmt::Trigger { .. } | Stmt::Break { .. } | Stmt::Continue { .. } | Stmt::WaitFork { .. } | Stmt::NoMatch { .. } => {}
             Stmt::Discard { e, .. } => self.reads_expr(e, sid, out),
             // (the action runs in a process of its own)
             Stmt::Deferred { cond, .. } => self.reads_expr(cond, sid, out),

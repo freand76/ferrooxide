@@ -240,6 +240,9 @@ impl<'a> Compiler<'a> {
         sid: usize,
         as_task: bool,
     ) -> R<(Option<u32>, u32, bool)> {
+        if let Some(&(s, g)) = self.subr.export_calls.get(name) {
+            return self.call_resolved(g, s, &g.name, None, args, sid);
+        }
         let Some((f, fs_def)) = self.lookup_func(name, sid) else {
             // `x.rand_mode()`, `c.constraint_mode(0)` of a member named without `this`
             if let Some((base, m)) = name.rsplit_once('.').filter(|(_, m)| *m == "rand_mode" || *m == "constraint_mode") {
@@ -395,6 +398,9 @@ impl<'a> Compiler<'a> {
         } else {
             args
         };
+        if let Stmt::Exported { forkjoin } = f.body {
+            return self.exported_call(f, fs_def, forkjoin, args, sid);
+        }
         // missing trailing arguments and empty ones take their default values (IEEE 1800
         // 13.5.3), evaluated in the subroutine's scope (`dflt`: after the other inputs and
         // `this` are bound)
@@ -696,6 +702,48 @@ impl<'a> Compiler<'a> {
             }
             None => (None, 0, false),
         })
+    }
+
+    /// A call of `extern` subroutine `f` of the interface instance of scope `iface` (IEEE
+    /// 1800-2017 25.7.4): of the body a module connected to it gives (`task port.name`), or,
+    /// `extern forkjoin`, of those of all such modules at once (a fork joining them all).
+    fn exported_call(&mut self, f: &'a SubroutineDecl, iface: usize, forkjoin: bool, args: &[Expr], sid: usize) -> R<(Option<u32>, u32, bool)> {
+        let bodies = self.exported_bodies(iface, &f.name);
+        let inst = self.scopes[iface].name.clone();
+        match (bodies.as_slice(), forkjoin) {
+            ([], _) => self.err(format!("no module connected to interface '{inst}' gives the body of '{}' (`task <port>.{}`)", f.name, f.name)),
+            ([(s, g)], _) => self.call_resolved(g, *s, &g.name, None, args, sid),
+            (_, false) => self.err(format!("'{}' of interface '{inst}' has bodies in several modules: only an `extern forkjoin` task may", f.name)),
+            (v, true) => {
+                let mut stmts = Vec::new();
+                for &(s, g) in v {
+                    let n = format!("$export{}", self.subr.export_calls.len());
+                    self.subr.export_calls.insert(n.clone(), (s, g));
+                    stmts.push(Stmt::TaskCall { name: n, args: args.to_vec(), line: self.line });
+                }
+                let fork = Stmt::Block { name: None, decls: vec![], imports: vec![], params: vec![], typedefs: vec![], stmts, fork: Some(Join::All) };
+                let fork: &'a Stmt = Box::leak(Box::new(fork));
+                self.stmt(fork, sid)?;
+                Ok((None, 0, false))
+            }
+        }
+    }
+
+    /// The bodies of `extern` subroutine `name` of the interface instance of scope `iface`:
+    /// `task port.name` in modules whose `port` is that instance (declaring scope, body), in
+    /// elaboration order.
+    fn exported_bodies(&self, iface: usize, name: &str) -> Vec<(usize, &'a SubroutineDecl)> {
+        let mut v = Vec::new();
+        for s in 0..self.scopes.len() {
+            for (k, &g) in &self.scopes[s].funcs {
+                let Some((port, m)) = k.split_once('.') else { continue };
+                if m == name && self.hier_scope(&[port.to_string()], s) == Some(iface) {
+                    v.push((s, g));
+                }
+            }
+        }
+        v.sort_by_key(|x| x.0);
+        v
     }
 
     /// The `ref` arguments of an inlined call that are variables of the formal's type, or

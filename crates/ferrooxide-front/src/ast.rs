@@ -1344,6 +1344,13 @@ pub enum Stmt {
     /// the body of an imported DPI-C subroutine (IEEE 1800-2017 35.5): the call of its C
     /// function with the subroutine's arguments
     Foreign(std::rc::Rc<ForeignImport>),
+    /// the body of an `extern` task or function of an interface (IEEE 1800-2017 25.7.4): a
+    /// call runs the one a module connected to the interface defines (`task port.name`);
+    /// `forkjoin`: those of all such modules, at once
+    Exported {
+        /// `extern forkjoin`
+        forkjoin: bool,
+    },
     /// a system task call
     SysTask {
         /// its name

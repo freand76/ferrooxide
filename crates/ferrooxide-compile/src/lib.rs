@@ -516,6 +516,9 @@ pub(crate) struct Code<'a> {
 /// Functions and tasks: instances, inlining, recursion.
 #[derive(Default)]
 pub(crate) struct Subr<'a> {
+    /// the calls of the bodies of an `extern forkjoin` task, by the hidden names the fork's
+    /// branches call them by (`exported_call`): (the declaring scope, the body)
+    pub(crate) export_calls: HashMap<String, (usize, &'a SubroutineDecl)>,
     /// the instances of functions and tasks: (declaring scope, name) -> instance
     pub(crate) func_inst: HashMap<(usize, String), FuncInst>,
     /// per class: the function its objects' `randomize()` calls (`random.rs`)

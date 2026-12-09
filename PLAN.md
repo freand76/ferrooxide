@@ -36,8 +36,9 @@ wait machinery must not assume static targets (A3).
      `prop_def`); left: several leading clocks without an outer one, sampled value
      functions under several clocks.
    - `ref` of waiting tasks (needs item 3).
-   - `extern [forkjoin]` tasks of interfaces and `task port.t()` (parsed, not elaborated).
-     Checkers are done: an instance is the body expanded as a named generate block,
+   - Done: `extern [forkjoin]` subroutines of interfaces with `task port.t()` bodies
+     (`Stmt::Exported`, `call.rs` `exported_call`: the bodies found by the port's instance
+     at the call; several only for `forkjoin`, run as a fork). Checkers are done: an instance is the body expanded as a named generate block,
      formals bound to actuals as for named sequences (`lower/checker.rs`, checker frames
      in `Sva::env`).
    - covergroups: done as a class per covergroup (`lower/cover.rs`; leftovers under
@@ -300,7 +301,9 @@ Data / testbench:
 - Slices with run-time bounds; `$is_signed`; `type(e)` beyond variables and operators.
 - `bind` into one instance or a list of instances (only into all instances of a module).
 - Nested modules with ports instantiated from outside; multi-dim interface port arrays;
-  modport directions not enforced. Virtual interface via `null` reaches the last instance;
+  modport directions not enforced (nor `export`/`import` of subroutines: an `extern` one is
+  found by name; `export task name(...)` prototypes in a modport are not checked). Virtual
+  interface via `null` reaches the last instance;
   parameter values of virtual interface types are not checked.
 - `P::c.x = 1`; `import` in subroutines and in blocks of a package that exports names;
   `$unit::name` (IEEE 1800-2017 3.12.1).

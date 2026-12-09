@@ -992,6 +992,7 @@ impl Printer {
             }
             Stmt::Timed { timing: t, body, .. } => self.stmt_prefixed(&timing(t), body),
             Stmt::Wait { cond, body, .. } => self.stmt_prefixed(&format!("wait ({})", expr(cond)), body),
+            Stmt::Exported { forkjoin } => self.line(format!("extern{};", if *forkjoin { " forkjoin" } else { "" })),
             Stmt::Foreign(f) => {
                 let p: Vec<String> = f.ports.iter().map(|p| format!("{:?} {}{}", p.dir, p.name, if p.unpacked { "[]" } else { "" })).collect();
                 let q = if f.pure { "pure " } else if f.context { "context " } else { "" };

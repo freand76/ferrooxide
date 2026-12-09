@@ -616,11 +616,28 @@ impl Lower {
     /// Lower a function or task (`method`: of a class).
     fn subroutine_here(&mut self, s: &t::Subroutine, method: bool) -> Result<SubroutineDecl> {
         let line = s.loc;
-        if s.iface.is_some() {
-            return self.unsupported(s.loc, "a task or function of an interface port (exported by its modport)");
+        // `task port.name`: the body of the `extern` subroutine of the interface at `port`
+        // (IEEE 1800-2017 25.7.4), named `port.name` here
+        if let Some(port) = &s.iface {
+            let mut name = s.name.clone();
+            name.name = format!("{port}.{}", s.name.name);
+            let plain = t::Subroutine { iface: None, name, ..s.clone() };
+            return self.subroutine_here(&plain, method);
         }
+        // `extern [forkjoin]` in an interface: a prototype whose body a connected module gives
         if s.quals.contains(&Kw::Extern) && !method {
-            return self.unsupported(s.loc, "an `extern` task or function of an interface");
+            if s.body.is_some() {
+                return self.err(s.loc, "an `extern` task or function has no body here");
+            }
+            let quals = s.quals.iter().copied().filter(|q| !matches!(q, Kw::Extern | Kw::Forkjoin)).collect();
+            let forkjoin = s.quals.contains(&Kw::Forkjoin);
+            if forkjoin && !s.is_task {
+                return self.err(s.loc, "only a task can be `extern forkjoin`");
+            }
+            let proto = t::Subroutine { quals, body: Some((vec![], vec![])), ..s.clone() };
+            let mut d = self.subroutine_here(&proto, method)?;
+            d.body = Stmt::Exported { forkjoin };
+            return Ok(d);
         }
         if !s.quals.is_empty() && !method {
             return self.unsupported(s.loc, "a qualified subroutine (class method)");
