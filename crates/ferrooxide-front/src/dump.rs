@@ -659,6 +659,10 @@ impl Printer {
                 }
             }
             Item::Subroutine(f) => self.subroutine(f),
+            Item::DpiExport(e) => {
+                let kw = if e.is_task { "task" } else { "function" };
+                self.line(format!("export \"{}\" = {kw} {};", e.c_name, e.name));
+            }
             Item::Clocking(c) => {
                 let skew = |s: &ClockSkew| match s {
                     ClockSkew::Step => "1step".to_string(),

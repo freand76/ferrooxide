@@ -365,7 +365,6 @@ impl Lower {
             // (see `module_item`)
             // (attributes at file scope name nothing that could make them invalid)
             t::Item::Empty(_) | t::Item::Attributes(..) => Ok(()),
-            t::Item::Dpi(d) if !d.import => Ok(()),
             t::Item::Directive(d, _) => {
                 self.directive(d);
                 Ok(())

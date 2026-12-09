@@ -190,6 +190,8 @@ pub struct Program {
     pub names: Vec<(String, u32)>,
     /// the module of each instance, by hierarchical path (`%l`)
     pub cells: std::collections::HashMap<String, String>,
+    /// the functions exported to foreign code (`export "DPI-C"`), each instance
+    pub dpi_exports: Vec<dpi::DpiExport>,
     /// the order in which the processes start at time 0 (empty: by index)
     pub start_order: Vec<u32>,
     /// strings known at compile time; a handle is an index (0: the empty string)

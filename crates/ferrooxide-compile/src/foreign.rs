@@ -5,7 +5,7 @@
 use crate::types::{DynKind, Type};
 use crate::*;
 use ferrooxide_front::ast::{ForeignImport, ForeignPort, RealKw};
-use rt::dpi::{CType, DpiArg, DpiCall};
+use rt::dpi::{CType, DpiArg, DpiCall, DpiExport};
 
 impl<'a> Compiler<'a> {
     /// The body of an imported subroutine (in its scope `sid`): the call of its C function,
@@ -62,6 +62,11 @@ impl<'a> Compiler<'a> {
         let Some(Sym::Sig(s)) = self.lookup(&p.name, sid) else {
             return self.err(format!("argument '{}' of an imported subroutine is not a variable", p.name));
         };
+        self.dpi_arg_of(s, p, sid)
+    }
+
+    /// Formal `p` (variable `s`, in scope `sid`) as C sees it.
+    fn dpi_arg_of(&mut self, s: u32, p: &ForeignPort, sid: usize) -> R<DpiArg> {
         let mut info = self.sig(s).clone();
         // an open array (35.5.6.1): a dynamic array variable, C gets a handle
         let open = match self.sig_type(s) {
@@ -134,5 +139,84 @@ impl<'a> Compiler<'a> {
         };
         // (packed vectors and arrays always go by pointer, H.7.5, H.7.6)
         Ok(DpiArg { slot: info.slot, w: info.width, signed: info.signed, ty, out, inp, elems, order, open })
+    }
+
+    /// The subroutines exported to foreign code (35.7): each a shared subroutine C calls
+    /// through `rt::dpi` (`Program::dpi_exports`), one per instance of its scope.
+    pub(crate) fn dpi_exports(&mut self) -> R<()> {
+        let list = std::mem::take(&mut self.subr.dpi_exports);
+        for (sid, e) in list {
+            self.file = self.scopes[sid].file.clone();
+            self.line = e.line;
+            let what = if e.is_task { "task" } else { "function" };
+            let Some(f) = self.scopes[sid].funcs.get(&e.name).copied() else {
+                return self.err(format!("exported {what} '{}' is not declared in this scope", e.name));
+            };
+            if f.is_task != e.is_task {
+                return self.err(format!("'{}' is exported as a {what} but is not one", e.name));
+            }
+            // (without foreign code nothing calls it)
+            if !rt::dpi::any_loaded() {
+                continue;
+            }
+            if e.is_task {
+                return self.err(format!("exporting task '{}' to foreign code is not supported", e.name));
+            }
+            let key = (sid, if f.automatic { format!("{}#unit", f.name) } else { f.name.clone() });
+            let unit = match self.subr.units.get(&key).copied() {
+                Some(u) => Some(u),
+                None if self.unit_ok(f, sid) => self.compile_unit(f, &key)?,
+                None => None,
+            };
+            let Some(unit) = unit else {
+                return self.err(format!("exported function '{}' cannot be called from foreign code: it has unpacked array outputs or results", e.name));
+            };
+            self.file = self.scopes[sid].file.clone();
+            self.line = e.line;
+            let (fscope, ret, ports) = {
+                let fi = &self.subr.func_inst[&key];
+                (fi.scope, fi.ret, fi.ports.clone())
+            };
+            let mut formals = Vec::new();
+            for d in f.decls.iter() {
+                let Some(dir) = d.dir else { continue };
+                for n in &d.names {
+                    formals.push(ForeignPort { name: n.name.clone(), dir, ty: d.ty.clone(), unpacked: !n.dims.is_empty() || n.heap.is_some() });
+                }
+            }
+            let mut args = Vec::new();
+            for (p, &(_, s)) in formals.iter().zip(&ports) {
+                if p.unpacked {
+                    return self.err(format!("argument '{}' of exported function '{}': unpacked arrays are not supported", p.name, e.name));
+                }
+                args.push(self.dpi_arg_of(s, p, fscope)?);
+            }
+            let ret = match (ret, &f.ret) {
+                (Some(r), Some(ty)) => {
+                    let p = ForeignPort { name: f.name.clone(), dir: Dir::Output, ty: Rc::new(ty.clone()), unpacked: false };
+                    let a = self.dpi_arg_of(r, &p, fscope)?;
+                    if matches!(a.ty, CType::BitVec | CType::LogicVec) {
+                        return self.err(format!("the result of exported function '{}' must be void, byte, shortint, int, longint, real, shortreal, chandle, string or a scalar bit or logic", e.name));
+                    }
+                    Some(a)
+                }
+                (Some(_), None) => return self.err(format!("exported function '{}' needs a result type", e.name)),
+                _ => None,
+            };
+            // (where the call's results go: the result, then outputs and inouts)
+            let mut dsts = Vec::new();
+            for a in ret.iter().chain(args.iter().filter(|a| a.out)) {
+                dsts.push(self.prog.mem.len() as u32);
+                let n = 2 * rt::nw(a.w);
+                self.prog.mem.extend(std::iter::repeat_n(0, n));
+            }
+            let floats = args.iter().filter(|a| matches!(a.ty, CType::Real | CType::ShortReal) && !a.out).count();
+            if floats > rt::dpi::FLOAT_REGS || args.len() - floats > rt::dpi::INT_REGS {
+                return self.err(format!("exported function '{}' has more arguments than are supported", e.name));
+            }
+            let scope = rt::dpi::scope_id(&self.scopes[sid].name);
+            self.prog.dpi_exports.push(DpiExport { c_name: e.c_name.clone(), scope, unit, args, ret, dsts });
+        }
+        Ok(())
     }
 }

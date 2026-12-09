@@ -640,6 +640,19 @@ pub struct ForeignImport {
     pub line: Loc,
 }
 
+/// A subroutine exported to foreign code (`export "DPI-C" [c_name =] function f;`).
+#[derive(Debug, Clone)]
+pub struct ForeignExport {
+    /// the C name (`c_name =`, else the subroutine's name)
+    pub c_name: String,
+    /// the subroutine's name
+    pub name: String,
+    /// a task (else a function)
+    pub is_task: bool,
+    /// where the export is
+    pub line: Loc,
+}
+
 /// A formal argument (or the result) of an imported DPI-C subroutine.
 #[derive(Debug, Clone)]
 pub struct ForeignPort {
@@ -729,6 +742,8 @@ pub enum Item {
     },
     /// a function or task
     Subroutine(Box<SubroutineDecl>),
+    /// `export "DPI-C" function f;`: f callable from foreign code (IEEE 1800-2017 35.7)
+    DpiExport(ForeignExport),
     /// a class
     Class(std::rc::Rc<ClassDecl>),
     /// a specialization `C #(args)` the module or package names (made by the compiler

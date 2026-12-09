@@ -208,16 +208,17 @@ fn main() -> ExitCode {
     }
     // (the functions of svdpi.h stay in the program for the libraries to call)
     std::hint::black_box(ferrooxide_rt::dpi::exports());
-    if !foreign.is_empty() && !parse_only && !dump_syntax && !dump_ast {
-        if let Err(e) = foreign.load() {
-            eprintln!("ferrooxide: {e}");
-            return ExitCode::from(1);
-        }
-    }
     if max_time.is_some() && (mcp_mode || interactive || cdsp_addr.is_some()) {
         eprintln!("ferrooxide: warning: --max-time is ignored with -i, --cdsp and --mcp (run to a time there)");
     }
     if mcp_mode {
+        // (the designs it loads later have no exports to foreign code)
+        if !foreign.is_empty() {
+            if let Err(e) = foreign.load(&[]) {
+                eprintln!("ferrooxide: {e}");
+                return ExitCode::from(1);
+            }
+        }
         let initial = (!files.is_empty()).then(|| session::LoadOptions {
             files: files.clone(),
             defines: opts.defines.iter().map(|(k, v)| (k.clone(), v.clone())).collect(),
@@ -262,6 +263,12 @@ fn main() -> ExitCode {
     if dump_ast {
         print!("{}", ferrooxide_front::dump::modules(&modules));
         return ExitCode::SUCCESS;
+    }
+    if !foreign.is_empty() {
+        if let Err(e) = foreign.load(&modules) {
+            eprintln!("ferrooxide: {e}");
+            return ExitCode::from(1);
+        }
     }
     let t1 = Instant::now();
     let (mut prog, warnings, findings) = match ferrooxide_compile::compile_dialect(&modules, &tops, lint, dialect.clone()) {

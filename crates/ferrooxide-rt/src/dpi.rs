@@ -83,6 +83,11 @@ pub fn scope_id(name: &str) -> usize {
     v.len()
 }
 
+/// The scope of the running call.
+pub fn current_scope() -> usize {
+    CURRENT.load(Ordering::Relaxed)
+}
+
 /// Make `scope` the scope of the running call; the previous one.
 pub fn enter_scope(scope: usize) -> usize {
     CURRENT.swap(scope, Ordering::Relaxed)
@@ -185,6 +190,59 @@ pub struct DpiCall {
     pub ret: Option<DpiArg>,
     /// the scope of the import's declaration (`scope_id`): the call's context (35.5.3)
     pub scope: usize,
+}
+
+/// A function of the design foreign code can call (35.7): one instance of it.
+#[derive(Clone, Debug)]
+pub struct DpiExport {
+    /// the C name
+    pub c_name: String,
+    /// the scope it is declared in (`scope_id`): the instance `svSetScope` chooses
+    pub scope: usize,
+    /// its shared subroutine (`Program::units`)
+    pub unit: u32,
+    /// its formal arguments in order (their variables in the unit's frame)
+    pub args: Vec<DpiArg>,
+    /// its result
+    pub ret: Option<DpiArg>,
+    /// where the call's results go: the result, then the outputs and inouts in order
+    pub dsts: Vec<u32>,
+}
+
+/// The C names of the exports the loaded shim defines, by the id it calls with
+/// (`set_export_names`).
+static EXPORT_NAMES: std::sync::Mutex<Vec<String>> = std::sync::Mutex::new(Vec::new());
+
+/// The C names of the exports, in the order of the ids the shim (`export_shim`) passes.
+pub fn set_export_names(names: Vec<String>) {
+    *EXPORT_NAMES.lock().unwrap() = names;
+}
+
+/// The C name of export `id`.
+pub fn export_name(id: usize) -> Option<String> {
+    EXPORT_NAMES.lock().unwrap().get(id).cloned()
+}
+
+/// C source defining each exported function `names[i]` (true: it returns a floating-point
+/// value), forwarding to `fx_dpi_export` with id `i`. Each takes the most arguments any call
+/// passes (`INT_REGS` integer-class, `FLOAT_REGS` floating-point): a caller passing fewer
+/// leaves the rest unread (see `call_raw`).
+pub fn export_shim(names: &[(String, bool)]) -> String {
+    let ia: Vec<String> = (0..INT_REGS).map(|k| format!("uint64_t a{k}")).collect();
+    let fa: Vec<String> = (0..FLOAT_REGS).map(|k| format!("double d{k}")).collect();
+    let iv: Vec<String> = (0..INT_REGS).map(|k| format!("a{k}")).collect();
+    let fv: Vec<String> = (0..FLOAT_REGS).map(|k| format!("d{k}")).collect();
+    let mut s = String::from("#include <stdint.h>\n#include <string.h>\nextern uint64_t fx_dpi_export(int id, const uint64_t *a, const double *d);\n");
+    let params = format!("{}, {}", ia.join(", "), fa.join(", "));
+    let body = format!("uint64_t a[{INT_REGS}] = {{{}}}; double d[{FLOAT_REGS}] = {{{}}};", iv.join(", "), fv.join(", "));
+    for (k, (n, float)) in names.iter().enumerate() {
+        if *float {
+            s += &format!("double {n}({params}) {{ {body} uint64_t r = fx_dpi_export({k}, a, d); double x; memcpy(&x, &r, 8); return x; }}\n");
+        } else {
+            s += &format!("uint64_t {n}({params}) {{ {body} return fx_dpi_export({k}, a, d); }}\n");
+        }
+    }
+    s
 }
 
 /// The entry type every call goes through, returning an integer.
@@ -862,6 +920,7 @@ pub fn exports() -> Vec<*const c_void> {
         svPutUserData as *const c_void,
         svGetUserData as *const c_void,
         svGetCallerInfo as *const c_void,
+        crate::vm::fx_dpi_export as *const c_void,
     ]
 }
 

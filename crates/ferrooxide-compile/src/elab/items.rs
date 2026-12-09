@@ -287,6 +287,7 @@ impl<'a> Compiler<'a> {
             | Item::Defparam { .. }
             | Item::Typedef(_)
             | Item::SpecPath { .. } => {}
+            Item::DpiExport(e) => self.subr.dpi_exports.push((sid, e)),
             Item::ContAssign { delay, lhs, rhs, strength, line } => {
                 self.nets.cur_strength = *strength;
                 // (a whole unpacked array becomes an alias or one assignment per element in

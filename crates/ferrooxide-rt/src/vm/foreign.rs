@@ -3,7 +3,35 @@
 
 use super::*;
 use crate::dpi::{self, CType, DpiArg, DpiCall, SvLogicVecVal};
-use std::ffi::CString;
+use std::cell::Cell;
+use std::ffi::{c_int, CString};
+
+thread_local! {
+    /// The simulator and process making the foreign call that runs (null: none): where a
+    /// call of an exported function goes.
+    static ACTIVE: Cell<(*mut Sim, u32)> = const { Cell::new((std::ptr::null_mut(), 0)) };
+}
+
+/// The entry of every exported function (the shim `dpi::export_shim` defines them): export
+/// `id`'s arguments, `dpi::INT_REGS` integer-class ones in `a`, `dpi::FLOAT_REGS`
+/// floating-point ones in `d`; its result's bits.
+///
+/// # Safety
+/// `a` and `d` must hold that many values, the pointers among them valid as the export's
+/// C prototype says (IEEE 1800-2017 H.7).
+#[no_mangle]
+pub unsafe extern "C" fn fx_dpi_export(id: c_int, a: *const u64, d: *const f64) -> u64 {
+    let (sim, p) = ACTIVE.with(|x| x.get());
+    let name = dpi::export_name(id as usize).unwrap_or_default();
+    if sim.is_null() {
+        eprintln!("ferrooxide: exported function {name} was called outside a call of an imported subroutine");
+        return 0;
+    }
+    // SAFETY: the simulator making the foreign call (`dpi_call`), which touches nothing of
+    // its own until the call returns; the arrays as the caller says
+    let (sim, ints, floats) = unsafe { (&mut *sim, std::slice::from_raw_parts(a, dpi::INT_REGS), std::slice::from_raw_parts(d, dpi::FLOAT_REGS)) };
+    sim.export_call(p, &name, ints, floats)
+}
 
 /// The storage behind one argument while the call runs.
 enum Held {
@@ -225,7 +253,7 @@ impl Sim {
     }
 
     /// Call an imported DPI-C subroutine.
-    pub(super) fn dpi_call(&mut self, c: &DpiCall) {
+    pub(super) fn dpi_call(&mut self, p: u32, c: &DpiCall) {
         let mut held = Vec::with_capacity(c.args.len());
         // (the text of string arguments, alive during the call)
         let mut texts = Vec::new();
@@ -292,7 +320,9 @@ impl Sim {
         // SAFETY: the compiler gave the function's address and arguments as its import
         // declares them (IEEE 1800-2017 H.7); the pointers point into `held`, alive here
         let outer = dpi::enter_scope(c.scope);
+        let active = ACTIVE.with(|x| x.replace((self as *mut Sim, p)));
         let r = unsafe { dpi::call_raw(c.addr, &ints, &floats, float_ret) };
+        ACTIVE.with(|x| x.set(active));
         dpi::enter_scope(outer);
         dpi::flush_c();
         // outputs
@@ -335,6 +365,9 @@ impl Sim {
         }
         // (C may have left our strings in outputs: read before they go)
         drop(texts);
+        if active.0.is_null() {
+            self.dpi_texts.clear();
+        }
         if let Some(a) = &c.ret {
             match a.ty {
                 CType::Str => {
@@ -352,5 +385,95 @@ impl Sim {
                 _ => self.dpi_set_scalar(a, r),
             }
         }
+    }
+
+    /// A call from foreign code of the exported function `name` (in the scope the running
+    /// call has, or its only instance), with C's arguments (`fx_dpi_export`): the function
+    /// runs to completion in process `p`'s place; its result's bits.
+    fn export_call(&mut self, p: u32, name: &str, ints: &[u64], floats: &[f64]) -> u64 {
+        let cur = dpi::current_scope();
+        let all: Vec<usize> = (0..self.prog.dpi_exports.len()).filter(|&k| self.prog.dpi_exports[k].c_name == name).collect();
+        let k = all.iter().copied().find(|&k| self.prog.dpi_exports[k].scope == cur).or(if all.len() == 1 { Some(all[0]) } else { None });
+        let Some(k) = k else {
+            let at = dpi::svGetNameFromScope(cur as *const std::ffi::c_void);
+            let at = if at.is_null() {
+                "no scope".to_string()
+            } else {
+                // SAFETY: a scope's name, NUL-terminated
+                unsafe { std::ffi::CStr::from_ptr(at) }.to_string_lossy().into_owned()
+            };
+            let _ = writeln!(self.out, "ERROR: exported function {name} has no instance in the current scope ({at})");
+            return 0;
+        };
+        let e = self.prog.dpi_exports[k].clone();
+        if self.save_unit(e.unit) {
+            return 0;
+        }
+        // the inputs into the formals (each argument one integer-class or floating-point
+        // value: by value, or a pointer)
+        let (mut ii, mut fi) = (0, 0);
+        let mut vals = Vec::with_capacity(e.args.len());
+        for a in &e.args {
+            let v = if matches!(a.ty, CType::Real | CType::ShortReal) && !a.out {
+                fi += 1;
+                floats[fi - 1].to_bits()
+            } else {
+                ii += 1;
+                ints[ii - 1]
+            };
+            vals.push(v);
+            if !a.inp {
+                continue;
+            }
+            let sz = a.ty.size(a.w);
+            let bytes: Vec<u8> = if a.out || matches!(a.ty, CType::BitVec | CType::LogicVec) {
+                // SAFETY: C passed a pointer to the value (H.7.6)
+                unsafe { std::slice::from_raw_parts(v as *const u8, sz) }.to_vec()
+            } else {
+                v.to_le_bytes()[..sz].to_vec()
+            };
+            let mut w = vec![0u64; 2 * nw(a.w)];
+            self.dpi_decode(a, &bytes, &mut w);
+            let s = a.slot as usize;
+            self.mem[s..s + w.len()].copy_from_slice(&w);
+        }
+        let chain = std::mem::take(&mut self.unit_chain);
+        let susp = self.unit_susp.remove(&p);
+        let stop = self.call_unit(p, e.unit, &e.dsts, 1);
+        self.unit_chain = chain;
+        if let Some(x) = susp {
+            self.unit_susp.insert(p, x);
+        }
+        if stop {
+            return 0;
+        }
+        // outputs and the result back to C
+        let mut texts = Vec::new();
+        let mut j = 0;
+        let mut r = 0u64;
+        if let Some(a) = &e.ret {
+            let n = 2 * nw(a.w);
+            let w = self.mem[e.dsts[0] as usize..e.dsts[0] as usize + n].to_vec();
+            let mut b = [0u8; 8];
+            let sz = a.ty.size(a.w);
+            self.dpi_encode(a, &w, &mut b[..sz], &mut texts);
+            r = u64::from_le_bytes(b);
+            j = 1;
+        }
+        for (a, &v) in e.args.iter().zip(&vals) {
+            if !a.out {
+                continue;
+            }
+            let n = 2 * nw(a.w);
+            let at = e.dsts[j] as usize;
+            j += 1;
+            let w = self.mem[at..at + n].to_vec();
+            let sz = a.ty.size(a.w);
+            // SAFETY: C passed a pointer to the output (H.7.6)
+            let dst = unsafe { std::slice::from_raw_parts_mut(v as *mut u8, sz) };
+            self.dpi_encode(a, &w, dst, &mut texts);
+        }
+        self.dpi_texts.extend(texts);
+        r
     }
 }

@@ -2,6 +2,7 @@
 //! 1800-2017 35.3's command-line convention), shared libraries on the command line, and C
 //! and C++ sources on it, compiled into one library first (`cc`/`c++`, or `$CC`/`$CXX`).
 
+use ferrooxide_front::ast::{Item, Module, RealKw, TypeKind};
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
@@ -38,9 +39,21 @@ impl Foreign {
         self.libs.is_empty() && self.shared.is_empty() && self.sources.is_empty()
     }
 
-    /// Compile the sources and load every library, in the order: `-sv_lib`, shared files, the
-    /// compiled sources.
-    pub fn load(&self) -> Result<(), String> {
+    /// Compile the sources and load every library, in the order: the exports of `modules`
+    /// (a shim defining them, built first so the libraries find them), `-sv_lib`, shared
+    /// files, the compiled sources.
+    pub fn load(&self, modules: &[Module]) -> Result<(), String> {
+        let mut exports = Vec::new();
+        for m in modules {
+            find_exports(&m.items, &mut exports);
+        }
+        if !exports.is_empty() {
+            let dir = std::env::temp_dir().join(format!("ferrooxide-dpi-exports-{}", std::process::id()));
+            let r = build_shim(&dir, &exports).and_then(|lib| ferrooxide_rt::dpi::load(&lib.to_string_lossy()));
+            let _ = std::fs::remove_dir_all(&dir);
+            r?;
+            ferrooxide_rt::dpi::set_export_names(exports.into_iter().map(|e| e.0).collect());
+        }
         for l in &self.libs {
             let mut p = PathBuf::from(format!("{l}.so"));
             if let (Some(r), true) = (&self.root, p.is_relative()) {
@@ -80,6 +93,48 @@ impl Foreign {
         run(Command::new(tool).arg("-shared").arg("-o").arg(&lib).args(&objs), tool)?;
         Ok(lib)
     }
+}
+
+/// The exports among `items` (in generate blocks too) not yet in `out`: (C name, the
+/// function returns a real or shortreal).
+fn find_exports(items: &[Item], out: &mut Vec<(String, bool)>) {
+    for it in items {
+        match it {
+            Item::DpiExport(e) => {
+                if out.iter().any(|x| x.0 == e.c_name) {
+                    continue;
+                }
+                let float = items.iter().any(|x| {
+                    matches!(x, Item::Subroutine(f) if f.name == e.name
+                        && f.ret.as_ref().is_some_and(|t| matches!(t.kind, TypeKind::Real(RealKw::Real | RealKw::Shortreal | RealKw::Realtime))))
+                });
+                out.push((e.c_name.clone(), float));
+            }
+            Item::GenFor { items, .. } | Item::GenBlock { items, .. } => find_exports(items, out),
+            Item::GenIf { then_items, else_items, .. } => {
+                find_exports(then_items, out);
+                find_exports(else_items, out);
+            }
+            Item::GenCase { arms, .. } => {
+                for a in arms {
+                    find_exports(&a.2, out);
+                }
+            }
+            _ => {}
+        }
+    }
+}
+
+/// Compile the C shim defining the exported functions (`dpi::export_shim`) into
+/// `dir/exports.so`.
+fn build_shim(dir: &Path, exports: &[(String, bool)]) -> Result<PathBuf, String> {
+    std::fs::create_dir_all(dir).map_err(|e| format!("cannot create '{}': {e}", dir.display()))?;
+    let src = dir.join("exports.c");
+    std::fs::write(&src, ferrooxide_rt::dpi::export_shim(exports)).map_err(|e| format!("cannot write the export shim: {e}"))?;
+    let lib = dir.join("exports.so");
+    let cc = std::env::var("CC").unwrap_or_else(|_| "cc".into());
+    run(Command::new(&cc).args(["-shared", "-fPIC", "-O1", "-o"]).arg(&lib).arg(&src), &cc)?;
+    Ok(lib)
 }
 
 /// Run a compiler command; its own messages go to stderr.

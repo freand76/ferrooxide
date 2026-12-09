@@ -87,9 +87,19 @@ impl Lower {
                 }
                 items.push(Item::Attributes { attrs, line: *loc });
             }
-            // `export "DPI-C" function f;`: f callable from foreign code, of which there is none
-            // (IEEE 1800-2017 35.7)
-            t::Item::Dpi(d) if !d.import => {}
+            // `export "DPI-C" function f;`: f callable from foreign code (IEEE 1800-2017 35.7)
+            t::Item::Dpi(d) if !d.import => {
+                if d.spec != "DPI-C" && d.spec != "DPI" {
+                    return self.err(d.loc, format!("unknown foreign language \"{}\" (expected \"DPI-C\")", d.spec));
+                }
+                let name = d.proto.name.name.clone();
+                items.push(Item::DpiExport(ForeignExport {
+                    c_name: d.c_name.clone().unwrap_or_else(|| name.clone()),
+                    name,
+                    is_task: d.proto.is_task,
+                    line: d.loc,
+                }));
+            }
             t::Item::Covergroup(cg) => {
                 for x in self.cover_items(cg)? {
                     self.module_item(&x, rest, items)?;

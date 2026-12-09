@@ -16,6 +16,7 @@ mod heap;
 mod systask;
 mod dist;
 mod foreign;
+pub use foreign::fx_dpi_export;
 mod sparse;
 
 pub(crate) use sched::comb_graph;
@@ -366,6 +367,9 @@ pub struct Sim {
     unit_pending: Vec<(u32, u64, u64)>,
     /// the running process's active calls of shared subroutines, outermost first
     unit_chain: Vec<UAct>,
+    /// the text of strings exported functions gave foreign code, alive until the outermost
+    /// foreign call returns
+    dpi_texts: Vec<std::ffi::CString>,
     /// processes suspended inside a shared subroutine: (generation, pc of the `CallUnit`,
     /// active calls)
     unit_susp: HashMap<u32, (u32, u32, Vec<UAct>)>,
@@ -700,6 +704,7 @@ impl Sim {
             unit_next: 0,
             unit_pending: Vec::new(),
             unit_chain: Vec::new(),
+            dpi_texts: Vec::new(),
             unit_susp: HashMap::new(),
             unit_waiters: HashMap::new(),
             dyn_waiters: HashMap::new(),

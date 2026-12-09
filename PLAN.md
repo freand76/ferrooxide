@@ -149,30 +149,38 @@ wait machinery must not assume static targets (A3).
     for `svGetScopeFromName`); `svGetScope`/`svSetScope`, `svGetNameFromScope`,
     `svPutUserData`/`svGetUserData`. Test `subr/dpi_context.v`.
 
-    Leftovers: `svGetCallerInfo` gives 0 (no call site kept); open arrays have the bounds
-    [0:n-1] (the actual's own ranges are lost in the copy to the dynamic array), one
-    unpacked dimension (`int a[][]`), no open packed dimension (`bit [] a`); the variadic
-    `svGetArrElemPtr` .. `svPutLogicArrElem` read one index (x86-64 and AArch64 Linux pass
-    it where a fixed argument goes, not Apple AArch64); `svGetArrElemPtr2`/`3` and friends
-    are missing. Unpacked struct arguments (C structs of the member layouts); more than 16
-    integer or 8 real arguments; enum arguments as their base type (now by their resolved
-    vector type); an import and an export of the same C name with different signatures
-    (35.5.4); an export naming a subroutine not declared in its scope (35.7).
+    Exports (35.7): `Item::DpiExport`; with foreign code loaded each exported function
+    becomes a shared unit (`foreign.rs` `dpi_exports`, `Program::dpi_exports`, one per
+    instance). The CLI finds the exports in the AST and first builds and loads a C shim
+    (`rt::dpi::export_shim`, `$CC`): each export takes the most integer and float
+    arguments and calls `fx_dpi_export` (`vm/foreign.rs`), which picks the instance of the
+    current scope (or the only one), stores the inputs into the unit's formals, runs it
+    with `call_unit` in the importing process's place (its unit chain saved) and writes
+    outputs and the result back. Strings given to C live until the outermost foreign call
+    returns. Test `subr/dpi_export_call.v`.
+
+    Leftovers: exported tasks (see below); unpacked array arguments of exports; the shim
+    knows a real result only from the function's type as written in the same item list (a
+    typedef of real returns garbage); an export's C prototype is not checked against an
+    import of the same C name; `svGetCallerInfo` gives 0 (no call site kept); open arrays
+    have the bounds [0:n-1] (the actual's own ranges are lost in the copy to the dynamic
+    array), one unpacked dimension (`int a[][]`), no open packed dimension (`bit [] a`);
+    the variadic `svGetArrElemPtr` .. `svPutLogicArrElem` read one index (x86-64 and
+    AArch64 Linux pass it where a fixed argument goes, not Apple AArch64);
+    `svGetArrElemPtr2`/`3` and friends are missing. Unpacked struct arguments (C structs
+    of the member layouts); more than 16 integer or 8 real arguments; enum arguments as
+    their base type (now by their resolved vector type); an import and an export of the
+    same C name with different signatures (35.5.4).
 
     Level 3, the rest (weeks):
-    - Exports (35.7): C calls a function of the design synchronously. The loaded library
-      references the exported names, so the symbols must exist before `dlopen`: generate
-      a small C shim per design (each export forwards through a function-pointer table to
-      the VM) and build/load it first with `RTLD_GLOBAL`. The VM must be re-entrant: an
-      exported function runs as a shared unit (`unit.rs`, own frame) to completion inside
-      the foreign call, with `svSetScope` choosing the instance.
-    - Exported tasks that consume time, called from an imported task (35.6): the C stack
+    - Exported tasks (a module task is no unit today: it can be disabled by name), and
+      those that consume time, called from an imported task (35.6): the C stack
       must be suspended at the wait. Run each imported task call on its own stack (a
       coroutine crate such as corosensei, or a thread with hand-off) and park it like a
       waiting unit (`unit_susp`). Needs item 3 (real calls, dynamic waiters) first.
       Also `disable` of such a call: `svIsDisabledState`/`svAckDisabledState` (35.9).
     - UVM's own C code (`uvm_dpi.cc`: regex matching, `uvm_hdl_*` backdoor through VPI,
-      `uvm_dpi_get_tool_name`): needs exports, `context`, and VPI handle lookup (item 7,
+      `uvm_dpi_get_tool_name`): needs VPI handle lookup (item 7,
       A4) for the HDL backdoor; until then UVM keeps `-DUVM_NO_DPI`.
 
     sv-tests: level 1 won basejump `*_dma`, `*_dpi_clock_gen`, `*_dramsim3`,

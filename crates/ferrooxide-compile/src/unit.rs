@@ -52,7 +52,7 @@ impl<'a> Compiler<'a> {
     }
 
     /// Whether `f`'s body can be a shared subroutine (cached).
-    fn unit_ok(&mut self, f: &SubroutineDecl, fs: usize) -> bool {
+    pub(crate) fn unit_ok(&mut self, f: &SubroutineDecl, fs: usize) -> bool {
         let k = (f as *const SubroutineDecl, fs);
         if let Some(&ok) = self.subr.unit_ok.get(&k) {
             return ok;
@@ -65,7 +65,7 @@ impl<'a> Compiler<'a> {
 
     /// Compile the shared subroutine of instance `key` of `f`. None: it cannot be one (its
     /// code would wait, or it has unpacked array outputs).
-    fn compile_unit(&mut self, f: &'a SubroutineDecl, key: &(usize, String)) -> R<Option<u32>> {
+    pub(crate) fn compile_unit(&mut self, f: &'a SubroutineDecl, key: &(usize, String)) -> R<Option<u32>> {
         let id = self.prog.units.len() as u32;
         let name = format!("{}.{}", self.scopes[key.0].name, f.name);
         self.prog.units.push(rt::UnitDef { name: name.clone(), code: vec![Instr::RetUnit { srcs: Box::new([]) }], frame: Vec::new() });

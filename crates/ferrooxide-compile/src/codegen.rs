@@ -92,6 +92,7 @@ impl<'a> Compiler<'a> {
     /// After elaboration: compile the processes and complete the program's tables.
     pub(crate) fn finish_code(&mut self) -> R<()> {
         self.codegen_jobs()?;
+        self.dpi_exports()?;
         self.check_defparams()?;
         self.init_events();
         self.resolve_disables();
