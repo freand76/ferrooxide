@@ -45,7 +45,7 @@ impl<'a> Compiler<'a> {
                 // (the context: the instance the import is declared in, 35.5.3)
                 let decl = self.scopes[sid].parent.unwrap_or(sid);
                 let scope = rt::dpi::scope_id(&self.scopes[decl].name);
-                self.emit(Instr::Sys(Box::new(rt::SysTask::Dpi(DpiCall { name: f.c_name.clone(), addr, args, ret, scope }))));
+                self.emit(Instr::Sys(Box::new(rt::SysTask::Dpi(DpiCall { name: f.c_name.clone(), addr, args, ret, scope, is_task: f.is_task }))));
                 Ok(())
             }
             None => {
@@ -245,10 +245,7 @@ impl<'a> Compiler<'a> {
             if !rt::dpi::any_loaded() {
                 continue;
             }
-            // (a task that consumes time would suspend C's stack, 35.6)
-            if e.is_task && !crate::unit::unit_stmt(&f.body, false) {
-                return self.err(format!("exported task '{}' consumes time or disables: calling it from foreign code is not supported", e.name));
-            }
+
             let key = (sid, if f.automatic { format!("{}#unit", f.name) } else { f.name.clone() });
             let unit = match self.subr.units.get(&key).copied() {
                 Some(u) => Some(u),
@@ -302,7 +299,7 @@ impl<'a> Compiler<'a> {
                 return self.err(format!("exported function '{}' has more arguments than are supported", e.name));
             }
             let scope = rt::dpi::scope_id(&self.scopes[sid].name);
-            self.prog.dpi_exports.push(DpiExport { c_name: e.c_name.clone(), scope, unit, args, ret, dsts });
+            self.prog.dpi_exports.push(DpiExport { c_name: e.c_name.clone(), scope, unit, args, ret, dsts, is_task: e.is_task });
         }
         Ok(())
     }

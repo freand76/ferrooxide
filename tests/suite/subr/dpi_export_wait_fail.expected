@@ -1,0 +1,1 @@
+ERROR: exported t waited while called from foreign code that cannot wait (an imported function, or a task called in a class method)

@@ -157,8 +157,15 @@ wait machinery must not assume static targets (A3).
     current scope (or the only one), stores the inputs into the unit's formals, runs it
     with `call_unit` in the importing process's place (its unit chain saved) and writes
     outputs and the result back. Strings given to C live until the outermost foreign call
-    returns. Exported tasks without timing too (C gets 0: not disabled); one that waits
-    is an error, one that waits in a task it calls stops the simulation. The shim knows
+    returns. Exported tasks too (C gets 0: not disabled). Waiting (35.6): in a design
+    that exports tasks, an imported task called outside shared subroutines runs its C
+    code on a thread of its own (`dpi_task_call`, `Sim::dpi_tasks`); the threads hand
+    over strictly (`Req` over channels), so one side runs at a time. An export the
+    foreign code calls runs on the simulator; if it waits, the process suspends on the
+    import's instruction (the unit chain in `unit_susp`) and running it again continues
+    the export, then the foreign code. An export that waits under an imported function
+    or a task called in a unit stops the simulation (an error). Test
+    `subr/dpi_export_wait.v`. The shim knows
     a real result from the function's type as written, typedefs followed. Test
     `subr/dpi_export_call.v`.
 
@@ -167,7 +174,10 @@ wait machinery must not assume static targets (A3).
     (`DpiArg::members`, `size`; `CType::Struct`, passed as an array of one). Test
     `subr/dpi_struct.v`.
 
-    Leftovers: exported tasks that wait (see below); unpacked array arguments of exports;
+    Leftovers: an imported task waiting in an export from a class method (a unit chain
+    under the import); a process killed or disabled while its import waits leaves the C
+    thread blocked (no `svIsDisabledState`/`svAckDisabledState`, 35.9); C's thread-local
+    storage differs between imported task calls; unpacked array arguments of exports;
     struct members that are arrays, unions, class handles or vectors of several packed
     dimensions; an export's C prototype is not checked against an import of the same C
     name; `svGetCallerInfo` gives 0 (no call site kept); open arrays have the bounds
@@ -179,15 +189,10 @@ wait machinery must not assume static targets (A3).
     type (now by their resolved vector type); an import and an export of the same C name
     with different signatures (35.5.4).
 
-    Level 3, the rest (weeks):
-    - Exported tasks that consume time, called from an imported task (35.6): the C stack
-      must be suspended at the wait. Run each imported task call on its own stack (a
-      coroutine crate such as corosensei, or a thread with hand-off) and park it like a
-      waiting unit (`unit_susp`). Needs item 3 (real calls, dynamic waiters) first.
-      Also `disable` of such a call: `svIsDisabledState`/`svAckDisabledState` (35.9).
+    Level 3, the rest:
     - UVM's own C code (`uvm_dpi.cc`: regex matching, `uvm_hdl_*` backdoor through VPI,
-      `uvm_dpi_get_tool_name`): needs VPI handle lookup (item 7,
-      A4) for the HDL backdoor; until then UVM keeps `-DUVM_NO_DPI`.
+      `uvm_dpi_get_tool_name`): needs VPI handle lookup (item 7, A4) for the HDL
+      backdoor; until then UVM keeps `-DUVM_NO_DPI`.
 
     sv-tests: level 1 won basejump `*_dma`, `*_dpi_clock_gen`, `*_dramsim3`,
     `*_ramulator_hbm` and `generated/easyUVM/top` (its import is never called).

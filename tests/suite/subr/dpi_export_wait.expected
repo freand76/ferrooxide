@@ -1,0 +1,10 @@
+C starts at 0
+C after 3 cycles at 25
+C done at 100, 0 errors
+SV after c_test at 100
+a tick 0 at 115
+b tick 0 at 115
+a tick 1 at 135
+b tick 1 at 135
+SV end at 135
+dpi_export_wait.v:52: $finish called at 135 (1ns)

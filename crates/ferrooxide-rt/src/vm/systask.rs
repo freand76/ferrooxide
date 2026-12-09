@@ -301,7 +301,11 @@ impl Sim {
                 }
             }
             SysTask::StochQ { op, ins, outs, texp } => self.stoch_q(*op, ins, outs, *texp),
-            SysTask::Dpi(c) => self.dpi_call(p, c),
+            SysTask::Dpi(c) => {
+                if self.dpi_call(p, c, pc) {
+                    return true;
+                }
+            }
             SysTask::FileRead { kind, d, src, scope, loc } => {
                 let r = self.file_read(kind, *src, scope, loc);
                 let d = *d as usize;

@@ -370,6 +370,8 @@ pub struct Sim {
     /// the text of strings exported functions gave foreign code, alive until the outermost
     /// foreign call returns
     dpi_texts: Vec<std::ffi::CString>,
+    /// imported tasks waiting inside exported tasks they called, by process
+    dpi_tasks: HashMap<u32, Box<foreign::ForeignTask>>,
     /// processes suspended inside a shared subroutine: (generation, pc of the `CallUnit`,
     /// active calls)
     unit_susp: HashMap<u32, (u32, u32, Vec<UAct>)>,
@@ -705,6 +707,7 @@ impl Sim {
             unit_pending: Vec::new(),
             unit_chain: Vec::new(),
             dpi_texts: Vec::new(),
+            dpi_tasks: HashMap::new(),
             unit_susp: HashMap::new(),
             unit_waiters: HashMap::new(),
             dyn_waiters: HashMap::new(),

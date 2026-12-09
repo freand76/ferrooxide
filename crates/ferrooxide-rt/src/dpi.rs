@@ -227,6 +227,8 @@ pub struct DpiCall {
     pub ret: Option<DpiArg>,
     /// the scope of the import's declaration (`scope_id`): the call's context (35.5.3)
     pub scope: usize,
+    /// an imported task
+    pub is_task: bool,
 }
 
 /// A function of the design foreign code can call (35.7): one instance of it.
@@ -244,6 +246,8 @@ pub struct DpiExport {
     pub ret: Option<DpiArg>,
     /// where the call's results go: the result, then the outputs and inouts in order
     pub dsts: Vec<u32>,
+    /// an exported task
+    pub is_task: bool,
 }
 
 /// The C names of the exports the loaded shim defines, by the id it calls with

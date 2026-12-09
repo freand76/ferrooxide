@@ -1000,7 +1000,8 @@ pub(crate) fn comb_graph(prog: &Program) -> (Vec<u32>, Vec<Vec<u32>>, Vec<bool>)
                 Instr::Wait { .. } => waits += 1,
                 // (a shared subroutine's stores are not seen here)
                 Instr::Delay { .. } | Instr::Halt | Instr::Proc { .. } | Instr::Ev { .. } | Instr::WaitFork | Instr::CallUnit { .. } => ok = false,
-                Instr::Sys(t) if matches!(**t, SysTask::Finish { .. } | SysTask::Monitor { .. } | SysTask::Strobe { .. }) => {
+                // (an imported task may wait inside an exported task it calls)
+                Instr::Sys(t) if matches!(&**t, SysTask::Finish { .. } | SysTask::Monitor { .. } | SysTask::Strobe { .. }) || matches!(&**t, SysTask::Dpi(c) if c.is_task) => {
                     ok = false
                 }
                 Instr::Store { t, mode, .. } => {
@@ -1105,6 +1106,7 @@ pub(super) fn edge_groups(prog: &Program, ranks: &[u32]) -> (Vec<Vec<u32>>, Vec<
         let simple = pd.code[1..].iter().all(|i| match i {
             Instr::Wait { .. } | Instr::Delay { .. } | Instr::Halt => false,
             Instr::CallUnit { unit, .. } => !waits[*unit as usize],
+            Instr::Sys(t) => !matches!(&**t, SysTask::Dpi(c) if c.is_task),
             _ => true,
         });
         let c = &prog.ctls[ctl as usize];

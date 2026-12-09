@@ -4,12 +4,54 @@
 use super::*;
 use crate::dpi::{self, CType, DpiArg, DpiCall, SvLogicVecVal};
 use std::cell::Cell;
+use std::sync::mpsc::{Receiver, Sender};
 use std::ffi::{c_int, CString};
 
 thread_local! {
     /// The simulator and process making the foreign call that runs (null: none): where a
     /// call of an exported function goes.
     static ACTIVE: Cell<(*mut Sim, u32)> = const { Cell::new((std::ptr::null_mut(), 0)) };
+    /// On the thread of an imported task's foreign code (`dpi_task_call`): where its calls
+    /// of exports go, and where their results come from.
+    static HELPER: std::cell::RefCell<Option<(Sender<Req>, Receiver<u64>)>> = const { std::cell::RefCell::new(None) };
+}
+
+/// A request of foreign code running on its own thread to the simulator.
+pub(super) enum Req {
+    /// call export `id` with these integer-class and floating-point arguments
+    Export(c_int, Vec<u64>, Vec<f64>),
+    /// the imported task returned this
+    Done(u64),
+}
+
+/// A call of an exported subroutine: which one (`Program::dpi_exports`) and C's values of
+/// its arguments.
+pub(super) struct ExportRun {
+    /// the export instance
+    k: usize,
+    /// per argument: its value, or the pointer to it
+    vals: Vec<u64>,
+}
+
+/// An imported task whose foreign code runs on a thread of its own, waiting inside an
+/// exported task it called (`dpi_task_call`).
+pub(super) struct ForeignTask {
+    /// the generation of its process when it started
+    gen: u32,
+    /// its instruction in the process
+    at: u32,
+    /// the storage of its arguments
+    held: Vec<Held>,
+    /// the text of its string arguments
+    texts: Vec<CString>,
+    /// requests from the foreign code
+    req: Receiver<Req>,
+    /// results of exports to the foreign code
+    res: Sender<u64>,
+    /// the export call that waits
+    export: Option<ExportRun>,
+    /// the context scope of the foreign code (`svSetScope` may change it)
+    scope: usize,
 }
 
 /// The entry of every exported function (the shim `dpi::export_shim` defines them): export
@@ -21,6 +63,23 @@ thread_local! {
 /// C prototype says (IEEE 1800-2017 H.7).
 #[no_mangle]
 pub unsafe extern "C" fn fx_dpi_export(id: c_int, a: *const u64, d: *const f64) -> u64 {
+    // SAFETY: (the caller's)
+    let (ints, floats) = unsafe { (std::slice::from_raw_parts(a, dpi::INT_REGS), std::slice::from_raw_parts(d, dpi::FLOAT_REGS)) };
+    // on an imported task's own thread: the simulator runs it, and maybe waits
+    let sent = HELPER.with(|h| {
+        h.borrow().as_ref().map(|(tx, rx)| {
+            tx.send(Req::Export(id, ints.to_vec(), floats.to_vec())).ok()?;
+            rx.recv().ok()
+        })
+    });
+    match sent {
+        Some(Some(r)) => return r,
+        // (the simulation ended or gave up the call: the foreign code never continues)
+        Some(None) => loop {
+            std::thread::park();
+        },
+        None => {}
+    }
     let (sim, p) = ACTIVE.with(|x| x.get());
     let name = dpi::export_name(id as usize).unwrap_or_default();
     if sim.is_null() {
@@ -29,7 +88,7 @@ pub unsafe extern "C" fn fx_dpi_export(id: c_int, a: *const u64, d: *const f64) 
     }
     // SAFETY: the simulator making the foreign call (`dpi_call`), which touches nothing of
     // its own until the call returns; the arrays as the caller says
-    let (sim, ints, floats) = unsafe { (&mut *sim, std::slice::from_raw_parts(a, dpi::INT_REGS), std::slice::from_raw_parts(d, dpi::FLOAT_REGS)) };
+    let sim = unsafe { &mut *sim };
     sim.export_call(p, &name, ints, floats)
 }
 
@@ -58,7 +117,7 @@ fn plane_put(dst: &mut [u64], off: u32, w: u32, src: &[u64]) {
 }
 
 /// The storage behind one argument while the call runs.
-enum Held {
+pub(super) enum Held {
     /// nothing (passed by value)
     None,
     /// an output or inout of a small type: the C value (8 bytes, little-endian)
@@ -300,8 +359,34 @@ impl Sim {
         }
     }
 
-    /// Call an imported DPI-C subroutine.
-    pub(super) fn dpi_call(&mut self, p: u32, c: &DpiCall) {
+    /// Call an imported DPI-C subroutine (instruction `pc - 1` of process `p`). Returns
+    /// true if the process suspends inside it: an imported task whose foreign code called an
+    /// exported task that waits (35.6); running the instruction again continues the call.
+    pub(super) fn dpi_call(&mut self, p: u32, c: &DpiCall, pc: usize) -> bool {
+        // (an imported task, outside shared subroutines, of a design exporting tasks: its
+        // foreign code runs on a thread of its own, which can wait for the simulation)
+        if c.is_task && self.prog.dpi_exports.iter().any(|e| e.is_task) && self.unit_chain.is_empty() {
+            return self.dpi_task_call(p, c, pc);
+        }
+        let (mut held, texts, ints, floats) = self.dpi_prepare(c);
+        let _ = self.out.flush();
+        let float_ret = matches!(c.ret.as_ref().map(|r| r.ty), Some(CType::Real | CType::ShortReal));
+        // SAFETY: the compiler gave the function's address and arguments as its import
+        // declares them (IEEE 1800-2017 H.7); the pointers point into `held`, alive here
+        let outer = dpi::enter_scope(c.scope);
+        let active = ACTIVE.with(|x| x.replace((self as *mut Sim, p)));
+        let r = unsafe { dpi::call_raw(c.addr, &ints, &floats, float_ret) };
+        ACTIVE.with(|x| x.set(active));
+        dpi::enter_scope(outer);
+        dpi::flush_c();
+        self.dpi_finish(c, &mut held, texts, r, active.0.is_null());
+        // (an export ended the simulation)
+        self.finished
+    }
+
+    /// The C values of call `c`'s arguments: (their storage, the text of strings, the
+    /// integer-class and floating-point values in order).
+    fn dpi_prepare(&mut self, c: &DpiCall) -> (Vec<Held>, Vec<CString>, Vec<u64>, Vec<f64>) {
         let mut held = Vec::with_capacity(c.args.len());
         // (the text of string arguments, alive during the call)
         let mut texts = Vec::new();
@@ -363,18 +448,14 @@ impl Sim {
             }
             held.push(h);
         }
-        let _ = self.out.flush();
-        let float_ret = matches!(c.ret.as_ref().map(|r| r.ty), Some(CType::Real | CType::ShortReal));
-        // SAFETY: the compiler gave the function's address and arguments as its import
-        // declares them (IEEE 1800-2017 H.7); the pointers point into `held`, alive here
-        let outer = dpi::enter_scope(c.scope);
-        let active = ACTIVE.with(|x| x.replace((self as *mut Sim, p)));
-        let r = unsafe { dpi::call_raw(c.addr, &ints, &floats, float_ret) };
-        ACTIVE.with(|x| x.set(active));
-        dpi::enter_scope(outer);
-        dpi::flush_c();
+        (held, texts, ints, floats)
+    }
+
+    /// The end of call `c`: outputs and the result (bits `r`) from C (`outermost`: no
+    /// foreign call is running any more).
+    fn dpi_finish(&mut self, c: &DpiCall, held: &mut [Held], texts: Vec<CString>, r: u64, outermost: bool) {
         // outputs
-        for (a, h) in c.args.iter().zip(&held) {
+        for (a, h) in c.args.iter().zip(held.iter()) {
             if !a.out {
                 continue;
             }
@@ -413,7 +494,7 @@ impl Sim {
         }
         // (C may have left our strings in outputs: read before they go)
         drop(texts);
-        if active.0.is_null() {
+        if outermost {
             self.dpi_texts.clear();
         }
         if let Some(a) = &c.ret {
@@ -435,10 +516,112 @@ impl Sim {
         }
     }
 
-    /// A call from foreign code of the exported function `name` (in the scope the running
-    /// call has, or its only instance), with C's arguments (`fx_dpi_export`): the function
-    /// runs to completion in process `p`'s place; its result's bits.
+    /// `dpi_call` of an imported task on a thread of its own (see there): started, or
+    /// continued after an exported task it called waited.
+    fn dpi_task_call(&mut self, p: u32, c: &DpiCall, pc: usize) -> bool {
+        let at = (pc - 1) as u32;
+        let gen = self.procs[p as usize].gen;
+        let mut t = match self.dpi_tasks.remove(&p) {
+            Some(t) if t.gen == gen && t.at == at => t,
+            stale => {
+                // (a call its process abandoned, killed or disabled while it waited: its
+                // thread stays blocked, the foreign code is never resumed)
+                if let Some(t) = stale {
+                    std::mem::forget(t);
+                }
+                let (held, texts, ints, floats) = self.dpi_prepare(c);
+                let _ = self.out.flush();
+                let float_ret = matches!(c.ret.as_ref().map(|r| r.ty), Some(CType::Real | CType::ShortReal));
+                let (req_tx, req_rx) = std::sync::mpsc::channel::<Req>();
+                let (res_tx, res_rx) = std::sync::mpsc::channel::<u64>();
+                let addr = c.addr;
+                let spawned = std::thread::Builder::new().name("dpi task".into()).stack_size(64 << 20).spawn(move || {
+                    HELPER.with(|h| *h.borrow_mut() = Some((req_tx.clone(), res_rx)));
+                    // SAFETY: as in `dpi_call`; the pointers point into the call's storage,
+                    // which the simulator keeps until the call ends
+                    let r = unsafe { dpi::call_raw(addr, &ints, &floats, float_ret) };
+                    dpi::flush_c();
+                    let _ = req_tx.send(Req::Done(r));
+                });
+                if let Err(e) = spawned {
+                    let _ = writeln!(self.out, "ERROR: cannot start a thread for imported task {}: {e}", c.name);
+                    self.finished = true;
+                    return true;
+                }
+                Box::new(ForeignTask { gen, at, held, texts, req: req_rx, res: res_tx, export: None, scope: c.scope })
+            }
+        };
+        let outer = dpi::enter_scope(t.scope);
+        loop {
+            // a waiting exported task first, else the next request of the foreign code
+            let r = match t.export.take() {
+                Some(run) => self.export_resume(p, at, run),
+                None => match t.req.recv() {
+                    Ok(Req::Export(id, ints, floats)) => {
+                        let name = dpi::export_name(id as usize).unwrap_or_default();
+                        self.export_start(p, at, &name, &ints, &floats)
+                    }
+                    Ok(Req::Done(r)) => {
+                        dpi::enter_scope(outer);
+                        let ForeignTask { mut held, texts, .. } = *t;
+                        self.dpi_finish(c, &mut held, texts, r, true);
+                        return false;
+                    }
+                    Err(_) => {
+                        dpi::enter_scope(outer);
+                        return false;
+                    }
+                },
+            };
+            match r {
+                Ok(v) => {
+                    if self.finished {
+                        // (the simulation ends: the foreign code is not resumed)
+                        dpi::enter_scope(outer);
+                        std::mem::forget(t);
+                        return true;
+                    }
+                    let _ = self.out.flush();
+                    let _ = t.res.send(v);
+                }
+                Err(run) => {
+                    t.export = Some(run);
+                    t.scope = dpi::enter_scope(outer);
+                    self.dpi_tasks.insert(p, t);
+                    return true;
+                }
+            }
+        }
+    }
+
+    /// A call from foreign code of the exported subroutine `name` (in the scope the running
+    /// call has, or its only instance), with C's arguments (`fx_dpi_export`), made while an
+    /// import runs on the simulator's own stack: it runs to completion in process `p`'s
+    /// place; its result's bits.
     fn export_call(&mut self, p: u32, name: &str, ints: &[u64], floats: &[f64]) -> u64 {
+        let chain = std::mem::take(&mut self.unit_chain);
+        let susp = self.unit_susp.remove(&p);
+        let r = self.export_start(p, NONE - 1, name, ints, floats);
+        self.unit_chain = chain;
+        if let Some(x) = susp {
+            self.unit_susp.insert(p, x);
+        }
+        match r {
+            Ok(v) => v,
+            Err(_) => {
+                // (it waited: only a task imported outside shared subroutines can, 35.6)
+                let _ = writeln!(self.out, "ERROR: exported {name} waited while called from foreign code that cannot wait (an imported function, or a task called in a class method)");
+                self.finished = true;
+                self.fatal = true;
+                0
+            }
+        }
+    }
+
+    /// Start a call of exported subroutine `name` for the foreign call at instruction `at`
+    /// of process `p`: its result's bits, or the call waiting (Err).
+    fn export_start(&mut self, p: u32, at: u32, name: &str, ints: &[u64], floats: &[f64]) -> Result<u64, ExportRun> {
+        dpi::flush_c();
         let cur = dpi::current_scope();
         let all: Vec<usize> = (0..self.prog.dpi_exports.len()).filter(|&k| self.prog.dpi_exports[k].c_name == name).collect();
         let k = all.iter().copied().find(|&k| self.prog.dpi_exports[k].scope == cur).or(if all.len() == 1 { Some(all[0]) } else { None });
@@ -450,18 +633,19 @@ impl Sim {
                 // SAFETY: a scope's name, NUL-terminated
                 unsafe { std::ffi::CStr::from_ptr(at) }.to_string_lossy().into_owned()
             };
-            let _ = writeln!(self.out, "ERROR: exported function {name} has no instance in the current scope ({at})");
-            return 0;
+            let _ = writeln!(self.out, "ERROR: exported subroutine {name} has no instance in the current scope ({at})");
+            return Ok(0);
         };
-        let e = self.prog.dpi_exports[k].clone();
-        if self.save_unit(e.unit) {
-            return 0;
+        let e = &self.prog.dpi_exports[k];
+        let (unit, args) = (e.unit, e.args.clone());
+        if self.save_unit(unit) {
+            return Ok(0);
         }
         // the inputs into the formals (each argument one integer-class or floating-point
         // value: by value, or a pointer)
         let (mut ii, mut fi) = (0, 0);
-        let mut vals = Vec::with_capacity(e.args.len());
-        for a in &e.args {
+        let mut vals = Vec::with_capacity(args.len());
+        for a in &args {
             let v = if matches!(a.ty, CType::Real | CType::ShortReal) && !a.out {
                 fi += 1;
                 floats[fi - 1].to_bits()
@@ -485,22 +669,30 @@ impl Sim {
             let s = a.slot as usize;
             self.mem[s..s + w.len()].copy_from_slice(&w);
         }
-        let chain = std::mem::take(&mut self.unit_chain);
-        let susp = self.unit_susp.remove(&p);
-        let stop = self.call_unit(p, e.unit, &e.dsts, 1);
-        self.unit_chain = chain;
-        if let Some(x) = susp {
-            self.unit_susp.insert(p, x);
-        }
-        if stop {
-            if !self.finished {
-                // (it waited inside a task it called: C's stack cannot wait, 35.6)
-                let _ = writeln!(self.out, "ERROR: exported {name} waited while called from foreign code: not supported");
-                self.finished = true;
+        self.export_run(p, at, ExportRun { k, vals })
+    }
+
+    /// Run (or continue) export call `run` until it returns or waits.
+    fn export_resume(&mut self, p: u32, at: u32, run: ExportRun) -> Result<u64, ExportRun> {
+        self.export_run(p, at, run)
+    }
+
+    /// (see `export_resume`)
+    fn export_run(&mut self, p: u32, at: u32, run: ExportRun) -> Result<u64, ExportRun> {
+        let e = &self.prog.dpi_exports[run.k];
+        let (unit, dsts) = (e.unit, e.dsts.clone());
+        if self.call_unit(p, unit, &dsts, at as usize + 1) {
+            if self.unit_susp.contains_key(&p) && !self.finished {
+                return Err(run);
             }
-            return 0;
+            return Ok(0);
         }
-        // outputs and the result back to C
+        Ok(self.export_end(&run))
+    }
+
+    /// The end of export call `run`: its outputs and result back to C; the result's bits.
+    fn export_end(&mut self, run: &ExportRun) -> u64 {
+        let e = self.prog.dpi_exports[run.k].clone();
         let mut texts = Vec::new();
         let mut j = 0;
         let mut r = 0u64;
@@ -513,7 +705,7 @@ impl Sim {
             r = u64::from_le_bytes(b);
             j = 1;
         }
-        for (a, &v) in e.args.iter().zip(&vals) {
+        for (a, &v) in e.args.iter().zip(&run.vals) {
             if !a.out {
                 continue;
             }
@@ -527,6 +719,7 @@ impl Sim {
             self.dpi_encode(a, &w, dst, &mut texts);
         }
         self.dpi_texts.extend(texts);
+        let _ = self.out.flush();
         r
     }
 }
