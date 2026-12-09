@@ -1,7 +1,7 @@
 # ferrooxide — plan
 
 ## Status (2026-12-05)
-- sv-tests 5096/5109 (99.7%), baseline `target/svtests-baseline.res`; chapters 5, 6, 11, 20
+- sv-tests 5097/5109 (99.8%), baseline `target/svtests-baseline.res`; chapters 5, 6, 11, 20
   complete outside UVM. 13 left, ~11 unwinnable (need what the standard forbids, or files
   missing).
 - Speed vs Icarus (cycles, `speed` profile): cpuish 13x, mixed 19x, real design 10-13x.
