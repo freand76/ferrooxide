@@ -98,7 +98,7 @@ Verilog-2005 plus common SystemVerilog:
   concatenations (`{<<8{a, b}}`, also as assignment targets)
 
 Not yet: interface classes, tagged unions, `randsequence`, clocking blocks with clocking
-signals, concurrent assertions inside procedures, DPI-C exports and `context` scopes, `%v`
+signals, concurrent assertions inside procedures, DPI-C exports, `%v`
 strength display, SDF, VPI.
 The full list is "Unsupported (known)" in [PLAN.md](PLAN.md).
 [sv-tests](https://github.com/chipsalliance/sv-tests) pass at 93.1% (4758 of 5112, run as its

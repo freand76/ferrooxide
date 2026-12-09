@@ -144,21 +144,22 @@ wait machinery must not assume static targets (A3).
     the H.12 functions (`svLeft` .. `svSizeOfArray`, `svGetArrElemPtr`, the bit/logic
     element get/put functions, their `1` forms). Test `subr/dpi_open_array.v`.
 
-    Leftovers: open arrays have the bounds [0:n-1] (the actual's own ranges are lost
-    in the copy to the dynamic array), one unpacked dimension (`int a[][]`), no open
-    packed dimension (`bit [] a`); the variadic `svGetArrElemPtr` .. `svPutLogicArrElem`
-    read one index (x86-64 and AArch64 Linux pass it where a fixed argument goes, not
-    Apple AArch64); `svGetArrElemPtr2`/`3` and friends are missing. Unpacked struct
-    arguments (C structs of the member layouts); more than 16 integer or 8 real
-    arguments; enum arguments as their base type (now by their resolved vector type); an
-    import and an export of the same C name with different signatures (35.5.4); an
-    export naming a subroutine not declared in its scope (35.7);
-    `svGetNameFromScope`/`svGetScopeFromName`.
+    Context (35.5.3, H.9): each call makes the scope of the import's declaration
+    current (`DpiCall::scope`, a registry in `rt::dpi` that also holds every instance
+    for `svGetScopeFromName`); `svGetScope`/`svSetScope`, `svGetNameFromScope`,
+    `svPutUserData`/`svGetUserData`. Test `subr/dpi_context.v`.
+
+    Leftovers: `svGetCallerInfo` gives 0 (no call site kept); open arrays have the bounds
+    [0:n-1] (the actual's own ranges are lost in the copy to the dynamic array), one
+    unpacked dimension (`int a[][]`), no open packed dimension (`bit [] a`); the variadic
+    `svGetArrElemPtr` .. `svPutLogicArrElem` read one index (x86-64 and AArch64 Linux pass
+    it where a fixed argument goes, not Apple AArch64); `svGetArrElemPtr2`/`3` and friends
+    are missing. Unpacked struct arguments (C structs of the member layouts); more than 16
+    integer or 8 real arguments; enum arguments as their base type (now by their resolved
+    vector type); an import and an export of the same C name with different signatures
+    (35.5.4); an export naming a subroutine not declared in its scope (35.7).
 
     Level 3, the rest (weeks):
-    - `context` imports: `svGetScope`/`svSetScope`/`svPutUserData`/`svGetUserData`
-      (35.5.3); the scope is the instance of the import's declaration, so a call site
-      needs its scope id (already known for `%m`).
     - Exports (35.7): C calls a function of the design synchronously. The loaded library
       references the exported names, so the symbols must exist before `dlopen`: generate
       a small C shim per design (each export forwards through a function-pointer table to

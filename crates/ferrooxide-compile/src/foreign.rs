@@ -42,7 +42,10 @@ impl<'a> Compiler<'a> {
         }
         match rt::dpi::lookup(&f.c_name) {
             Some(addr) => {
-                self.emit(Instr::Sys(Box::new(rt::SysTask::Dpi(DpiCall { name: f.c_name.clone(), addr, args, ret }))));
+                // (the context: the instance the import is declared in, 35.5.3)
+                let decl = self.scopes[sid].parent.unwrap_or(sid);
+                let scope = rt::dpi::scope_id(&self.scopes[decl].name);
+                self.emit(Instr::Sys(Box::new(rt::SysTask::Dpi(DpiCall { name: f.c_name.clone(), addr, args, ret, scope }))));
                 Ok(())
             }
             None => {

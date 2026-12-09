@@ -291,7 +291,9 @@ impl Sim {
         let float_ret = matches!(c.ret.as_ref().map(|r| r.ty), Some(CType::Real | CType::ShortReal));
         // SAFETY: the compiler gave the function's address and arguments as its import
         // declares them (IEEE 1800-2017 H.7); the pointers point into `held`, alive here
+        let outer = dpi::enter_scope(c.scope);
         let r = unsafe { dpi::call_raw(c.addr, &ints, &floats, float_ret) };
+        dpi::enter_scope(outer);
         dpi::flush_c();
         // outputs
         for (a, h) in c.args.iter().zip(&held) {

@@ -52,6 +52,42 @@ pub fn lookup(name: &str) -> Option<usize> {
     (!p.is_null()).then_some(p as usize)
 }
 
+/// A scope C can name (`svScope`, 35.5.3): its hierarchical name and the user data put
+/// into it.
+struct Scope {
+    /// the hierarchical name
+    name: CString,
+    /// user data by key (`svPutUserData`)
+    data: std::collections::HashMap<usize, usize>,
+}
+
+/// The scopes handed to C (an `svScope` is the index + 1) and their indexes by name.
+static SCOPES: std::sync::Mutex<(Vec<Scope>, Option<ScopeIndex>)> = std::sync::Mutex::new((Vec::new(), None));
+
+/// The index of each scope in `SCOPES` by name.
+type ScopeIndex = std::collections::HashMap<Vec<u8>, usize>;
+
+/// The scope of the running call (`svGetScope`, 0: none).
+static CURRENT: AtomicUsize = AtomicUsize::new(0);
+
+/// The `svScope` of the scope named `name` (registered when new).
+pub fn scope_id(name: &str) -> usize {
+    let mut g = SCOPES.lock().unwrap();
+    let (v, by_name) = &mut *g;
+    let by_name = by_name.get_or_insert_with(Default::default);
+    if let Some(&i) = by_name.get(name.as_bytes()) {
+        return i + 1;
+    }
+    v.push(Scope { name: CString::new(name).unwrap_or_default(), data: Default::default() });
+    by_name.insert(name.as_bytes().to_vec(), v.len() - 1);
+    v.len()
+}
+
+/// Make `scope` the scope of the running call; the previous one.
+pub fn enter_scope(scope: usize) -> usize {
+    CURRENT.swap(scope, Ordering::Relaxed)
+}
+
 /// The C type of an argument or result of an imported subroutine (IEEE 1800-2017 H.7).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum CType {
@@ -147,6 +183,8 @@ pub struct DpiCall {
     pub args: Vec<DpiArg>,
     /// the result (None: void)
     pub ret: Option<DpiArg>,
+    /// the scope of the import's declaration (`scope_id`): the call's context (35.5.3)
+    pub scope: usize,
 }
 
 /// The entry type every call goes through, returning an integer.
@@ -708,6 +746,75 @@ pub unsafe extern "C" fn svPutLogicArrElem1(h: *const c_void, v: u8, i: c_int) {
     unsafe { svPutLogicArrElem(h, v, i) }
 }
 
+// ---- scopes (35.5.3, H.9) ----
+
+/// The context scope of the running call.
+#[no_mangle]
+pub extern "C" fn svGetScope() -> *mut c_void {
+    CURRENT.load(Ordering::Relaxed) as *mut c_void
+}
+
+/// Make `s` the context scope; the previous one.
+#[no_mangle]
+pub extern "C" fn svSetScope(s: *const c_void) -> *mut c_void {
+    enter_scope(s as usize) as *mut c_void
+}
+
+/// The hierarchical name of scope `s` (null for no scope).
+#[no_mangle]
+pub extern "C" fn svGetNameFromScope(s: *const c_void) -> *const c_char {
+    let g = SCOPES.lock().unwrap();
+    match (s as usize).checked_sub(1).and_then(|i| g.0.get(i)) {
+        // (the name lives as long as the program: scopes are never removed)
+        Some(x) => x.name.as_ptr(),
+        None => std::ptr::null(),
+    }
+}
+
+/// The scope with hierarchical name `name` (null if there is none).
+///
+/// # Safety
+/// `name` must be a NUL-terminated string or null.
+#[no_mangle]
+pub unsafe extern "C" fn svGetScopeFromName(name: *const c_char) -> *mut c_void {
+    if name.is_null() {
+        return std::ptr::null_mut();
+    }
+    // SAFETY: (the caller's)
+    let n = unsafe { CStr::from_ptr(name) }.to_bytes();
+    let g = SCOPES.lock().unwrap();
+    match g.1.as_ref().and_then(|m| m.get(n)) {
+        Some(&i) => (i + 1) as *mut c_void,
+        None => std::ptr::null_mut(),
+    }
+}
+
+/// Keep `data` under `key` in scope `s`: 0, or -1 for no scope or a null key or data.
+#[no_mangle]
+pub extern "C" fn svPutUserData(s: *const c_void, key: *const c_void, data: *const c_void) -> c_int {
+    let mut g = SCOPES.lock().unwrap();
+    match (s as usize).checked_sub(1).and_then(|i| g.0.get_mut(i)) {
+        Some(x) if !key.is_null() && !data.is_null() => {
+            x.data.insert(key as usize, data as usize);
+            0
+        }
+        _ => -1,
+    }
+}
+
+/// The data kept under `key` in scope `s` (null if none).
+#[no_mangle]
+pub extern "C" fn svGetUserData(s: *const c_void, key: *const c_void) -> *mut c_void {
+    let g = SCOPES.lock().unwrap();
+    (s as usize).checked_sub(1).and_then(|i| g.0.get(i)).and_then(|x| x.data.get(&(key as usize))).map_or(std::ptr::null_mut(), |&d| d as *mut c_void)
+}
+
+/// The file and line of the call of a context import: not kept, 0 (H.9.4).
+#[no_mangle]
+pub extern "C" fn svGetCallerInfo(_file: *mut *const c_char, _line: *mut c_int) -> c_int {
+    0
+}
+
 /// The addresses of the `svdpi.h` functions: referenced so the linker keeps them in the
 /// program, where the libraries it loads find them.
 pub fn exports() -> Vec<*const c_void> {
@@ -748,6 +855,13 @@ pub fn exports() -> Vec<*const c_void> {
         svPutBitArrElem1 as *const c_void,
         svPutLogicArrElem as *const c_void,
         svPutLogicArrElem1 as *const c_void,
+        svGetScope as *const c_void,
+        svSetScope as *const c_void,
+        svGetNameFromScope as *const c_void,
+        svGetScopeFromName as *const c_void,
+        svPutUserData as *const c_void,
+        svGetUserData as *const c_void,
+        svGetCallerInfo as *const c_void,
     ]
 }
 

@@ -539,6 +539,14 @@ impl Sim {
         if !prog.no_fuse {
             crate::fuse::fuse(&mut prog);
         }
+        // (every instance is a scope foreign code may name, `svGetScopeFromName`)
+        if crate::dpi::any_loaded() {
+            let mut names: Vec<&String> = prog.cells.keys().collect();
+            names.sort();
+            for n in names {
+                crate::dpi::scope_id(n);
+            }
+        }
         let nsig = prog.signals.len();
         // build fanout table
         let ranks = comb_ranks(&prog);

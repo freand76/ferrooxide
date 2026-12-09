@@ -72,6 +72,15 @@ void svPutBitArrElem1(const svOpenArrayHandle d, svBit value, int indx1);
 void svPutLogicArrElem(const svOpenArrayHandle d, svLogic value, int indx1, ...);
 void svPutLogicArrElem1(const svOpenArrayHandle d, svLogic value, int indx1);
 
+/* scopes: the instance of a context import's declaration (svGetCallerInfo gives 0) */
+svScope svGetScope(void);
+svScope svSetScope(const svScope scope);
+const char *svGetNameFromScope(const svScope);
+svScope svGetScopeFromName(const char *scopeName);
+int svPutUserData(const svScope scope, void *userKey, void *userData);
+void *svGetUserData(const svScope scope, void *userKey);
+int svGetCallerInfo(const char **fileName, int *lineNumber);
+
 #ifdef __cplusplus
 }
 #endif

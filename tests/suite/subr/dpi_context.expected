@@ -1,0 +1,5 @@
+in top.a
+in top.b
+a 2 b 1
+peek 2 1 -1
+swap 1
