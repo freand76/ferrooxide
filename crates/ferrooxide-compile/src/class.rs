@@ -1100,6 +1100,9 @@ impl<'a> Compiler<'a> {
     /// declaring it, a `protected` one only there and in classes derived from it (IEEE
     /// 1800-2017 8.18).
     pub(crate) fn check_access(&self, c: u32, m: &str, sid: usize) -> R<()> {
+        if self.subr.any_access {
+            return Ok(());
+        }
         let m = m.strip_prefix("$flat:").unwrap_or(m);
         let mut x = Some(c);
         while let Some(k) = x {

@@ -1,8 +1,8 @@
 # ferrooxide — plan
 
 ## Status (2026-12-05)
-- sv-tests 5094/5109 (99.7%), baseline `target/svtests-baseline.res`; chapters 5, 6, 11, 20
-  complete outside UVM. 15 left, ~11 unwinnable (need what the standard forbids, or files
+- sv-tests 5096/5109 (99.7%), baseline `target/svtests-baseline.res`; chapters 5, 6, 11, 20
+  complete outside UVM. 13 left, ~11 unwinnable (need what the standard forbids, or files
   missing).
 - Speed vs Icarus (cycles, `speed` profile): cpuish 13x, mixed 19x, real design 10-13x.
 - Debug: `-i`, `--mcp` (JSON-RPC stdio), `--cdsp` (CXXRTL protocol, value history in
@@ -77,9 +77,7 @@ wait machinery must not assume static targets (A3).
    used for unit refs only: also for other run-time targets; units to fast ops/JIT when
    hot; then decide on a precompiled UVM library.
 4. **UVM** (168 sv-tests, `-DUVM_NO_DPI`; reproduce with the command `tests/svtests.py`
-   builds for a `uvm` test). 160 pass. Left: uvm_register_spi_bl_tb and uvm_tb_build_bl_tb (`randomize()
-   with` constraining `spi_rb.ctrl.go_bsy.value`, three object levels down, finds no
-   solution; the test then waits forever), uvm_c_stimulus_bl_example (unwinnable: it
+   builds for a `uvm` test). 162 pass. Left: uvm_c_stimulus_bl_example (unwinnable: it
    calls C code the runner never builds),
    uvm_param_vif_config_db (a static property of a class not found), a clock inside a
    sequence (16.13--sequence-multiclock-uvm). Unwinnable: 16.7--sequence-and-uvm (the
@@ -263,7 +261,10 @@ Data / testbench:
 - Randomization: a disjunction guides the values through one of its parts at random per
   attempt (no search); soft constraints that conflict: after each 1000 attempts the
   lowest of priority that failed is dropped (not a search for the best set); objects of
-  rand handles that constraints name are randomized first, their members then state
+  rand handles that constraints name are solved with the object only when their classes
+  have no derived classes, only scalar rand properties and handles, no static
+  constraints, constraints naming nothing the object's scope names otherwise, and no
+  handle to them is null; otherwise they are randomized first, their members then state
   variables (a few rounds; no joint solution); rand members of packed structs and unions,
   randc unpacked struct members, multi-dimensional rand arrays of unpacked structs; a
   rand array member of a struct is one variable (constraints on its elements are only

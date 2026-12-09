@@ -35,6 +35,35 @@ const TRIES: i64 = 1000;
 /// the rest has no solution.
 const EARLY_ROUNDS: i64 = 20;
 
+/// The most objects of rand handles solved with the object randomized (`Flat`).
+const FLAT_MAX: usize = 64;
+
+/// The objects of rand handles the constraints name, solved together with the object
+/// randomized (IEEE 1800-2017 18.5.9): their random variables and constraints.
+struct Flat {
+    /// the objects, parents first
+    objs: Vec<FlatObj>,
+    /// their random variables
+    rv: Vec<RVar>,
+    /// their constraints
+    items: Vec<Item>,
+    /// which of the object's rand handles (by index of `subs`) lead to them
+    top: Vec<bool>,
+}
+
+/// An object of `Flat`.
+struct FlatObj {
+    /// its handle, from the randomized object's `this` (`this.a.b`)
+    path: Expr,
+    /// its class
+    class: u32,
+    /// whether it is randomized: the rand_mode bits of the handles to it (None: always)
+    on: Option<Expr>,
+    /// its rand handles the constraints do not name, randomized on their own after a
+    /// success: (name, scope of the declaring class, rand_mode bit)
+    rest: Vec<(String, usize, Option<Home>)>,
+}
+
 /// A random variable: how constraints name it (`this.p`, `obj.p`, `this.a[2]`, `x`) and where
 /// its value lives.
 #[derive(Clone)]
@@ -626,6 +655,7 @@ impl<'a> Compiler<'a> {
             let on = if k.static_ { ExprKind::Ident(mode) } else { ExprKind::Member(Box::new(ExprKind::Ident("this".into()).into()), mode) };
             items.push(Item { it: CItem::If(on.into(), k.items.clone(), vec![]), sid: self.classes.list[c as usize].init_scope });
         }
+        let with_at = items.len();
         items.extend(with.iter().flat_map(|w| w.iter()).map(|it| Item { it: it.clone(), sid }));
         // (the objects of rand handles are randomized on their own; those whose members the
         // constraints name first, these members being state variables then: IEEE 1800-2017
@@ -643,6 +673,7 @@ impl<'a> Compiler<'a> {
             let names_sub = |e: &Expr| Self::any_expr(e, &is_sub);
             early.push(items.iter().any(|i| names_sub(&Self::item_expr(&i.it))));
         }
+        let flat = self.flatten(d, obj, &subs, &early, &items);
         // the random arrays: a size the constraints name is one more variable, at least 0;
         // elements they name are variables given values in a loop over the array, after the
         // other variables (18.5.8.1: sizes first); the items naming an element outside a
@@ -681,6 +712,7 @@ impl<'a> Compiler<'a> {
             }
         }
         // (`a.sum()` and the other reductions of fixed-size arrays: their elements)
+        let base_items = flat.as_ref().map(|_| items.clone());
         let items = self.expand_reductions(items, &rv)?;
         // pre_randomize(), then the values, then post_randomize() after a success
         let at = if matches!(vars, [Expr { kind: ExprKind::Null, .. }]) { String::new() } else { self.loc() };
@@ -688,7 +720,17 @@ impl<'a> Compiler<'a> {
             let scope = self.class_scope(owner);
             self.call_resolved(f, scope, "pre_randomize", Some(h), &[], sid)?;
         }
-        // the objects of rand handles the constraints name, first (`res` = 0 if one fails)
+        // the objects of rand handles the constraints name, solved with this one
+        let flat_end = match (&flat, base_items) {
+            (Some(fl), Some(mut fi)) => {
+                let at_k = with_at.min(fi.len());
+                fi.splice(at_k..at_k, fl.items.iter().cloned());
+                Some(self.solve_flat(d, h, fl, &rv, fi, (&only_check, &stages), &dyns, &subs, res, &at, sid)?)
+            }
+            _ => None,
+        };
+        // (otherwise, or with a null handle among them: the objects of rand handles the
+        // constraints name, first (`res` = 0 if one fails)
         // (again with new values of theirs while there is no solution: a few rounds)
         let early_ok = self.ptmp(32);
         let one32 = self.const_slot(&Const::from_i64(1, 32, true));
@@ -736,6 +778,9 @@ impl<'a> Compiler<'a> {
         for ((n, psid, mode), _) in subs.iter().zip(&early).filter(|x| !*x.1) {
             self.rand_sub(n, *psid, mode.as_ref(), h, res, Some(res))?;
         }
+        if let Some(j) = flat_end {
+            self.patch_all(vec![j]);
+        }
         if let Some((f, owner)) = self.find_method(d, "post_randomize") {
             let skip = self.emit(Instr::Jz { c: res, w: 32, to: 0 });
             let scope = self.class_scope(owner);
@@ -744,6 +789,209 @@ impl<'a> Compiler<'a> {
             self.patch(skip, here);
         }
         Ok(())
+    }
+
+    /// The objects of the rand handles of class `d`'s object (`subs`; `early`: those the
+    /// `items` name) that are solved with it: those the constraints name, and theirs again.
+    /// None: none, or one cannot be (its class has derived classes, static, randc, array or
+    /// struct rand properties, static constraints, or constraints naming what the object's
+    /// scope names otherwise).
+    fn flatten(&self, d: u32, obj: Option<&Expr>, subs: &[(String, usize, Option<Home>)], early: &[bool], items: &[Item]) -> Option<Flat> {
+        if !early.contains(&true) {
+            return None;
+        }
+        let osid = self.classes.list[d as usize].init_scope;
+        let this = Expr::from(ExprKind::Ident("this".into()));
+        let mem = |o: &Expr, n: &str| Expr::from(ExprKind::Member(Box::new(o.clone()), n.into()));
+        let all = |v: &[Expr]| v.iter().cloned().reduce(|a, b| bin(BinOp::LAnd, a, b));
+        let mut f = Flat { objs: Vec::new(), rv: Vec::new(), items: Vec::new(), top: vec![false; subs.len()] };
+        // (handle, the same through `obj`, its class, the rand_mode bits leading to it)
+        let mut todo: std::collections::VecDeque<(Expr, Option<Expr>, u32, Vec<Expr>)> = Default::default();
+        let props = &self.classes.list[d as usize].props;
+        for (k, (n, _, mode)) in subs.iter().enumerate().filter(|(k, _)| early[*k]) {
+            let p = props.iter().rev().find(|p| &p.name == n)?;
+            let Type::Class(c) = p.ty else { return None };
+            let on: Vec<Expr> = mode.iter().map(|_| mem(&this, &format!("{RAND_MODE}{n}"))).collect();
+            f.top[k] = true;
+            todo.push_back((mem(&this, n), obj.map(|o| mem(o, n)), c, on));
+        }
+        while let Some((path, opath, c, on)) = todo.pop_front() {
+            // (a class no other class extends: the object is of the handle's class)
+            if f.objs.len() >= FLAT_MAX || (0..self.classes.list.len() as u32).any(|x| x != c && self.derives(x, c)) {
+                return None;
+            }
+            let chain = self.class_chain(c);
+            let cprops = &self.classes.list[c as usize].props;
+            let statics = self.base_static_props(c);
+            let on_e = all(&on);
+            let mut handles = Vec::new();
+            for &cc in &chain {
+                for (n, cyclic) in &self.classes.list[cc as usize].decl.rand {
+                    if *cyclic || statics.contains(n.as_str()) {
+                        return None;
+                    }
+                    let p = cprops.iter().rev().find(|p| &p.name == n)?;
+                    if !p.dims.is_empty() || p.layout.as_ref().is_some_and(|l| l.fields.as_ref().is_some_and(|x| !x.packed)) {
+                        return None;
+                    }
+                    let mode_name = format!("{RAND_MODE}{n}");
+                    let own = cprops.iter().rev().find(|q| q.name == mode_name).map(|q| (q.off, mem(&path, &mode_name)));
+                    match p.ty {
+                        Type::Class(sc) => {
+                            let mut on2 = on.clone();
+                            on2.extend(own.as_ref().map(|m| m.1.clone()));
+                            handles.push((n.clone(), self.classes.list[cc as usize].init_scope, own.map(|m| Home::Prop { off: m.0 }), sc, on2));
+                        }
+                        Type::Vec { w, signed } => {
+                            let e = mem(&path, n);
+                            let mut names = vec![key(&e)];
+                            names.extend(opath.as_ref().map(|o| key(&mem(o, n))));
+                            let mut bits = on.clone();
+                            bits.extend(own.map(|m| m.1));
+                            let mode = all(&bits).map(|e| Home::Var { e, sid: osid });
+                            f.rv.push(RVar { names, w, signed, home: Home::Var { e, sid: osid }, cyc: None, mode });
+                        }
+                        _ => return None,
+                    }
+                }
+            }
+            // its constraints (one of a base class replaced by the derived class's of the
+            // same name), under their constraint_mode() bits and the rand_mode bits
+            let mut seen: Vec<&str> = Vec::new();
+            for &cc in chain.iter().rev() {
+                let sc = self.classes.list[cc as usize].init_scope;
+                for k in &self.classes.list[cc as usize].decl.constraints {
+                    if seen.contains(&k.name.as_str()) {
+                        continue;
+                    }
+                    seen.push(&k.name);
+                    // (a name other than a member means the same in the object's scope)
+                    let other = |x: &Expr| match &x.kind {
+                        ExprKind::Ident(n) => n != "this" && format!("{:?}", self.lookup(n, sc)) != format!("{:?}", self.lookup(n, osid)),
+                        ExprKind::Hier(_) => true,
+                        _ => false,
+                    };
+                    if k.static_ || k.items.iter().any(|it| Self::any_expr(&Self::item_expr(it), &other)) {
+                        return None;
+                    }
+                    let its: Vec<CItem> = k.items.iter().map(|it| subst_item_to(it, "this", &path)).collect();
+                    let mode = mem(&path, &format!("{CONSTRAINT_MODE}{}", k.name));
+                    let cond = on_e.clone().map_or(mode.clone(), |o| bin(BinOp::LAnd, o, mode));
+                    f.items.push(Item { it: CItem::If(cond, its, vec![]), sid: osid });
+                }
+            }
+            // its rand handles: those the constraints name solved too, the rest after
+            let mut rest = Vec::new();
+            for (n, hs, mode, sc, on2) in handles {
+                let q = mem(&path, &n);
+                let oq = opath.as_ref().map(|o| mem(o, &n));
+                let ks: Vec<String> = std::iter::once(key(&q)).chain(oq.as_ref().map(key)).collect();
+                let names = |x: &Expr| ks.contains(&key(x));
+                if items.iter().chain(&f.items).any(|i| Self::any_expr(&Self::item_expr(&i.it), &names)) {
+                    todo.push_back((q, oq, sc, on2));
+                } else {
+                    rest.push((n, hs, mode));
+                }
+            }
+            f.objs.push(FlatObj { path, class: c, on: on_e, rest });
+        }
+        Some(f)
+    }
+
+    /// Randomize class `d`'s object (handle in slot `h`) with the objects of `fl` solved
+    /// with it, unless a handle to one of them is null: then a jump (to patch, past the
+    /// randomization the other way) is not taken. `items`: the constraints with theirs;
+    /// `subs`: the object's rand handles. The result into `res`.
+    #[allow(clippy::too_many_arguments)]
+    fn solve_flat(
+        &mut self,
+        d: u32,
+        h: u32,
+        fl: &Flat,
+        rv: &[RVar],
+        items: Vec<Item>,
+        checks: (&[Item], &[Elems]),
+        dyns: &[RDyn],
+        subs: &[(String, usize, Option<Home>)],
+        res: u32,
+        at: &str,
+        sid: usize,
+    ) -> R<usize> {
+        let osid = self.classes.list[d as usize].init_scope;
+        let chain = self.class_chain(d);
+        let set_this = |cc: &mut Self| {
+            for &c in &chain {
+                let ts = cc.sig(cc.classes.list[c as usize].init_this).slot;
+                cc.emit(Instr::Copy { d: ts, s: h, w: 64 });
+            }
+        };
+        // (a null handle: the other way)
+        let mut nulls = Vec::new();
+        for o in &fl.objs {
+            let s = self.flat_handle(&o.path, osid)?;
+            let nn = self.tmp(1);
+            self.emit(Instr::Red { op: rt::RedOp::Bool, d: nn, s, w: 64 });
+            nulls.push(self.emit(Instr::Jz { c: nn, w: 1, to: 0 }));
+        }
+        // pre_randomize() of each of them that is randomized
+        for o in &fl.objs {
+            if let Some((f, owner)) = self.find_method(o.class, "pre_randomize") {
+                let off = self.mode_skip(o.on.as_ref().map(|e| Home::Var { e: e.clone(), sid: osid }).as_ref(), None)?;
+                let s = self.flat_handle(&o.path, osid)?;
+                let scope = self.class_scope(owner);
+                self.call_resolved(f, scope, "pre_randomize", Some(s), &[], sid)?;
+                set_this(self);
+                self.patch_all(off.into_iter().collect());
+            }
+        }
+        let mut all = rv.to_vec();
+        all.extend(fl.rv.iter().cloned());
+        let items = self.expand_reductions(items, &all)?;
+        let outer = self.code.rand_obj.replace(h);
+        let access = std::mem::replace(&mut self.subr.any_access, true);
+        let r = self.solve(&all, &items, checks, Some(h), res, at);
+        self.subr.any_access = access;
+        let r = r.and_then(|_| self.rand_arrays(dyns, h, res));
+        self.code.rand_obj = outer;
+        r?;
+        // after a success: the objects of the other rand handles, those of theirs, and
+        // their post_randomize()
+        for ((n, psid, mode), _) in subs.iter().zip(&fl.top).filter(|x| !*x.1) {
+            self.rand_sub(n, *psid, mode.as_ref(), h, res, Some(res))?;
+        }
+        for o in &fl.objs {
+            let post = self.find_method(o.class, "post_randomize");
+            if o.rest.is_empty() && post.is_none() {
+                continue;
+            }
+            let fail = self.emit(Instr::Jz { c: res, w: 32, to: 0 });
+            let off = self.mode_skip(o.on.as_ref().map(|e| Home::Var { e: e.clone(), sid: osid }).as_ref(), None)?;
+            let s = self.flat_handle(&o.path, osid)?;
+            for (n, psid, mode) in &o.rest {
+                self.rand_sub(n, *psid, mode.as_ref(), s, res, Some(res))?;
+            }
+            if let Some((f, owner)) = post {
+                let fail2 = self.emit(Instr::Jz { c: res, w: 32, to: 0 });
+                let s = self.flat_handle(&o.path, osid)?;
+                let scope = self.class_scope(owner);
+                self.call_resolved(f, scope, "post_randomize", Some(s), &[], sid)?;
+                self.patch_all(vec![fail2]);
+            }
+            set_this(self);
+            self.patch_all(off.into_iter().chain([fail]).collect());
+        }
+        let end = self.emit(Instr::Jmp { to: 0 });
+        self.patch_all(nulls);
+        Ok(end)
+    }
+
+    /// The handle at `path` (`FlatObj::path`) in scope `sid`, whatever the access of its
+    /// parts.
+    fn flat_handle(&mut self, path: &Expr, sid: usize) -> R<u32> {
+        let access = std::mem::replace(&mut self.subr.any_access, true);
+        let r = self.handle_value(path, sid);
+        self.subr.any_access = access;
+        r
     }
 
     /// The random variables of the rand and randc members of an unpacked struct of type `t`

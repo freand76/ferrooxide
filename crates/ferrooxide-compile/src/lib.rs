@@ -553,6 +553,9 @@ pub(crate) struct Subr<'a> {
     pub(crate) ret_tys: HashMap<(*const SubroutineDecl, usize), Option<std::rc::Rc<crate::resolve::DeclTy>>>,
     /// no shared subroutines are made (compiling code that is dropped again)
     pub(crate) no_units: bool,
+    /// compiling the constraints of rand member objects solved with the object randomized
+    /// (`random::Flat`): their `local` and `protected` members are visible
+    pub(crate) any_access: bool,
     /// instructions emitted so far (all code)
     pub(crate) emitted: usize,
     /// checking an uncalled subroutine (`check_uncalled_subs`): `emitted` when its check
