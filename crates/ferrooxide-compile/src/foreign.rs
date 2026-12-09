@@ -2,7 +2,7 @@
 //! the body of an import, becomes one `SysTask::Dpi` over the formals' variables (the call
 //! copies the actual arguments in and out of them as for any subroutine).
 
-use crate::types::Type;
+use crate::types::{DynKind, Type};
 use crate::*;
 use ferrooxide_front::ast::{ForeignImport, ForeignPort, RealKw};
 use rt::dpi::{CType, DpiArg, DpiCall};
@@ -31,7 +31,7 @@ impl<'a> Compiler<'a> {
             }
             None => None,
         };
-        let floats = args.iter().filter(|a| matches!(a.ty, CType::Real | CType::ShortReal) && !a.out && a.elems == 0).count();
+        let floats = args.iter().filter(|a| matches!(a.ty, CType::Real | CType::ShortReal) && !a.out && a.elems == 0 && !a.open).count();
         if floats > rt::dpi::FLOAT_REGS || args.len() - floats > rt::dpi::INT_REGS {
             return self.err(format!(
                 "imported {what} '{}' has more arguments than are supported ({} integer or pointer, {} real)",
@@ -59,7 +59,18 @@ impl<'a> Compiler<'a> {
         let Some(Sym::Sig(s)) = self.lookup(&p.name, sid) else {
             return self.err(format!("argument '{}' of an imported subroutine is not a variable", p.name));
         };
-        let info = self.sig(s).clone();
+        let mut info = self.sig(s).clone();
+        // an open array (35.5.6.1): a dynamic array variable, C gets a handle
+        let open = match self.sig_type(s) {
+            Type::Dyn { kind: DynKind::Darray, elem } if elem.nested == NONE && elem.class == NONE => {
+                info.width = elem.w;
+                true
+            }
+            Type::Dyn { .. } => {
+                return self.err(format!("an open array argument of an imported subroutine ('{}') has one unpacked dimension of a packed, real, string or chandle type here", p.name));
+            }
+            _ => false,
+        };
         // a fixed-size unpacked array: a C array of its elements, the left index first
         // (H.7.5, H.11)
         let (elems, order) = if info.depth > 0 {
@@ -87,7 +98,7 @@ impl<'a> Compiler<'a> {
             _ => {
                 let r = self.expr_dt(&p.ty, sid)?;
                 let pk = &r.packed;
-                if (elems == 0 && !r.unpacked.is_empty()) || !r.heap.is_empty() {
+                if (elems == 0 && !r.unpacked.is_empty()) || (!open && !r.heap.is_empty()) {
                     return self.err(format!("an unpacked or dynamic argument of an imported subroutine ('{}') is not supported", p.name));
                 }
                 match r.ty {
@@ -119,6 +130,6 @@ impl<'a> Compiler<'a> {
             _ => (true, true),
         };
         // (packed vectors and arrays always go by pointer, H.7.5, H.7.6)
-        Ok(DpiArg { slot: info.slot, w: info.width, signed: info.signed, ty, out, inp, elems, order })
+        Ok(DpiArg { slot: info.slot, w: info.width, signed: info.signed, ty, out, inp, elems, order, open })
     }
 }

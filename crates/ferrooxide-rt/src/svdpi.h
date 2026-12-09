@@ -43,6 +43,35 @@ void svGetPartselLogic(svLogicVecVal *d, const svLogicVecVal *s, int i, int w);
 void svPutPartselBit(svBitVecVal *d, const svBitVecVal s, int i, int w);
 void svPutPartselLogic(svLogicVecVal *d, const svLogicVecVal s, int i, int w);
 
+/* open arrays (one unpacked dimension, [0:n-1]; dimension 0 is the packed one) */
+int svLeft(const svOpenArrayHandle h, int d);
+int svRight(const svOpenArrayHandle h, int d);
+int svLow(const svOpenArrayHandle h, int d);
+int svHigh(const svOpenArrayHandle h, int d);
+int svIncrement(const svOpenArrayHandle h, int d);
+int svSize(const svOpenArrayHandle h, int d);
+int svDimensions(const svOpenArrayHandle h);
+void *svGetArrayPtr(const svOpenArrayHandle h);
+int svSizeOfArray(const svOpenArrayHandle h);
+void *svGetArrElemPtr(const svOpenArrayHandle h, int indx1, ...);
+void *svGetArrElemPtr1(const svOpenArrayHandle h, int indx1);
+void svPutBitArrElemVecVal(const svOpenArrayHandle d, const svBitVecVal *s, int indx1, ...);
+void svPutBitArrElem1VecVal(const svOpenArrayHandle d, const svBitVecVal *s, int indx1);
+void svPutLogicArrElemVecVal(const svOpenArrayHandle d, const svLogicVecVal *s, int indx1, ...);
+void svPutLogicArrElem1VecVal(const svOpenArrayHandle d, const svLogicVecVal *s, int indx1);
+void svGetBitArrElemVecVal(svBitVecVal *d, const svOpenArrayHandle s, int indx1, ...);
+void svGetBitArrElem1VecVal(svBitVecVal *d, const svOpenArrayHandle s, int indx1);
+void svGetLogicArrElemVecVal(svLogicVecVal *d, const svOpenArrayHandle s, int indx1, ...);
+void svGetLogicArrElem1VecVal(svLogicVecVal *d, const svOpenArrayHandle s, int indx1);
+svBit svGetBitArrElem(const svOpenArrayHandle s, int indx1, ...);
+svBit svGetBitArrElem1(const svOpenArrayHandle s, int indx1);
+svLogic svGetLogicArrElem(const svOpenArrayHandle s, int indx1, ...);
+svLogic svGetLogicArrElem1(const svOpenArrayHandle s, int indx1);
+void svPutBitArrElem(const svOpenArrayHandle d, svBit value, int indx1, ...);
+void svPutBitArrElem1(const svOpenArrayHandle d, svBit value, int indx1);
+void svPutLogicArrElem(const svOpenArrayHandle d, svLogic value, int indx1, ...);
+void svPutLogicArrElem1(const svOpenArrayHandle d, svLogic value, int indx1);
+
 #ifdef __cplusplus
 }
 #endif

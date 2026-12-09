@@ -1,5 +1,6 @@
 // Unpacked array arguments of real and string elements, and multi-dimensional ones,
-// copied in and out element by element (IEEE 1800-2017 13.5, 7.6).
+// copied in and out element by element, and a fixed-size array given to a dynamic
+// array inout (IEEE 1800-2017 13.5, 7.6).
 module top;
   int ok = 1;
 
@@ -28,6 +29,11 @@ module top;
     foreach (m[i, j]) m[i][j] = byte'(i * 10 + j);
   endfunction
 
+  task automatic grow(inout int d[]);
+    foreach (d[i]) d[i] = d[i] * 2;
+  endtask
+
+  int fx[3] = '{1, 2, 3};
   real r[2] = '{1.5, -2.0}, r2[2];
   string s[3] = '{"a", "bc", "d"};
   string p[2] = '{"x", "yz"};
@@ -43,6 +49,8 @@ module top;
     if (md_sum(m) != 1 + 4 + 9 + 16 + 25 + 36) begin $display("FAILED md in %0d", md_sum(m)); ok = 0; end
     md_fill(mb);
     if (mb[1][0] != 10 || mb[1][2] != 12 || mb[0][1] != 1) begin $display("FAILED md out"); ok = 0; end
+    grow(fx);
+    if (fx[0] != 2 || fx[2] != 6) begin $display("FAILED fixed actual of a dynamic formal"); ok = 0; end
     if (ok) $display("PASSED");
   end
 endmodule

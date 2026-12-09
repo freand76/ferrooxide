@@ -656,6 +656,15 @@ impl<'a> Compiler<'a> {
                     self.array_arg(ps, fscope, a, sid, false)?;
                     continue;
                 }
+                if matches!(self.sig_type(ps), Type::Dyn { .. }) && self.array_dims(a, sid)?.is_some() {
+                    // a dynamic array into a fixed-size one: an assignment (7.6)
+                    self.subr.auto_count += 1;
+                    let n = format!("$arg{}", self.subr.auto_count);
+                    self.scopes[sid].syms.insert(n.clone(), Sym::Sig(ps));
+                    let st = Stmt::Assign { lhs: a.clone(), rhs: ExprKind::Ident(n).into(), nonblocking: false, timing: None, line: self.line };
+                    self.stmt(&st, sid)?;
+                    continue;
+                }
                 self.check_enum_arg(ps, a, sid, false)?;
                 let info = self.sig(ps).clone();
                 self.store_value(&stmt::Lhs::Expr(a, sid), info.slot, info.width, rt::StoreMode::Blocking)?;

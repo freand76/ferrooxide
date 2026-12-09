@@ -571,6 +571,12 @@ impl Lower {
             _ => None,
         };
         let ret = ret.map(|ty| ForeignPort { name: s.name.clone(), dir: Dir::Output, ty, unpacked: false });
+        // (an open array output has the actual's size, 35.5.6.1: the actual goes in too)
+        for dc in s.decls.iter_mut() {
+            if dc.dir == Some(Dir::Output) && dc.names.iter().any(|n| n.heap.is_some()) {
+                dc.dir = Some(Dir::Inout);
+            }
+        }
         // (IEEE 1800-2017 35.5.2: a pure function's result depends on its inputs alone)
         if d.property == Some(Kw::Pure) {
             if s.is_task {

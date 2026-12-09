@@ -138,18 +138,24 @@ wait machinery must not assume static targets (A3).
     layouts above, the left index first (H.7.5; `DpiArg::elems`, `order` for descending
     ranges and several dimensions). Test `subr/dpi_array.v`.
 
-    Level 2 leftovers: unpacked struct arguments (C structs of the member layouts); more than 16 integer or 8 real arguments; enum arguments as
-    their base type (now by their resolved vector type); an import and an export of the
-    same C name with different signatures (35.5.4); an export naming a subroutine not
-    declared in its scope (35.7); `svGetNameFromScope`/`svGetScopeFromName`.
+    Open arrays (`int a[]`, 35.5.6.1): the formal is a dynamic array (an output made
+    an inout in the lowering, so it has the actual's size); C gets an `svOpenArrayHandle`
+    (`rt::dpi::OpenArray`, the elements copied in and back as for a fixed-size array) with
+    the H.12 functions (`svLeft` .. `svSizeOfArray`, `svGetArrElemPtr`, the bit/logic
+    element get/put functions, their `1` forms). Test `subr/dpi_open_array.v`.
+
+    Leftovers: open arrays have the bounds [0:n-1] (the actual's own ranges are lost
+    in the copy to the dynamic array), one unpacked dimension (`int a[][]`), no open
+    packed dimension (`bit [] a`); the variadic `svGetArrElemPtr` .. `svPutLogicArrElem`
+    read one index (x86-64 and AArch64 Linux pass it where a fixed argument goes, not
+    Apple AArch64); `svGetArrElemPtr2`/`3` and friends are missing. Unpacked struct
+    arguments (C structs of the member layouts); more than 16 integer or 8 real
+    arguments; enum arguments as their base type (now by their resolved vector type); an
+    import and an export of the same C name with different signatures (35.5.4); an
+    export naming a subroutine not declared in its scope (35.7);
+    `svGetNameFromScope`/`svGetScopeFromName`.
 
     Level 3, the rest (weeks):
-    - Open arrays (`int a[]`, `bit [] a` in an import, 35.5.6.1): `svOpenArrayHandle`
-      with the H.12 query/access functions (`svLow`, `svSize`, `svGetArrElemPtr`,
-      `svGetBitArrElem`, ...). Our dynamic arrays and queues are heap handles: the handle
-      points at a descriptor (element type, bounds, data pointer) built for the call;
-      writes through it must reach the heap array (copy back after the call, or expose
-      the heap storage directly when its layout matches).
     - `context` imports: `svGetScope`/`svSetScope`/`svPutUserData`/`svGetUserData`
       (35.5.3); the scope is the instance of the import's declaration, so a call site
       needs its scope id (already known for `%m`).

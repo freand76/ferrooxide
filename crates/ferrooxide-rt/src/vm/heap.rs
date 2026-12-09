@@ -63,11 +63,15 @@ impl Sim {
 
     /// The text of the string at `slot`.
     pub(super) fn str_at(&mut self, slot: u32) -> Rc<[u8]> {
+        self.str_text(self.mem[slot as usize], self.mem[slot as usize + 1])
+    }
+
+    /// The text of the string value with handle word `h` and unknown word `unk`.
+    pub(super) fn str_text(&mut self, h: u64, unk: u64) -> Rc<[u8]> {
         if self.strs.is_empty() {
             self.intern(b"");
         }
-        let h = self.mem[slot as usize];
-        if self.mem[slot as usize + 1] != 0 {
+        if unk != 0 {
             return self.strs[0].clone();
         }
         self.strs.get(h as usize).cloned().unwrap_or_else(|| self.strs[0].clone())

@@ -19,6 +19,8 @@ enum Held {
     Str(Box<*const std::ffi::c_char>),
     /// an unpacked array: its C elements (8-byte aligned)
     Array(Vec<u64>),
+    /// an open array: its C elements and the handle C gets
+    Open(Vec<u64>, Box<dpi::OpenArray>),
 }
 
 impl Sim {
@@ -95,58 +97,66 @@ impl Sim {
         }
     }
 
-    /// Element `k` (in C's order) of array argument `a`, as an argument of its own.
-    fn dpi_elem(a: &DpiArg, k: usize) -> DpiArg {
-        let e = a.order.get(k).map_or(k, |&e| e as usize);
-        let slot = a.slot + (e * 2 * nw(a.w)) as u32;
-        DpiArg { slot, elems: 0, order: Vec::new(), ..*a }
+    /// The stored element at C index `k` of array argument `a`.
+    fn dpi_elem(a: &DpiArg, k: usize) -> usize {
+        a.order.get(k).map_or(k, |&e| e as usize)
     }
 
-    /// Element `a` in C's layout into `dst` (`texts`: keeps the text of strings alive).
-    fn dpi_encode(&mut self, a: &DpiArg, dst: &mut [u8], texts: &mut Vec<CString>) {
+    /// An element of type `a.ty` (`a.w` bits) with words `v` (value words, then unknown
+    /// words) in C's layout into `dst` (`texts`: keeps the text of strings alive).
+    fn dpi_encode(&mut self, a: &DpiArg, v: &[u64], dst: &mut [u8], texts: &mut Vec<CString>) {
+        let n = nw(a.w);
+        let chunk = |plane: &[u64], k: usize| (plane[k / 2] >> (32 * (k % 2))) as u32;
         match a.ty {
             CType::BitVec => {
-                for (k, c) in self.dpi_chunks(a, false).into_iter().enumerate() {
-                    dst[4 * k..4 * k + 4].copy_from_slice(&c.to_le_bytes());
+                for k in 0..dst.len() / 4 {
+                    dst[4 * k..4 * k + 4].copy_from_slice(&chunk(&v[..n], k).to_le_bytes());
                 }
             }
             CType::LogicVec => {
-                let (x, y) = (self.dpi_chunks(a, false), self.dpi_chunks(a, true));
-                for (k, (v, u)) in x.into_iter().zip(y).enumerate() {
-                    dst[8 * k..8 * k + 4].copy_from_slice(&v.to_le_bytes());
-                    dst[8 * k + 4..8 * k + 8].copy_from_slice(&u.to_le_bytes());
+                for k in 0..dst.len() / 8 {
+                    dst[8 * k..8 * k + 4].copy_from_slice(&chunk(&v[..n], k).to_le_bytes());
+                    dst[8 * k + 4..8 * k + 8].copy_from_slice(&chunk(&v[n..], k).to_le_bytes());
                 }
             }
             CType::Str => {
-                let text = self.str_at(a.slot);
+                let text = self.str_text(v[0], v[1]);
                 let end = text.iter().position(|&b| b == 0).unwrap_or(text.len());
                 let s = CString::new(&text[..end]).unwrap_or_default();
                 dst.copy_from_slice(&(s.as_ptr() as u64).to_le_bytes());
                 texts.push(s);
             }
             _ => {
-                let v = self.dpi_scalar(a).to_le_bytes();
-                let n = dst.len();
-                dst.copy_from_slice(&v[..n]);
+                let x = match a.ty {
+                    CType::ShortReal => (f64::from_bits(v[0]) as f32).to_bits() as u64,
+                    CType::Logic => (v[0] & 1) | ((v[n] & 1) << 1),
+                    CType::Bit => v[0] & 1,
+                    _ => v[0],
+                };
+                let k = dst.len();
+                dst.copy_from_slice(&x.to_le_bytes()[..k]);
             }
         }
     }
 
-    /// Element `a` back from C's layout in `src`.
-    fn dpi_decode(&mut self, a: &DpiArg, src: &[u8]) {
+    /// An element of type `a.ty` back from C's layout in `src` into words `v`.
+    fn dpi_decode(&mut self, a: &DpiArg, src: &[u8], v: &mut [u64]) {
+        let n = nw(a.w);
+        v.fill(0);
+        let top = ops::mask(a.w - 64 * (n as u32 - 1));
         match a.ty {
-            CType::BitVec => {
-                let c: Vec<u32> = src.chunks(4).map(|b| u32::from_le_bytes(b.try_into().unwrap())).collect();
-                self.dpi_set_chunks(a, &c, false);
-                self.dpi_set_chunks(a, &[], true);
-            }
-            CType::LogicVec => {
-                let (x, y): (Vec<u32>, Vec<u32>) = src
-                    .chunks(8)
-                    .map(|b| (u32::from_le_bytes(b[..4].try_into().unwrap()), u32::from_le_bytes(b[4..].try_into().unwrap())))
-                    .unzip();
-                self.dpi_set_chunks(a, &x, false);
-                self.dpi_set_chunks(a, &y, true);
+            CType::BitVec | CType::LogicVec => {
+                let step = if a.ty == CType::BitVec { 4 } else { 8 };
+                for (k, c) in src.chunks(step).enumerate() {
+                    let val = u32::from_le_bytes(c[..4].try_into().unwrap()) as u64;
+                    v[k / 2] |= val << (32 * (k % 2));
+                    if step == 8 {
+                        let unk = u32::from_le_bytes(c[4..].try_into().unwrap()) as u64;
+                        v[n + k / 2] |= unk << (32 * (k % 2));
+                    }
+                }
+                v[n - 1] &= top;
+                v[2 * n - 1] &= top;
             }
             CType::Str => {
                 let p = u64::from_le_bytes(src.try_into().unwrap()) as *const std::ffi::c_char;
@@ -156,18 +166,60 @@ impl Sim {
                     // SAFETY: C left a NUL-terminated string's address in the array
                     unsafe { std::ffi::CStr::from_ptr(p) }.to_bytes().to_vec()
                 };
-                self.put_str(a.slot, &text);
+                v[0] = self.intern(&text);
             }
             _ => {
                 let mut b = [0u8; 8];
                 b[..src.len()].copy_from_slice(src);
-                let v = u64::from_le_bytes(b);
-                let v = match a.ty {
-                    CType::Bit => v & 1,
-                    CType::Logic => v & 3,
-                    _ => v,
-                };
-                self.dpi_set_scalar(a, v);
+                let x = u64::from_le_bytes(b);
+                match a.ty {
+                    CType::ShortReal => v[0] = (f32::from_bits(x as u32) as f64).to_bits(),
+                    CType::Real | CType::Chandle => v[0] = x,
+                    CType::Logic => {
+                        v[0] = x & 1;
+                        v[1] = (x >> 1) & 1;
+                    }
+                    _ => v[0] = x & top,
+                }
+            }
+        }
+    }
+
+    /// The elements of array argument `a` in C's layout (`texts`: keeps the text of
+    /// strings alive); an open array's from its heap array.
+    fn dpi_array_in(&mut self, a: &DpiArg, texts: &mut Vec<CString>) -> (Vec<u64>, usize) {
+        let (sz, ew) = (a.ty.size(a.w), 2 * nw(a.w));
+        let words: Vec<u64> = if a.open {
+            self.harr(a.slot).to_vec()
+        } else {
+            self.mem[a.slot as usize..a.slot as usize + ew * a.elems as usize].to_vec()
+        };
+        let count = words.len() / ew;
+        let mut b = vec![0u64; (sz * count).div_ceil(8)];
+        if a.inp {
+            // SAFETY: a byte view of the buffer, which outlives it
+            let bytes = unsafe { std::slice::from_raw_parts_mut(b.as_mut_ptr() as *mut u8, b.len() * 8) };
+            for k in 0..count {
+                let e = if a.open { k } else { Self::dpi_elem(a, k) };
+                self.dpi_encode(a, &words[e * ew..(e + 1) * ew], &mut bytes[k * sz..(k + 1) * sz], texts);
+            }
+        }
+        (b, count)
+    }
+
+    /// The elements of array argument `a` back from C's layout in `b` (`count` of them).
+    fn dpi_array_out(&mut self, a: &DpiArg, b: &[u64], count: usize) {
+        let (sz, ew) = (a.ty.size(a.w), 2 * nw(a.w));
+        // SAFETY: a byte view of the buffer
+        let bytes = unsafe { std::slice::from_raw_parts(b.as_ptr() as *const u8, b.len() * 8) };
+        let mut v = vec![0u64; ew];
+        for k in 0..count {
+            self.dpi_decode(a, &bytes[k * sz..(k + 1) * sz], &mut v);
+            if a.open {
+                self.hmut(a.slot)[k * ew..(k + 1) * ew].copy_from_slice(&v);
+            } else {
+                let at = a.slot as usize + Self::dpi_elem(a, k) * ew;
+                self.mem[at..at + ew].copy_from_slice(&v);
             }
         }
     }
@@ -179,18 +231,17 @@ impl Sim {
         let mut texts = Vec::new();
         let (mut ints, mut floats) = (Vec::new(), Vec::new());
         for a in &c.args {
-            let float = matches!(a.ty, CType::Real | CType::ShortReal) && !a.out && a.elems == 0;
+            let float = matches!(a.ty, CType::Real | CType::ShortReal) && !a.out && a.elems == 0 && !a.open;
             let (h, v) = match a.ty {
+                _ if a.open => {
+                    let (mut b, n) = self.dpi_array_in(a, &mut texts);
+                    let data = b.as_mut_ptr() as *mut u8;
+                    let mut d = Box::new(dpi::OpenArray { data, size: a.ty.size(a.w), n, ty: a.ty, w: a.w });
+                    let p = &mut *d as *mut dpi::OpenArray as u64;
+                    (Held::Open(b, d), p)
+                }
                 _ if a.elems > 0 => {
-                    let sz = a.ty.size(a.w);
-                    let mut b = vec![0u64; (sz * a.elems as usize).div_ceil(8)];
-                    if a.inp {
-                        // SAFETY: a byte view of the buffer, which outlives it
-                        let bytes = unsafe { std::slice::from_raw_parts_mut(b.as_mut_ptr() as *mut u8, b.len() * 8) };
-                        for k in 0..a.elems as usize {
-                            self.dpi_encode(&Self::dpi_elem(a, k), &mut bytes[k * sz..(k + 1) * sz], &mut texts);
-                        }
-                    }
+                    let (mut b, _) = self.dpi_array_in(a, &mut texts);
                     let p = b.as_mut_ptr() as u64;
                     (Held::Array(b), p)
                 }
@@ -248,14 +299,8 @@ impl Sim {
                 continue;
             }
             match h {
-                Held::Array(b) => {
-                    let sz = a.ty.size(a.w);
-                    // SAFETY: a byte view of the buffer
-                    let bytes = unsafe { std::slice::from_raw_parts(b.as_ptr() as *const u8, b.len() * 8) };
-                    for k in 0..a.elems as usize {
-                        self.dpi_decode(&Self::dpi_elem(a, k), &bytes[k * sz..(k + 1) * sz]);
-                    }
-                }
+                Held::Array(b) => self.dpi_array_out(a, b, a.elems as usize),
+                Held::Open(b, d) => self.dpi_array_out(a, b, d.n),
                 Held::Bits(b) => {
                     self.dpi_set_chunks(a, b, false);
                     self.dpi_set_chunks(a, &[], true);
