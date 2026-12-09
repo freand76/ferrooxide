@@ -112,6 +112,8 @@ impl<'a> Compiler<'a> {
                 self.scopes[sid].funcs.insert(f.name.clone(), f);
             }
         }
+        // (parameters may name a class's constants)
+        self.reserve_classes(&m.items, sid);
         self.eval_params(m, overrides, sid)?;
         // port connections by name
         let mut port_conns: HashMap<String, Option<Expr>> = HashMap::new();

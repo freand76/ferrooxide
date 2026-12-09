@@ -77,10 +77,8 @@ wait machinery must not assume static targets (A3).
    used for unit refs only: also for other run-time targets; units to fast ops/JIT when
    hot; then decide on a precompiled UVM library.
 4. **UVM** (168 sv-tests, `-DUVM_NO_DPI`; reproduce with the command `tests/svtests.py`
-   builds for a `uvm` test). 162 pass. Left: uvm_c_stimulus_bl_example (unwinnable: it
-   calls C code the runner never builds),
-   uvm_param_vif_config_db (a static property of a class not found), a clock inside a
-   sequence (16.13--sequence-multiclock-uvm). Unwinnable: 16.7--sequence-and-uvm (the
+   builds for a `uvm` test). 163 pass. Left: uvm_c_stimulus_bl_example (unwinnable: it
+   calls C code the runner never builds), a clock inside a sequence (16.13--sequence-multiclock-uvm). Unwinnable: 16.7--sequence-and-uvm (the
    assertion fails by the standard), uvm_alu_config_analysis (file list broken in its
    metadata), uvm_tb_build_ss_tb (imports a package compiled after it, 26.3). Error lines
    in the test file are reported past its end.
@@ -314,7 +312,8 @@ Data / testbench:
   guards, array patterns, `T'(tagged m v)`; matching only variables; real/string member of
   unpacked tagged union read without tag check.
 - `->>` with delay/event control or of a non-module event; `$typename` of structs, unions,
-  anonymous enums, parameterized classes, dynamic types; non-UTF-8 string bytes print as
+  anonymous enums, dynamic types, of a specialization written in its argument
+  (`$typename(C#(1))`; a typedef of it works); non-UTF-8 string bytes print as
   U+FFFD; `%v` in `$sformatf`.
 
 Verilog / scheduling:

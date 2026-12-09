@@ -206,6 +206,9 @@ impl<'a> Compiler<'a> {
                 _ => {}
             }
         }
+        // (the classes' ids before the parameters, which may name a class's constants:
+        // `class_member` declares such a class then; a module's are reserved already)
+        self.reserve_classes(items, sid);
         if !module_level {
             for it in items {
                 for e in it.enums() {
@@ -231,14 +234,7 @@ impl<'a> Compiler<'a> {
     /// uses): the ids first, so that a property can be a handle of a class declared after
     /// it.
     pub(crate) fn declare_classes(&mut self, items: &'a [Item], sid: usize) -> R<()> {
-        let mut ids = Vec::new();
-        for it in items {
-            if let Item::Class(c) = it {
-                let id = self.reserve_class(c, &c.name, sid);
-                self.classes.by_name.insert((sid, c.name.clone()), id);
-                ids.push(id);
-            }
-        }
+        let ids = self.reserve_classes(items, sid);
         // the specializations this scope names, their declarations once the classes' are
         // done (or when one is a base class)
         self.classes.declaring.push(NONE);
@@ -258,6 +254,25 @@ impl<'a> Compiler<'a> {
             }
         }
         self.declare_pending()
+    }
+
+    /// The ids of the classes among `items` in scope `sid`, reserved unless they are.
+    pub(crate) fn reserve_classes(&mut self, items: &'a [Item], sid: usize) -> Vec<u32> {
+        let mut ids = Vec::new();
+        for it in items {
+            if let Item::Class(c) = it {
+                let id = match self.classes.by_name.get(&(sid, c.name.clone())) {
+                    Some(&id) if std::ptr::eq(self.classes.list[id as usize].decl, &**c) => id,
+                    _ => {
+                        let id = self.reserve_class(c, &c.name, sid);
+                        self.classes.by_name.insert((sid, c.name.clone()), id);
+                        id
+                    }
+                };
+                ids.push(id);
+            }
+        }
+        ids
     }
 
     /// 4. an item other than a declaration (`genblk`: the number of the last generate block)

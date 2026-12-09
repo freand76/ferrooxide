@@ -1568,6 +1568,12 @@ impl<'a> Compiler<'a> {
         let ExprKind::SysCall(n, args) = &e.kind else { return Ok(None) };
         let (true, [Expr { kind: ExprKind::Type(t), .. }]) = (n == "$typename", args.as_slice()) else { return Ok(None) };
         let r = self.expr_dt(t, sid)?;
+        let s = self.typename_of(&r, sid)?;
+        Ok(Some(Expr::new(ExprKind::Str(s), e.line)))
+    }
+
+    /// The `$typename` string of resolved type `r` (`typename_str`).
+    fn typename_of(&mut self, r: &crate::resolve::Resolved, sid: usize) -> R<String> {
         let p = &r.packed;
         let array = !r.unpacked.is_empty() || !r.heap.is_empty();
         // a class: its name after that of the package or module declaring it (20.6.1 f)
@@ -1575,12 +1581,10 @@ impl<'a> Compiler<'a> {
             if !array {
                 // a virtual interface: the type's keywords and the interface
                 if let Some(i) = self.vif_iface(c) {
-                    return Ok(Some(Expr::new(ExprKind::Str(format!("virtual interface {i}")), e.line)));
+                    return Ok(format!("virtual interface {i}"));
                 }
                 let ci = &self.classes.list[c as usize];
-                if !ci.decl.params.is_empty() {
-                    return self.err("$typename of a parameterized class is not supported (the standard gives no form for a specialization)");
-                }
+                let decl = ci.decl;
                 let ds = self.classes.decl_scope[&c];
                 let ns = match self.hier.pkg_scopes.iter().find(|(_, &s)| s == ds) {
                     Some((n, _)) => n.clone(),
@@ -1589,7 +1593,12 @@ impl<'a> Compiler<'a> {
                         None => return self.err("$typename of a class declared here is not supported"),
                     },
                 };
-                return Ok(Some(Expr::new(ExprKind::Str(format!("{ns}::{}", ci.decl.name)), e.line)));
+                let mut s = format!("{ns}::{}", decl.name);
+                // a specialization (the standard gives no form): its parameter values
+                if !decl.params.is_empty() {
+                    s.push_str(&self.spec_param_names(c, sid)?);
+                }
+                return Ok(s);
             }
         }
         // an enum: its constants with their values, then its name after that of the package
@@ -1621,7 +1630,7 @@ impl<'a> Compiler<'a> {
                 let Some(val) = val else { return self.err("$typename of an enum with negative, wide or unknown values is not supported") };
                 items.push(format!("{}={}'{}d{val}", names[k], v.w, if p.signed { "s" } else { "" }));
             }
-            return Ok(Some(Expr::new(ExprKind::Str(format!("enum{{{}}}{ns}::{tn}", items.join(","))), e.line)));
+            return Ok(format!("enum{{{}}}{ns}::{tn}", items.join(",")));
         }
         let kind = if !r.heap.is_empty() {
             Some("a queue, dynamic or associative array")
@@ -1671,6 +1680,33 @@ impl<'a> Compiler<'a> {
                 s.push_str(&format!("[{a}:{b}]"));
             }
         }
-        Ok(Some(Expr::new(ExprKind::Str(s), e.line)))
+        Ok(s)
+    }
+
+    /// `#(v1,v2)`: the values of the parameter ports of class specialization `c` for
+    /// `$typename`, a type's as its `$typename`.
+    fn spec_param_names(&mut self, c: u32, sid: usize) -> R<String> {
+        let decl = self.classes.list[c as usize].decl;
+        let cs = self.class_scope(c);
+        let mut vals = Vec::new();
+        for it in &decl.params {
+            let name = match it {
+                Item::Param(p) => &p.name,
+                Item::TypeParam { name, .. } => name,
+                _ => continue,
+            };
+            let v = match self.scopes.get(cs).and_then(|sc| sc.syms.get(name)).cloned() {
+                Some(Sym::Const(k)) => match (k.signed, k.to_i64(), k.is_known() && k.w <= 64) {
+                    (true, Some(x), _) => x.to_string(),
+                    (false, _, true) => k.a[0].to_string(),
+                    _ => return self.err("$typename of a class specialized with a wide or unknown value is not supported"),
+                },
+                Some(Sym::Real(x)) => format!("{x}"),
+                Some(Sym::Type(t)) => self.typename_of(&t, sid)?,
+                _ => return self.err(format!("$typename: parameter '{name}' of the class has no value")),
+            };
+            vals.push(v);
+        }
+        Ok(format!("#({})", vals.join(",")))
     }
 }

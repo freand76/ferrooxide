@@ -1182,6 +1182,15 @@ impl<'a> Compiler<'a> {
     pub(crate) fn class_member(&mut self, e: &Expr, sid: usize) -> R<Option<(Expr, usize)>> {
         if let ExprKind::ClassMember { class, .. } = &e.kind {
             self.class_ref(class, sid)?;
+            // (a class of a scope whose parameters or typedefs are elaborated before its
+            // classes are declared, `C::x` used there: declared now)
+            if class.args.is_none() && class.path.is_empty() {
+                if let Some(c) = self.find_class_named(&class.name, sid) {
+                    if self.class_scope(c) == UNDECLARED {
+                        self.declare_now(c)?;
+                    }
+                }
+            }
         }
         if let Some(x) = self.class_member_ro(e, sid)? {
             return Ok(Some(x));
