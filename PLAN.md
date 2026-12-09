@@ -1,9 +1,9 @@
 # ferrooxide — plan
 
-## Status (2026-12-05)
-- sv-tests 5098/5109 (99.8%), baseline `target/svtests-baseline.res`; chapters 5, 6, 11, 20
-  complete outside UVM. 11 left, ~9 unwinnable (need what the standard forbids, or files
-  missing).
+## Status (2026-12-09)
+- sv-tests 5099/5109 (99.8%), baseline `target/svtests-baseline.res`; chapters 5, 6, 11, 20
+  complete outside UVM. 10 left, all apparently unwinnable (need what the standard
+  forbids, or files missing or not matching).
 - Speed vs Icarus (cycles, `speed` profile): cpuish 13x, mixed 19x, real design 10-13x.
 - Debug: `-i`, `--mcp` (JSON-RPC stdio), `--cdsp` (CXXRTL protocol, value history in
   `rt/history.rs`), `--vcd`/`--trace`, `--lint`.
@@ -30,8 +30,9 @@ Keep UVM possible: class features per specialization and for classes declared la
 wait machinery must not assume static targets (A3).
 
 1. **sv-tests by tests won**:
-   - assertions: several clocks (`@(c0) a ##1 @(c1) b`); local variables beyond fixed
-     distances (needs an engine with attempt threads).
+   - assertions: several clocks in a property (multiclocked sequences are done:
+     `lower/assert.rs` `clocked_seq`, `assert.rs` `wait_on_clocks`); local variables
+     beyond fixed distances (needs an engine with attempt threads).
    - `ref` of waiting tasks (needs item 3).
    - checkers, `extern [forkjoin]` tasks of interfaces and `task port.t()` (all parsed, not
      elaborated).
@@ -77,8 +78,8 @@ wait machinery must not assume static targets (A3).
    used for unit refs only: also for other run-time targets; units to fast ops/JIT when
    hot; then decide on a precompiled UVM library.
 4. **UVM** (168 sv-tests, `-DUVM_NO_DPI`; reproduce with the command `tests/svtests.py`
-   builds for a `uvm` test). 163 pass. Left: uvm_c_stimulus_bl_example (unwinnable: it
-   calls C code the runner never builds), a clock inside a sequence (16.13--sequence-multiclock-uvm). Unwinnable: 16.7--sequence-and-uvm (the
+   builds for a `uvm` test). 164 pass. Unwinnable: uvm_c_stimulus_bl_example (it
+   calls C code the runner never builds), 16.7--sequence-and-uvm (the
    assertion fails by the standard), uvm_alu_config_analysis (file list broken in its
    metadata), uvm_tb_build_ss_tb (imports a package compiled after it, 26.3). Error lines
    in the test file are reported past its end.
@@ -305,8 +306,9 @@ Data / testbench:
   other than in call arguments; match items, `first_match`,
   `nexttime`/`always`/`eventually`/`accept_on` & co., `until` of
   non-boolean operands, `s_until`, `#-#`/`#=#`, `case` properties,
-  strong sequences, several clocks, `.triggered`/`.matched` of sequences; `expect` run by two
-  processes at once (they share its state); a
+  strong sequences, several clocks in a property (only multiclocked sequences, joined
+  by `##1`, without sampled value functions), `.triggered`/`.matched` of sequences;
+  `expect` run by two processes at once (they share its state); a
   deferred assertion run several times per activation reports the last; global clocking
   only the module's own block, `_gclk` functions only in assertions clocked by it; future
   gclk values decide at the next tick. Sampled value functions: with a clocking event in

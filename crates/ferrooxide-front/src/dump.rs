@@ -372,7 +372,7 @@ fn conn(c: &Conn) -> String {
 }
 
 /// An event control.
-pub(crate) fn event_ctl(ec: &EventCtl) -> String {
+pub fn event_ctl(ec: &EventCtl) -> String {
     match ec {
         EventCtl::Star => "@*".into(),
         EventCtl::List(l) => {
@@ -427,6 +427,7 @@ fn sequence(s: &Sequence) -> String {
         Sequence::Intersect(a, b) => format!("({} intersect {})", sequence(a), sequence(b)),
         Sequence::Throughout(e, b) => format!("({} throughout {})", expr(e), sequence(b)),
         Sequence::Within(a, b) => format!("({} within {})", sequence(a), sequence(b)),
+        Sequence::Clocked(ev, a) => format!("(@({}) {})", event_ctl(ev), sequence(a)),
     }
 }
 

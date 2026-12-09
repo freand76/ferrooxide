@@ -192,6 +192,11 @@ impl Frag {
     }
 }
 
+/// The 1-bit constant `d`.
+fn bit_expr(d: &str) -> Expr {
+    ExprKind::Num(Number { size: Some(1), signed: false, base: 2, based: true, digits: d.into(), fill: false }).into()
+}
+
 /// The conjunction of two conditions (None: contradictory).
 fn and_cond(a: &[Lit], b: &[Lit]) -> Option<Vec<Lit>> {
     let mut c = a.to_vec();
@@ -221,19 +226,118 @@ struct Build {
     /// before, signals reading their values of one tick ago (1) and `$future` the current
     /// ones (0)
     shift: u32,
+    /// a multiclocked sequence: the clocks (by text) and the leaves telling that they ticked
+    /// (the first is the assertion's clock)
+    clocks: Vec<(String, EventCtl, u32)>,
+    /// a multiclocked sequence: the leaf of the clock of the ticks being built
+    cur: Option<u32>,
+    /// the assertion's index in `Program::asserts`
+    id: u32,
+}
+
+impl Build {
+    /// One tick whose leaves satisfy `cond`, on the current clock.
+    fn tick(&self, mut cond: Vec<Lit>) -> Frag {
+        if let Some(c) = self.cur {
+            cond.push((c, true));
+        }
+        Frag::tick(cond)
+    }
+}
+
+/// Sequence `s` has a clock of its own somewhere.
+fn seq_clocked(s: &Sequence) -> bool {
+    match s {
+        Sequence::Clocked(..) => true,
+        Sequence::Bool(_) | Sequence::Goto(..) | Sequence::NonCons(..) => false,
+        Sequence::Delay(x, _, y) => x.as_deref().is_some_and(seq_clocked) || seq_clocked(y),
+        Sequence::Repeat(x, _) | Sequence::Throughout(_, x) => seq_clocked(x),
+        Sequence::Or(x, y) | Sequence::And(x, y) | Sequence::Intersect(x, y) | Sequence::Within(x, y) => seq_clocked(x) || seq_clocked(y),
+    }
+}
+
+/// Sequence `s` begins with a clock of its own.
+fn seq_starts_clocked(s: &Sequence) -> bool {
+    match s {
+        Sequence::Clocked(..) => true,
+        Sequence::Delay(Some(x), ..) => seq_starts_clocked(x),
+        _ => false,
+    }
+}
+
+/// Property `p` has a sequence with a clock of its own.
+fn prop_clocked(p: &Property) -> bool {
+    match p {
+        Property::Seq(s) => seq_clocked(s),
+        Property::Implies { ante, cons, .. } => seq_clocked(ante) || prop_clocked(cons),
+        Property::Not(a) => prop_clocked(a),
+        Property::And(x, y) | Property::Or(x, y) => prop_clocked(x) || prop_clocked(y),
+        Property::If(_, x, y) => prop_clocked(x) || y.as_deref().is_some_and(prop_clocked),
+    }
+}
+
+/// A transition: its condition and target state.
+type Trans = (Vec<Lit>, u32);
+
+/// Automaton `n` of a multiclocked sequence (each transition needs a tick of its clock, a
+/// leaf of `clocks`) stepped at every tick of any clock: a state waits for its clocks
+/// (another state per clock where the state matches or has transitions of several clocks,
+/// so that waiting matches no more).
+fn wait_on_clocks(mut n: Nfa, clocks: &[u32]) -> Nfa {
+    for s in 0..n.states() {
+        let mut groups: Vec<(u32, Vec<Trans>)> = Vec::new();
+        for (c, t) in &n.trans[s] {
+            let k = c.iter().find(|(l, pos)| *pos && clocks.contains(l)).map_or(u32::MAX, |x| x.0);
+            match groups.iter_mut().find(|g| g.0 == k) {
+                Some(g) => g.1.push((c.clone(), *t)),
+                None => groups.push((k, vec![(c.clone(), *t)])),
+            }
+        }
+        let alone = groups.len() == 1 && !n.accept[s];
+        for (k, ts) in groups {
+            if k == u32::MAX {
+                continue;
+            }
+            let w = if alone {
+                s as u32
+            } else {
+                let w = n.states() as u32;
+                n.accept.push(false);
+                n.trans.push(ts);
+                n.trans[w as usize].push((vec![(k, false)], w));
+                w
+            };
+            n.trans[s].push((vec![(k, false)], w));
+        }
+    }
+    n
 }
 
 impl<'a> Compiler<'a> {
     /// A concurrent assertion in scope `sid`: its definition and processes.
     pub(crate) fn assertion(&mut self, a: &ConcAssert, sid: usize) -> R<()> {
         self.line = a.line;
-        let mut b = Build { shift: u32::from(format!("{:?}", a.prop).contains("\"$future\"")), ..Build::default() };
+        let id = self.prog.asserts.len() as u32;
+        let mut b = Build { shift: u32::from(format!("{:?}", a.prop).contains("\"$future\"")), id, ..Build::default() };
         let future = b.shift > 0;
+        // (several clocks: the assertion steps at each tick of any of them)
+        let multi = prop_clocked(&a.prop);
+        if multi {
+            if !matches!(a.prop, Property::Seq(_)) {
+                return self.unsupported("a property with several clocks (only a sequence)");
+            }
+            if future {
+                return self.unsupported("$future_gclk in a multiclocked sequence");
+            }
+            b.cur = Some(self.clock_leaf(&a.clock, &mut b, sid)?);
+        }
         let top = self.prop_def(&a.prop, &mut b, sid)?;
+        if multi && !b.pasts.is_empty() {
+            return self.unsupported("sampled value functions in a multiclocked sequence");
+        }
         debug_assert_eq!(top as usize, b.def.props.len() - 1);
         b.def.cover = a.kind == AssertKind::Cover;
         b.def.all_matches = a.kind == AssertKind::CoverSeq;
-        let id = self.prog.asserts.len() as u32;
         self.prog.asserts.push(std::mem::take(&mut b.def));
         // the numbers of passes and failures of a tick (for the action blocks)
         let counter = |c: &mut Self, what: &str| -> R<(String, u32)> {
@@ -249,9 +353,20 @@ impl<'a> Compiler<'a> {
         let name = self.scopes[sid].name.clone();
         self.begin_proc(name.clone(), ProcClass::Normal);
         let top_pc = self.here();
-        self.stmt(&Stmt::Timed { timing: Timing::Event(a.clock.clone()), body: Box::new(Stmt::Null), line: a.line }, sid)?;
-        // (in a procedure: after the procedure has run, on the sampled values)
-        if a.procedural {
+        let clock = if multi {
+            let mut all = Vec::new();
+            for (_, ev, _) in &b.clocks {
+                let EventCtl::List(items) = ev else { return self.unsupported("`@*` as a clock") };
+                all.extend(items.iter().cloned());
+            }
+            EventCtl::List(all)
+        } else {
+            a.clock.clone()
+        };
+        self.stmt(&Stmt::Timed { timing: Timing::Event(clock), body: Box::new(Stmt::Null), line: a.line }, sid)?;
+        // (in a procedure: after the procedure has run, on the sampled values; several
+        // clocks: once all that tick in the time step have)
+        if a.procedural || multi {
             self.emit(Instr::Assert(rt::AssertOp::Reactive));
         }
         // (with `$future` values: no attempt at the first tick, it ends at the second)
@@ -285,11 +400,22 @@ impl<'a> Compiler<'a> {
             let v: Expr = ExprKind::Concat(b.leaves.iter().rev().cloned().collect()).into();
             self.expr(&v, sid, n, false)?
         };
-        let start = match &a.start {
+        let flag = |k: usize| -> Expr { ExprKind::Ident(format!("$assert{id}clk{k}")).into() };
+        // (several clocks: attempts start at the ticks of the first)
+        let start = match (&a.start, multi) {
+            (Some(v), true) => Some(ExprKind::Binary(BinOp::LAnd, Box::new(v.clone()), Box::new(flag(0))).into()),
+            (Some(v), false) => Some(v.clone()),
+            (None, true) => Some(flag(0)),
+            (None, false) => None,
+        };
+        let start = match &start {
             Some(v) => self.expr(v, sid, 1, false)?,
             None => NONE,
         };
         self.emit(Instr::Assert(rt::AssertOp::Tick { id, leaves, n, pass: pass_slot, fail: fail_slot, start }));
+        for k in 0..b.clocks.len() {
+            self.stmt(&Stmt::Assign { lhs: flag(k), rhs: bit_expr("0"), nonblocking: false, timing: None, line: a.line }, sid)?;
+        }
         // (`expect`: its one attempt has started)
         if let Some(v) = &a.start {
             let zero = ExprKind::Num(Number { size: None, signed: false, base: 10, based: false, digits: "0".into(), fill: false });
@@ -339,7 +465,7 @@ impl<'a> Compiler<'a> {
             let any: Expr = ExprKind::Binary(BinOp::Or, Box::new(count(&pass_n)), Box::new(count(&fail_n))).into();
             let (c, cw) = self.truth(&any, sid)?;
             self.emit(Instr::Jz { c, w: cw, to: top_pc });
-            if !a.procedural {
+            if !a.procedural && !multi {
                 self.emit(Instr::Assert(rt::AssertOp::Reactive));
             }
             let body = Stmt::Block { name: a.label.clone(), decls: vec![], imports: vec![], params: vec![], typedefs: vec![], stmts: actions, fork: None };
@@ -347,6 +473,15 @@ impl<'a> Compiler<'a> {
         }
         self.emit(Instr::Jmp { to: top_pc });
         self.end_proc();
+        // several clocks: a process per clock telling that it ticked
+        for (k, (_, ev, _)) in b.clocks.iter().enumerate() {
+            self.begin_proc(name.clone(), ProcClass::Normal);
+            let top = self.here();
+            let set = Stmt::Assign { lhs: flag(k), rhs: bit_expr("1"), nonblocking: false, timing: None, line: a.line };
+            self.stmt(&Stmt::Timed { timing: Timing::Event(ev.clone()), body: Box::new(set), line: a.line }, sid)?;
+            self.emit(Instr::Jmp { to: top });
+            self.end_proc();
+        }
         // `disable iff` between ticks
         if let Some(d) = &a.disable {
             self.begin_proc(name, ProcClass::Normal);
@@ -465,7 +600,11 @@ impl<'a> Compiler<'a> {
     }
 
     /// Add a sequence's automaton to the assertion; its index.
-    fn add_nfa(&mut self, f: Frag, b: &mut Build) -> R<u32> {
+    fn add_nfa(&mut self, mut f: Frag, b: &mut Build) -> R<u32> {
+        if !b.clocks.is_empty() {
+            let clocks: Vec<u32> = b.clocks.iter().map(|c| c.2).collect();
+            f.nfa = wait_on_clocks(f.nfa, &clocks);
+        }
         let total: usize = b.def.nfas.iter().map(|n| n.states()).sum::<usize>() + f.nfa.states();
         if total > MAX_STATES {
             return self.err("this property is too large (its automata have too many states)");
@@ -525,16 +664,32 @@ impl<'a> Compiler<'a> {
     /// Sequence `s` as an automaton.
     fn seq_frag(&mut self, s: &Sequence, b: &mut Build, sid: usize) -> R<Frag> {
         Ok(match s {
-            Sequence::Bool(e) => Frag::tick(vec![(self.leaf(e, b, sid)?, true)]),
+            Sequence::Bool(e) => {
+                let l = self.leaf(e, b, sid)?;
+                b.tick(vec![(l, true)])
+            }
+            Sequence::Clocked(ev, x) => {
+                // (the clock goes on to what follows, 16.13.1)
+                b.cur = Some(self.clock_leaf(ev, b, sid)?);
+                self.seq_frag(x, b, sid)?
+            }
             Sequence::Delay(x, c, y) => {
                 // (a leading `##n s` counts from a tick of `1`)
                 let x = match x {
                     Some(x) => self.seq_frag(x, b, sid)?,
-                    None => Frag::tick(vec![]),
+                    None => b.tick(vec![]),
                 };
-                let y = self.seq_frag(y, b, sid)?;
                 let (lo, hi) = self.cycles(c, sid)?;
-                let t = Frag::tick(vec![]);
+                // `x ##1 @(c) y`: y from the first tick of c strictly after x's match
+                if seq_starts_clocked(y) {
+                    if (lo, hi) != (1, Some(1)) {
+                        return self.unsupported("a delay other than `##1` before another clock");
+                    }
+                    let y = self.seq_frag(y, b, sid)?;
+                    return Ok(Frag::concat(&x, &y).prune());
+                }
+                let t = b.tick(vec![]);
+                let y = self.seq_frag(y, b, sid)?;
                 // x ##k y (k >= 1) is x ##1 (1[*k-1] ##1 y)
                 let late = if hi.is_none_or(|h| h >= 1) {
                     let gap = self.repeat(&t, lo.max(1) - 1, hi.map(|h| h - 1))?;
@@ -550,6 +705,9 @@ impl<'a> Compiler<'a> {
                 };
                 f.prune()
             }
+            Sequence::Repeat(..) | Sequence::Or(..) | Sequence::And(..) | Sequence::Intersect(..) | Sequence::Throughout(..) | Sequence::Within(..) if seq_clocked(s) => {
+                return self.unsupported("a clock inside a repetition or an operand of `or`, `and`, `intersect`, `throughout` or `within`");
+            }
             Sequence::Repeat(x, c) => {
                 let x = self.seq_frag(x, b, sid)?;
                 let (lo, hi) = self.cycles(c, sid)?;
@@ -558,11 +716,11 @@ impl<'a> Compiler<'a> {
             Sequence::Goto(e, c) | Sequence::NonCons(e, c) => {
                 // b[->n]: (!b[*0:$] ##1 b)[*n]; b[=n]: b[->n] ##1 !b[*0:$]
                 let l = self.leaf(e, b, sid)?;
-                let one = Frag::concat(&Frag::star(&Frag::tick(vec![(l, false)])), &Frag::tick(vec![(l, true)]));
+                let one = Frag::concat(&Frag::star(&b.tick(vec![(l, false)])), &b.tick(vec![(l, true)]));
                 let (lo, hi) = self.cycles(c, sid)?;
                 let g = self.repeat(&one, lo, hi)?;
                 if matches!(s, Sequence::NonCons(..)) {
-                    Frag::concat(&g, &Frag::star(&Frag::tick(vec![(l, false)]))).prune()
+                    Frag::concat(&g, &Frag::star(&b.tick(vec![(l, false)]))).prune()
                 } else {
                     g
                 }
@@ -572,7 +730,7 @@ impl<'a> Compiler<'a> {
             Sequence::And(x, y) => {
                 // both match; the composite ends with the later one
                 let (x, y) = (self.seq_frag(x, b, sid)?, self.seq_frag(y, b, sid)?);
-                let any = Frag::star(&Frag::tick(vec![]));
+                let any = Frag::star(&b.tick(vec![]));
                 let a = Frag::intersect(&Frag::concat(&x, &any), &y);
                 let c = Frag::intersect(&x, &Frag::concat(&y, &any));
                 Frag::or(&a, &c).prune()
@@ -580,11 +738,11 @@ impl<'a> Compiler<'a> {
             Sequence::Throughout(e, y) => {
                 let l = self.leaf(e, b, sid)?;
                 let y = self.seq_frag(y, b, sid)?;
-                Frag::intersect(&Frag::star(&Frag::tick(vec![(l, true)])), &y).prune()
+                Frag::intersect(&Frag::star(&b.tick(vec![(l, true)])), &y).prune()
             }
             Sequence::Within(x, y) => {
                 let (x, y) = (self.seq_frag(x, b, sid)?, self.seq_frag(y, b, sid)?);
-                let any = Frag::star(&Frag::tick(vec![]));
+                let any = Frag::star(&b.tick(vec![]));
                 Frag::intersect(&Frag::concat(&Frag::concat(&any, &x), &any), &y).prune()
             }
         })
@@ -592,6 +750,26 @@ impl<'a> Compiler<'a> {
             self.check_size(&f)?;
             Ok(f)
         })
+    }
+
+    /// The leaf telling that clock `ev` ticked (a multiclocked sequence): a variable its own
+    /// process sets, the assertion's process clears.
+    fn clock_leaf(&mut self, ev: &EventCtl, b: &mut Build, sid: usize) -> R<u32> {
+        let key = ferrooxide_front::dump::event_ctl(ev);
+        if let Some(c) = b.clocks.iter().find(|c| c.0 == key) {
+            return Ok(c.2);
+        }
+        let name = format!("$assert{}clk{}", b.id, b.clocks.len());
+        let full = format!("{}.{name}", self.scopes[sid].name);
+        let v = self.new_var(full, 1, false);
+        self.prog.names.pop();
+        self.scopes[sid].syms.insert(name.clone(), Sym::Sig(v));
+        let one = bit_expr("1");
+        let t: Expr = ExprKind::Binary(BinOp::CaseEq, Box::new(ExprKind::Ident(name).into()), Box::new(one)).into();
+        let k = b.leaves.len() as u32;
+        b.leaves.push(t);
+        b.clocks.push((key, ev.clone(), k));
+        Ok(k)
     }
 
     /// The leaf for boolean expression `e`: true when its sampled value is known nonzero.

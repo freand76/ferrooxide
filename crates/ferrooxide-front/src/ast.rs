@@ -995,6 +995,9 @@ pub enum Sequence {
     Throughout(Expr, Box<Sequence>),
     /// `s within t`
     Within(Box<Sequence>, Box<Sequence>),
+    /// `@(ev) s`: `s` on the ticks of another clock than the one around it (a multiclocked
+    /// sequence, IEEE 1800-2017 16.13.1)
+    Clocked(EventCtl, Box<Sequence>),
 }
 
 /// A class declaration. Inside its methods, the class's properties and methods (also

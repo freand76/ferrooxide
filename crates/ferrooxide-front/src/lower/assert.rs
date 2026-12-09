@@ -728,8 +728,7 @@ impl Lower {
                 match self.sva_ref(e)? {
                     Some((d, _)) if d.property => return self.err(loc, "a property where a sequence is expected"),
                     Some((d, env)) => self.sva_expand(&d, env, |l, body| match body {
-                        t::Prop::Clocked(ev, inner) if l.same_clock(ev, loc)? => l.sva_seq(inner),
-                        t::Prop::Clocked(..) => l.unsupported(loc, "a clocked sequence inside another sequence or property"),
+                        t::Prop::Clocked(ev, inner) => l.clocked_seq(ev, inner, loc),
                         _ => l.sva_seq(body),
                     })?,
                     None => Sequence::Bool(self.expr(e)?),
@@ -778,9 +777,22 @@ impl Lower {
             },
             t::Prop::FirstMatch(..) => return self.unsupported(loc, "first_match"),
             t::Prop::MatchItems(..) => return self.unsupported(loc, "a sequence with match items (local variables)"),
-            t::Prop::Clocked(..) => return self.unsupported(loc, "a clock inside a sequence"),
+            t::Prop::Clocked(ev, inner) => return self.clocked_seq(ev, inner, loc),
             _ => return self.err(loc, "a property where a sequence is expected"),
         })
+    }
+
+    /// `@(ev) s` inside a sequence: `s` itself under the clock around it, else a sequence
+    /// of its own clock.
+    fn clocked_seq(&mut self, ev: &t::EventCtl, inner: &t::Prop, loc: t::Loc) -> Result<Sequence> {
+        if self.same_clock(ev, loc)? {
+            return self.sva_seq(inner);
+        }
+        let ev = self.event_ctl(ev, loc)?;
+        let saved = self.sva.clock_key.replace(crate::dump::event_ctl(&ev));
+        let r = self.sva_seq(inner);
+        self.sva.clock_key = saved;
+        Ok(Sequence::Clocked(ev, Box::new(r?)))
     }
 
     /// A cycle count or range (`##[a:b]`, `[*a:$]`).
