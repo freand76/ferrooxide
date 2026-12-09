@@ -108,56 +108,37 @@ wait machinery must not assume static targets (A3).
 10. **DPI-C** (IEEE 1800-2017 clause 35, annexes H and I). Wanted for testbenches with C
     models; sv-tests gain little (the runner builds no C code).
 
-    Done (level 1, declarations): `import "DPI-C"` at file scope, in packages, modules,
-    interfaces and generate blocks, with `pure`/`context`, `c_name =`, and prototype
-    arguments without names (named `arg#N`, see `TfPort::name`). The lowering
-    (`lower/items.rs` `dpi_import`) makes each import an automatic subroutine whose body
-    is `$fatal` "DPI-C function X has no implementation"; `export "DPI-C"` is ignored.
-    Tests: `subr/dpi_import.v`, `subr/dpi_import_call.v`, `subr/dpi_export.v`; parser
-    snapshot `parse/dpi_import`.
+    Done (levels 1 and 2, declarations and calling C): `import "DPI-C"` at file scope,
+    in packages, modules, interfaces and generate blocks, with `pure`/`context`,
+    `c_name =`, prototype arguments without names (`arg#N`, see `TfPort::name`).
+    - Lowering (`lower/items.rs` `dpi_import`): an automatic subroutine whose body is
+      `Stmt::Foreign` (C name, ports with their types as written: chandle and shortreal
+      kept). `export "DPI-C"` is ignored.
+    - Compiler (`foreign.rs`): the body becomes one `SysTask::Dpi` over the formals'
+      variables (the call copies actuals in and out as for any subroutine, so inlined
+      calls, units and process subroutines all work). The C function is found with
+      `dlsym` when the body compiles; without it the body is the `$fatal` "has no
+      implementation" (at the call only). C types per H.7.4 (`rt::dpi::CType`).
+    - Runtime (`rt/dpi.rs`, `vm/foreign.rs`): one entry type with 16 integer-class and
+      8 double arguments (x86-64 SysV, AArch64: separate register files, extra integer
+      arguments in order on the stack), float as the low half of a double register.
+      Small values by value, outputs/inouts by pointer, packed vectors as 32-bit chunks /
+      {aval, bval} pairs, strings as NUL-terminated copies, C's stdout flushed after
+      each call. `svdpi.h` (`rt/src/svdpi.h`, own declarations) with the bit/part
+      select functions and `svDpiVersion`, exported from the binary (`-rdynamic`).
+    - CLI (`crates/ferrooxide/src/foreign.rs`): `-sv_lib name` / `-sv_root dir`, `.so`
+      files, `.c`/`.cc`/`.cpp` files compiled into a temporary library (`$CC`/`$CXX`)
+      with `svdpi.h` beside them.
+    - Checks: result types (35.5.5), `pure` with outputs or on a task (35.5.2), no
+      constant-function calls of imports.
+    Tests: `subr/dpi_*.v` (C files beside them via `// args:`), `tests/dpi` (cli.rs,
+    `-sv_lib`); parser snapshot `parse/dpi_import`.
 
-    Level 1 checks still missing (all compile-time errors from 35.5): return types
-    other than void, byte, shortint, int, longint, real, shortreal, chandle, string,
-    scalar bit/logic; `pure` with output/inout arguments or on a task; an import and an
-    export of the same C name with different signatures (35.5.4); an export naming a
-    subroutine not declared in that scope (35.7); constant-function calls of imports.
-
-    Level 2, calling C (about a week):
-    - Loading: `-sv_lib name` / `-sv_root dir` (IEEE 1800-2017 35.3 command-line
-      convention), `dlopen`ed with `RTLD_GLOBAL` (`libc` is already a dependency of the
-      CLI); each import's C name resolved with `dlsym` at elaboration end: a missing
-      symbol is an error at the first call only (an uncalled import needs no code), as
-      now. Keeping the single-command goal: `.c`/`.cc`/`.cpp` files on the command line
-      are compiled with `cc -shared -fPIC -I<svdpi.h dir>` into a temporary library.
-    - Lowering: keep the `$fatal` body only as the fallback; carry the import (C name,
-      `pure`/`context`, task or function) on `SubroutineDecl` (new field) instead, so the
-      compiler emits a call instruction instead of inlining the body.
-    - Compiler/runtime: a new generic-path `Instr::DpiCall { import, args, ret }`
-      (not in fast ops or the JIT: those fall back as for other generic instructions);
-      the VM converts arguments, calls through a per-signature stub, converts results
-      and copies outputs back. Stubs: Cranelift-made (the `jit` feature is the default;
-      `--no-jit` is a run-time switch, so stubs can still be made there) or a small set
-      of hand-written signature classes (on x86-64 SysV and AArch64, integer and float
-      arguments use separate register files, so a stub per (ints, floats, return
-      class) count covers all small-value signatures up to the register limits).
-    - Argument mapping (annex H.7): input small values by value (byte/shortint/int/
-      longint as C ints, real double, shortreal float, chandle `void*` = the 64-bit
-      value, string `const char*`, scalar bit/logic `svBit`/`svLogic` u8 with 0,1,2=z,
-      3=x); output/inout by pointer; packed bit vectors `svBitVecVal*` (32-bit chunks),
-      packed logic `svLogicVecVal*` ({aval, bval} per 32 bits: same encoding as our
-      value/unknown planes, 00=0 10=1 01=z 11=x, so only regrouping 64-bit plane words
-      into interleaved 32-bit pairs); fixed unpacked arrays and unpacked structs as C
-      arrays/structs of those element layouts. Strings are interned heap handles: pass
-      a NUL-terminated copy that lives until the call returns; a returned `const char*`
-      is copied and interned. Results with x/z in a 2-state destination become 0.
-    - `svdpi.h` (annex I) shipped in the repo (own declarations), and the functions it
-      declares exported from the `ferrooxide` binary as `#[no_mangle] extern "C"`, with
-      `-Wl,--export-dynamic` (build.rs `rustc-link-arg-bins`) so loaded libraries
-      resolve them: bit/part selects (`svGetBitselBit`, `svGetPartselLogic`, ...),
-      `svDpiVersion`, `svGetNameFromScope`/`svGetScopeFromName`.
-    - Tests: suite tests need a C compiler at test time: either `.c` files beside the
-      `.v` (picked up through a `// c: x.c` header in `tests/suite.sh`) or a `cli` area
-      test that builds its library first.
+    Level 2 leftovers: unpacked array and unpacked struct arguments (C arrays/structs of
+    the element layouts); more than 16 integer or 8 real arguments; enum arguments as
+    their base type (now by their resolved vector type); an import and an export of the
+    same C name with different signatures (35.5.4); an export naming a subroutine not
+    declared in its scope (35.7); `svGetNameFromScope`/`svGetScopeFromName`.
 
     Level 3, the rest (weeks):
     - Open arrays (`int a[]`, `bit [] a` in an import, 35.5.6.1): `svOpenArrayHandle`

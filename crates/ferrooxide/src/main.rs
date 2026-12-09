@@ -1,6 +1,6 @@
 //! ferrooxide — parse, elaborate and simulate Verilog in one step.
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 use std::time::Instant;
 
@@ -9,6 +9,7 @@ mod mcp;
 mod repl;
 mod session;
 mod console;
+mod foreign;
 
 /// The usage text (`-h`).
 const USAGE: &str = "usage: ferrooxide [options] <files...> [+plusarg...]
@@ -16,6 +17,10 @@ options:
   -s <top>          top-level module (may be repeated; default: all uninstantiated modules)
   -D <name>[=val]   define a preprocessor macro
   -I <dir>          add an include directory
+  -sv_lib <name>    load the DPI-C library <name>.so (under -sv_root); C/C++ sources (.c,
+                    .cc, .cpp) on the command line are compiled into one first, with
+                    svdpi.h to include ($CC/$CXX, default cc/c++), and .so files loaded
+  -sv_root <dir>    the directory of -sv_lib libraries
   --max-time <t>    stop simulation after time t
   -q, --quiet       no startup summary (parse/elaborate/compile times) on stderr
   --stats           print timing and scheduler statistics to stderr
@@ -98,6 +103,7 @@ fn main() -> ExitCode {
     let mut traces: Vec<String> = Vec::new();
     let mut dialect = ferrooxide_compile::Dialect::default();
     let mut max_time = None;
+    let mut foreign = foreign::Foreign::default();
     let mut args = std::env::args().skip(1);
     while let Some(a) = args.next() {
         let mut val = |name: &str| -> Option<String> {
@@ -118,6 +124,14 @@ fn main() -> ExitCode {
             },
             "-I" => match val("-I") {
                 Some(v) => opts.incdirs.push(PathBuf::from(v)),
+                None => return ExitCode::from(2),
+            },
+            "-sv_lib" => match val("-sv_lib") {
+                Some(v) => foreign.libs.push(v),
+                None => return ExitCode::from(2),
+            },
+            "-sv_root" => match val("-sv_root") {
+                Some(v) => foreign.root = Some(PathBuf::from(v)),
                 None => return ExitCode::from(2),
             },
             "-D" => match val("-D") {
@@ -188,7 +202,16 @@ fn main() -> ExitCode {
                 eprintln!("ferrooxide: unknown option '{a}'\n{USAGE}");
                 return ExitCode::from(2);
             }
+            _ if foreign::is_foreign(Path::new(&a)) => foreign.add_file(PathBuf::from(a)),
             _ => files.push(PathBuf::from(a)),
+        }
+    }
+    // (the functions of svdpi.h stay in the program for the libraries to call)
+    std::hint::black_box(ferrooxide_rt::dpi::exports());
+    if !foreign.is_empty() && !parse_only && !dump_syntax && !dump_ast {
+        if let Err(e) = foreign.load() {
+            eprintln!("ferrooxide: {e}");
+            return ExitCode::from(1);
         }
     }
     if max_time.is_some() && (mcp_mode || interactive || cdsp_addr.is_some()) {

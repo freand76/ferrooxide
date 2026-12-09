@@ -1,0 +1,208 @@
+//! Calls of imported DPI-C subroutines (IEEE 1800-2017 35.5, annex H): the arguments from
+//! the formals' variables into C's types, the call, the outputs and result back.
+
+use super::*;
+use crate::dpi::{self, CType, DpiArg, DpiCall, SvLogicVecVal};
+use std::ffi::CString;
+
+/// The storage behind one argument while the call runs.
+enum Held {
+    /// nothing (passed by value)
+    None,
+    /// an output or inout of a small type: the C value (8 bytes, little-endian)
+    Word(Box<u64>),
+    /// a 2-state vector
+    Bits(Vec<u32>),
+    /// a 4-state vector
+    Logic(Vec<SvLogicVecVal>),
+    /// a string: the `const char*` C writes back for an output or inout
+    Str(Box<*const std::ffi::c_char>),
+}
+
+impl Sim {
+    /// The integer value of the `w`-bit 2-state variable at `slot`, extended per `signed`.
+    fn dpi_int(&self, a: &DpiArg) -> u64 {
+        let v = self.mem[a.slot as usize];
+        if a.signed && a.w < 64 && (v >> (a.w - 1)) & 1 == 1 {
+            v | !ops::mask(a.w)
+        } else {
+            v & ops::mask(a.w)
+        }
+    }
+
+    /// Write the integer `v` (C's bits) to the variable of `a`, 2-state.
+    fn dpi_put(&mut self, a: &DpiArg, v: u64) {
+        let n = nw(a.w);
+        let s = a.slot as usize;
+        for k in 0..n {
+            self.mem[s + k] = if k == 0 { v & ops::mask(a.w) } else { 0 };
+            self.mem[s + n + k] = 0;
+        }
+    }
+
+    /// The C value of a by-value argument (an integer-class one's bits, or a float's).
+    fn dpi_scalar(&self, a: &DpiArg) -> u64 {
+        let s = a.slot as usize;
+        match a.ty {
+            CType::Real => self.mem[s],
+            CType::ShortReal => (f64::from_bits(self.mem[s]) as f32).to_bits() as u64,
+            // (svLogic: 0, 1, 2 = z, 3 = x: the value bit and the unknown bit above it)
+            CType::Logic => (self.mem[s] & 1) | ((self.mem[s + 1] & 1) << 1),
+            CType::Bit => self.mem[s] & 1,
+            _ => self.dpi_int(a),
+        }
+    }
+
+    /// Write C value `v` (as `dpi_scalar` gives it) to the variable of `a`.
+    fn dpi_set_scalar(&mut self, a: &DpiArg, v: u64) {
+        let s = a.slot as usize;
+        match a.ty {
+            CType::Real => {
+                self.mem[s] = v;
+                self.mem[s + 1] = 0;
+            }
+            CType::ShortReal => {
+                self.mem[s] = (f32::from_bits(v as u32) as f64).to_bits();
+                self.mem[s + 1] = 0;
+            }
+            CType::Logic => {
+                self.mem[s] = v & 1;
+                self.mem[s + 1] = (v >> 1) & 1;
+            }
+            _ => self.dpi_put(a, v),
+        }
+    }
+
+    /// The vector at `a` as 32-bit chunks of its value plane (`unknown`: of its unknown plane).
+    fn dpi_chunks(&self, a: &DpiArg, unknown: bool) -> Vec<u32> {
+        let n = nw(a.w);
+        let base = a.slot as usize + if unknown { n } else { 0 };
+        (0..a.w.div_ceil(32) as usize).map(|k| (self.mem[base + k / 2] >> (32 * (k % 2))) as u32).collect()
+    }
+
+    /// Write 32-bit chunks to the value (`unknown`: the unknown) plane of the vector at `a`,
+    /// the bits above its width cleared.
+    fn dpi_set_chunks(&mut self, a: &DpiArg, c: &[u32], unknown: bool) {
+        let n = nw(a.w);
+        let base = a.slot as usize + if unknown { n } else { 0 };
+        for k in 0..n {
+            let lo = c.get(2 * k).copied().unwrap_or(0) as u64;
+            let hi = c.get(2 * k + 1).copied().unwrap_or(0) as u64;
+            let m = if k == n - 1 { ops::mask(a.w - 64 * k as u32) } else { !0 };
+            self.mem[base + k] = (lo | hi << 32) & m;
+        }
+    }
+
+    /// Call an imported DPI-C subroutine.
+    pub(super) fn dpi_call(&mut self, c: &DpiCall) {
+        let mut held = Vec::with_capacity(c.args.len());
+        // (the text of string arguments, alive during the call)
+        let mut texts = Vec::new();
+        let (mut ints, mut floats) = (Vec::new(), Vec::new());
+        for a in &c.args {
+            let float = matches!(a.ty, CType::Real | CType::ShortReal) && !a.out;
+            let (h, v) = match a.ty {
+                CType::BitVec => {
+                    let mut b = if a.inp { self.dpi_chunks(a, false) } else { vec![0; a.w.div_ceil(32) as usize] };
+                    let p = b.as_mut_ptr() as u64;
+                    (Held::Bits(b), p)
+                }
+                CType::LogicVec => {
+                    let mut b: Vec<SvLogicVecVal> = if a.inp {
+                        let (x, y) = (self.dpi_chunks(a, false), self.dpi_chunks(a, true));
+                        x.into_iter().zip(y).map(|(aval, bval)| SvLogicVecVal { aval, bval }).collect()
+                    } else {
+                        vec![SvLogicVecVal { aval: 0, bval: 0 }; a.w.div_ceil(32) as usize]
+                    };
+                    let p = b.as_mut_ptr() as u64;
+                    (Held::Logic(b), p)
+                }
+                CType::Str => {
+                    let text = self.str_at(a.slot);
+                    // (C sees the text up to its first NUL)
+                    let end = text.iter().position(|&b| b == 0).unwrap_or(text.len());
+                    let s = CString::new(&text[..end]).unwrap_or_default();
+                    let mut p = Box::new(if a.inp { s.as_ptr() } else { std::ptr::null() });
+                    let v = if a.out { &mut *p as *mut *const std::ffi::c_char as u64 } else { s.as_ptr() as u64 };
+                    texts.push(s);
+                    (Held::Str(p), v)
+                }
+                _ if a.out => {
+                    let mut b = Box::new(if a.inp { self.dpi_scalar(a) } else { 0 });
+                    if a.ty == CType::ShortReal {
+                        *b &= 0xffff_ffff;
+                    }
+                    let p = &mut *b as *mut u64 as u64;
+                    (Held::Word(b), p)
+                }
+                _ => (Held::None, self.dpi_scalar(a)),
+            };
+            if float {
+                floats.push(f64::from_bits(v));
+            } else {
+                ints.push(v);
+            }
+            held.push(h);
+        }
+        let _ = self.out.flush();
+        let float_ret = matches!(c.ret.as_ref().map(|r| r.ty), Some(CType::Real | CType::ShortReal));
+        // SAFETY: the compiler gave the function's address and arguments as its import
+        // declares them (IEEE 1800-2017 H.7); the pointers point into `held`, alive here
+        let r = unsafe { dpi::call_raw(c.addr, &ints, &floats, float_ret) };
+        dpi::flush_c();
+        drop(texts);
+        // outputs
+        for (a, h) in c.args.iter().zip(&held) {
+            if !a.out {
+                continue;
+            }
+            match h {
+                Held::Bits(b) => {
+                    self.dpi_set_chunks(a, b, false);
+                    self.dpi_set_chunks(a, &[], true);
+                }
+                Held::Logic(b) => {
+                    let (x, y): (Vec<u32>, Vec<u32>) = b.iter().map(|v| (v.aval, v.bval)).unzip();
+                    self.dpi_set_chunks(a, &x, false);
+                    self.dpi_set_chunks(a, &y, true);
+                }
+                Held::Str(p) => {
+                    let text = if p.is_null() {
+                        Vec::new()
+                    } else {
+                        // SAFETY: C wrote a NUL-terminated string's address (or left ours)
+                        unsafe { std::ffi::CStr::from_ptr(**p) }.to_bytes().to_vec()
+                    };
+                    self.put_str(a.slot, &text);
+                }
+                Held::Word(b) => {
+                    let v = match a.ty {
+                        CType::Byte | CType::Bit | CType::Logic => **b & 0xff,
+                        CType::Short => **b & 0xffff,
+                        CType::Int | CType::ShortReal => **b & 0xffff_ffff,
+                        _ => **b,
+                    };
+                    self.dpi_set_scalar(a, v);
+                }
+                Held::None => {}
+            }
+        }
+        if let Some(a) = &c.ret {
+            match a.ty {
+                CType::Str => {
+                    let text = if r == 0 {
+                        Vec::new()
+                    } else {
+                        // SAFETY: C returned a NUL-terminated string's address
+                        unsafe { std::ffi::CStr::from_ptr(r as *const std::ffi::c_char) }.to_bytes().to_vec()
+                    };
+                    self.put_str(a.slot, &text);
+                }
+                CType::Bit => self.dpi_set_scalar(a, r & 1),
+                CType::Logic => self.dpi_set_scalar(a, r & 3),
+                CType::ShortReal => self.dpi_set_scalar(a, r & 0xffff_ffff),
+                _ => self.dpi_set_scalar(a, r),
+            }
+        }
+    }
+}

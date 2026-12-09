@@ -11,6 +11,7 @@ mod elab;
 mod enums;
 mod expr;
 mod foreach;
+mod foreign;
 mod arrmeth;
 mod assert;
 mod heap;

@@ -3,18 +3,18 @@ module m ();
   function automatic int f;
     input var int a;
     input var int arg#2;
-    $fatal("DPI-C function c_f has no implementation: no foreign code is loaded");
+    foreign context "c_f"(Input a, Input arg#2);
   endfunction
   function automatic void g;
     input var int arg#1;
     input var bit[7:0] arg#2;
     input var s_t arg#3;
-    output var int y;
-    $fatal("DPI-C function g has no implementation: no foreign code is loaded");
+    foreign pure "g"(Input arg#1, Input arg#2, Input arg#3);
   endfunction
   task automatic t;
     input var string s;
-    $fatal("DPI-C task t has no implementation: no foreign code is loaded");
+    output var int y;
+    foreign "t"(Input s, Output y);
   endtask
 endmodule
 package $unit ();

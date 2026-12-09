@@ -282,6 +282,8 @@ impl<'a> Compiler<'a> {
     ) -> R<Option<(Option<u32>, u32, bool)>> {
         if std::mem::take(&mut self.subr.const_call_eval)
             || f.is_task
+            // (an imported function is no constant function, IEEE 1800-2017 13.4.3)
+            || matches!(f.body, Stmt::Foreign(_))
             || this.is_some()
             || want_array
             || dflt.contains(&true)

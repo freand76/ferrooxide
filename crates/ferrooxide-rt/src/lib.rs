@@ -5,6 +5,7 @@
 //! Bits above `w` in the top word are always zero in both planes.
 
 pub mod assert;
+pub mod dpi;
 pub mod fast;
 pub mod fmt;
 pub mod fuse;
@@ -457,6 +458,7 @@ pub fn instr_slots(ins: &Instr) -> Vec<u32> {
                 }
                 SysTask::FClose { s, .. } => vec![*s],
                 SysTask::StochQ { ins, outs, .. } => ins.iter().chain(outs).copied().collect(),
+                SysTask::Dpi(c) => c.args.iter().chain(&c.ret).map(|a| a.slot).collect(),
                 SysTask::FileRead { kind, d, src, .. } => {
                     let mut v = vec![*d, src.0];
                     match kind {
@@ -1067,6 +1069,8 @@ pub enum SysTask {
         /// "file:line" of the call
         loc: String,
     },
+    /// a call of an imported DPI-C subroutine (IEEE 1800-2017 35.5)
+    Dpi(dpi::DpiCall),
     /// the stochastic queue tasks (IEEE 1364-2005 17.6): 32-bit inputs `ins` and outputs
     /// `outs` (the status last); times in units of 10^texp ticks
     StochQ {

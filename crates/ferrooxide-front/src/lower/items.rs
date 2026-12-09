@@ -547,8 +547,8 @@ impl Lower {
         r
     }
 
-    /// An imported DPI function or task (IEEE 1800-2017 35.5): a subroutine whose body ends
-    /// the simulation, as no foreign code is loaded.
+    /// An imported DPI function or task (IEEE 1800-2017 35.5): a subroutine whose body calls
+    /// the C function (`Stmt::Foreign`).
     fn dpi_import(&mut self, d: &t::DpiDecl) -> Result<SubroutineDecl> {
         if d.spec != "DPI-C" && d.spec != "DPI" {
             return self.err(d.loc, format!("unknown foreign language \"{}\" (expected \"DPI-C\")", d.spec));
@@ -557,10 +557,39 @@ impl Lower {
         // returns, IEEE 1800-2017 35.5.2)
         let proto = t::Subroutine { lifetime: Some(t::Lifetime::Automatic), body: Some((vec![], vec![])), ..d.proto.clone() };
         let mut s = self.subroutine_in(&proto, false)?;
-        let c_name = d.c_name.as_deref().unwrap_or(&s.name);
-        let msg = format!("DPI-C {} {c_name} has no implementation: no foreign code is loaded", if s.is_task { "task" } else { "function" });
-        let args = vec![Some(ExprKind::Str(msg).into())];
-        s.body = Stmt::SysTask { name: "$fatal".into(), args, line: d.loc };
+        let mut ports = Vec::new();
+        for dc in s.decls.iter() {
+            let Some(dir) = dc.dir else { continue };
+            for n in &dc.names {
+                ports.push(ForeignPort { name: n.name.clone(), dir, ty: dc.ty.clone(), unpacked: !n.dims.is_empty() });
+            }
+        }
+        // (the result's type as written: the subroutine's is a vector for a chandle)
+        let ret = match (&d.proto.ret, &s.ret) {
+            (Some(rt), Some(_)) if matches!(rt.kind, t::TypeKind::Chandle) => Some(std::rc::Rc::new(DataType::of(TypeKind::Chandle, rt.loc))),
+            (_, Some(r)) => Some(std::rc::Rc::new(r.clone())),
+            _ => None,
+        };
+        let ret = ret.map(|ty| ForeignPort { name: s.name.clone(), dir: Dir::Output, ty, unpacked: false });
+        // (IEEE 1800-2017 35.5.2: a pure function's result depends on its inputs alone)
+        if d.property == Some(Kw::Pure) {
+            if s.is_task {
+                return self.err(d.loc, format!("imported task '{}' cannot be pure", s.name));
+            }
+            if let Some(p) = ports.iter().find(|p| p.dir != Dir::Input) {
+                return self.err(d.loc, format!("pure imported function '{}' cannot have output or inout argument '{}'", s.name, p.name));
+            }
+        }
+        let f = ForeignImport {
+            c_name: d.c_name.clone().unwrap_or_else(|| s.name.clone()),
+            is_task: s.is_task,
+            pure: d.property == Some(Kw::Pure),
+            context: d.property == Some(Kw::Context),
+            ports,
+            ret,
+            line: d.loc,
+        };
+        s.body = Stmt::Foreign(std::rc::Rc::new(f));
         Ok(s)
     }
 

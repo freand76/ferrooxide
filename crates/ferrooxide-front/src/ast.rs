@@ -620,6 +620,39 @@ pub struct SubroutineDecl {
 }
 
 
+/// An imported DPI-C subroutine (IEEE 1800-2017 35.5), its prototype as the C function
+/// sees it.
+#[derive(Debug, Clone)]
+pub struct ForeignImport {
+    /// the C name (`c_name =`, else the subroutine's name)
+    pub c_name: String,
+    /// a task (else a function)
+    pub is_task: bool,
+    /// `pure`
+    pub pure: bool,
+    /// `context`
+    pub context: bool,
+    /// its formal arguments in order
+    pub ports: Vec<ForeignPort>,
+    /// a function's result (its name: the function's); None: a task or a void function
+    pub ret: Option<ForeignPort>,
+    /// where the import is
+    pub line: Loc,
+}
+
+/// A formal argument (or the result) of an imported DPI-C subroutine.
+#[derive(Debug, Clone)]
+pub struct ForeignPort {
+    /// its name
+    pub name: String,
+    /// its direction (the result: output)
+    pub dir: Dir,
+    /// its type as written (`chandle` and `shortreal` kept)
+    pub ty: std::rc::Rc<DataType>,
+    /// with unpacked dimensions
+    pub unpacked: bool,
+}
+
 /// An item of a module (also of a generate block or package).
 #[derive(Debug, Clone)]
 pub enum Item {
@@ -1287,6 +1320,9 @@ pub enum Stmt {
         /// where it is in the source
         line: Loc,
     },
+    /// the body of an imported DPI-C subroutine (IEEE 1800-2017 35.5): the call of its C
+    /// function with the subroutine's arguments
+    Foreign(std::rc::Rc<ForeignImport>),
     /// a system task call
     SysTask {
         /// its name

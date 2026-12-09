@@ -1,0 +1,106 @@
+//! Calls of imported DPI-C subroutines (IEEE 1800-2017 35.5, annex H): `Stmt::Foreign`,
+//! the body of an import, becomes one `SysTask::Dpi` over the formals' variables (the call
+//! copies the actual arguments in and out of them as for any subroutine).
+
+use crate::types::Type;
+use crate::*;
+use ferrooxide_front::ast::{ForeignImport, ForeignPort, RealKw};
+use rt::dpi::{CType, DpiArg, DpiCall};
+
+impl<'a> Compiler<'a> {
+    /// The body of an imported subroutine (in its scope `sid`): the call of its C function,
+    /// or, without one in the loaded libraries, a fatal error when it runs.
+    pub(crate) fn foreign_call(&mut self, f: &ForeignImport, sid: usize) -> R<()> {
+        self.line = f.line;
+        let what = if f.is_task { "task" } else { "function" };
+        let mut args = Vec::new();
+        for p in &f.ports {
+            args.push(self.dpi_arg(p, sid)?);
+        }
+        let ret = match &f.ret {
+            Some(p) => {
+                let r = self.dpi_arg(p, sid)?;
+                // (35.5.5: small values only)
+                if matches!(r.ty, CType::BitVec | CType::LogicVec) {
+                    return self.err(format!(
+                        "the result of imported function '{}' must be void, byte, shortint, int, longint, real, shortreal, chandle, string or a scalar bit or logic",
+                        p.name
+                    ));
+                }
+                Some(r)
+            }
+            None => None,
+        };
+        let floats = args.iter().filter(|a| matches!(a.ty, CType::Real | CType::ShortReal) && !a.out).count();
+        if floats > rt::dpi::FLOAT_REGS || args.len() - floats > rt::dpi::INT_REGS {
+            return self.err(format!(
+                "imported {what} '{}' has more arguments than are supported ({} integer or pointer, {} real)",
+                f.c_name,
+                rt::dpi::INT_REGS,
+                rt::dpi::FLOAT_REGS
+            ));
+        }
+        match rt::dpi::lookup(&f.c_name) {
+            Some(addr) => {
+                self.emit(Instr::Sys(Box::new(rt::SysTask::Dpi(DpiCall { name: f.c_name.clone(), addr, args, ret }))));
+                Ok(())
+            }
+            None => {
+                let why = if rt::dpi::any_loaded() { "it is not in the loaded foreign code" } else { "no foreign code is loaded" };
+                let msg = format!("DPI-C {what} {} has no implementation: {why}", f.c_name);
+                self.sys_task("$fatal", &[Some(ExprKind::Str(msg).into())], sid)
+            }
+        }
+    }
+
+    /// Formal `p` of an import (or its result), declared in scope `sid`, as C sees it
+    /// (IEEE 1800-2017 H.7.4).
+    fn dpi_arg(&mut self, p: &ForeignPort, sid: usize) -> R<DpiArg> {
+        let Some(Sym::Sig(s)) = self.lookup(&p.name, sid) else {
+            return self.err(format!("argument '{}' of an imported subroutine is not a variable", p.name));
+        };
+        let info = self.sig(s).clone();
+        if p.unpacked || info.depth > 0 {
+            return self.err(format!("an unpacked array argument of an imported subroutine ('{}') is not supported", p.name));
+        }
+        let ty = match &p.ty.kind {
+            TypeKind::Chandle => CType::Chandle,
+            TypeKind::Real(RealKw::Shortreal) => CType::ShortReal,
+            _ => {
+                let r = self.expr_dt(&p.ty, sid)?;
+                let pk = &r.packed;
+                if !r.unpacked.is_empty() || !r.heap.is_empty() {
+                    return self.err(format!("an unpacked or dynamic argument of an imported subroutine ('{}') is not supported", p.name));
+                }
+                match r.ty {
+                    Type::Real if pk.short_real => CType::ShortReal,
+                    Type::Real => CType::Real,
+                    Type::Str => CType::Str,
+                    Type::Vec { w, .. } if pk.int_kind && pk.two_state && pk.dims.len() == 1 => match w {
+                        8 => CType::Byte,
+                        16 => CType::Short,
+                        32 => CType::Int,
+                        _ => CType::Long,
+                    },
+                    Type::Vec { w: 1, .. } if pk.dims.is_empty() => {
+                        if pk.two_state {
+                            CType::Bit
+                        } else {
+                            CType::Logic
+                        }
+                    }
+                    Type::Vec { .. } if pk.two_state => CType::BitVec,
+                    Type::Vec { .. } => CType::LogicVec,
+                    _ => return self.err(format!("an argument of this type in an imported subroutine ('{}') is not supported", p.name)),
+                }
+            }
+        };
+        let (inp, out) = match p.dir {
+            Dir::Input => (true, false),
+            Dir::Output => (false, true),
+            _ => (true, true),
+        };
+        // (packed vectors always go by pointer, H.7.6)
+        Ok(DpiArg { slot: info.slot, w: info.width, signed: info.signed, ty, out, inp })
+    }
+}

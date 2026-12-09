@@ -65,6 +65,35 @@ fn elab_warnings() {
     assert!(n > 0);
 }
 
+/// DPI-C: a prebuilt library loaded with -sv_root/-sv_lib (tests/dpi), built here with
+/// the C compiler and the shipped svdpi.h.
+#[test]
+fn dpi_sv_lib() {
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let st = std::process::Command::new("cargo").args(["build", "--release", "-q"]).current_dir(&root).status().unwrap();
+    assert!(st.success());
+    let dir = std::env::temp_dir().join(format!("ferrooxide-svlib-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let st = std::process::Command::new("cc")
+        .args(["-shared", "-fPIC", "-I", "crates/ferrooxide-rt/src", "-o"])
+        .arg(dir.join("dpilib.so"))
+        .arg("tests/dpi/lib.c")
+        .current_dir(&root)
+        .status()
+        .unwrap();
+    assert!(st.success());
+    let out = std::process::Command::new(root.join("target/release/ferrooxide"))
+        .args(["-q", "-sv_root"])
+        .arg(&dir)
+        .args(["-sv_lib", "dpilib", "tests/dpi/sv_lib.v"])
+        .current_dir(&root)
+        .output()
+        .unwrap();
+    let _ = std::fs::remove_dir_all(&dir);
+    assert_eq!(String::from_utf8_lossy(&out.stdout), "PASSED\n", "{}", String::from_utf8_lossy(&out.stderr));
+    assert_eq!(out.status.code(), Some(0));
+}
+
 /// Interactive mode: a command script on stdin (run, step, print, force, release, set, list).
 #[test]
 fn interactive_commands() {

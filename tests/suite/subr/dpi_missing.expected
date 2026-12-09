@@ -1,0 +1,3 @@
+2
+FATAL: dpi_missing.v:8: DPI-C function c_absent has no implementation: it is not in the loaded foreign code
+       Time: 1  Scope: top.c_absent

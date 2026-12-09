@@ -15,6 +15,7 @@ mod unit;
 mod heap;
 mod systask;
 mod dist;
+mod foreign;
 
 pub(crate) use sched::comb_graph;
 use self::{dist::*, sched::*, unit::*};

@@ -1475,6 +1475,7 @@ impl<'a> Compiler<'a> {
                 self.line = *line;
                 self.sys_task(name, args, sid)?;
             }
+            Stmt::Foreign(f) => self.foreign_call(f, sid)?,
             Stmt::MethodCall { obj, name, args, line } => {
                 self.line = *line;
                 if self.mode_method(obj, name, args, sid)?.is_some() {
@@ -2035,7 +2036,7 @@ impl<'a> Compiler<'a> {
     }
 
     /// Compile a system task call.
-    fn sys_task(&mut self, name: &str, args: &[Option<Expr>], sid: usize) -> R<()> {
+    pub(crate) fn sys_task(&mut self, name: &str, args: &[Option<Expr>], sid: usize) -> R<()> {
         let scope = self.scopes[sid].name.clone();
         // (these read their arguments later, when the variables may be gone)
         if matches!(name, "$monitor" | "$strobe" | "$fstrobe" | "$fmonitor") || name.strip_suffix(['b', 'h', 'o']).is_some_and(|b| matches!(b, "$monitor" | "$strobe" | "$fstrobe" | "$fmonitor")) {

@@ -986,6 +986,11 @@ impl Printer {
             }
             Stmt::Timed { timing: t, body, .. } => self.stmt_prefixed(&timing(t), body),
             Stmt::Wait { cond, body, .. } => self.stmt_prefixed(&format!("wait ({})", expr(cond)), body),
+            Stmt::Foreign(f) => {
+                let p: Vec<String> = f.ports.iter().map(|p| format!("{:?} {}{}", p.dir, p.name, if p.unpacked { "[]" } else { "" })).collect();
+                let q = if f.pure { "pure " } else if f.context { "context " } else { "" };
+                self.line(format!("foreign {q}\"{}\"({});", f.c_name, p.join(", ")));
+            }
             Stmt::SysTask { name: n, args, .. } => {
                 let a: Vec<String> = args.iter().map(|a| a.as_ref().map(expr).unwrap_or_default()).collect();
                 self.line(format!("{n}({});", a.join(", ")));

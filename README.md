@@ -98,7 +98,8 @@ Verilog-2005 plus common SystemVerilog:
   concatenations (`{<<8{a, b}}`, also as assignment targets)
 
 Not yet: interface classes, tagged unions, `randsequence`, clocking blocks with clocking
-signals, concurrent assertions inside procedures, DPI, `%v` strength display, SDF, VPI.
+signals, concurrent assertions inside procedures, DPI-C exports and open arrays, `%v`
+strength display, SDF, VPI.
 The full list is "Unsupported (known)" in [PLAN.md](PLAN.md).
 [sv-tests](https://github.com/chipsalliance/sv-tests) pass at 93.1% (4758 of 5112, run as its
 ferrooxide runner runs them: `tests/svtests.py`).
@@ -110,6 +111,10 @@ ferrooxide [options] <files...>
   -s <top>          top-level module (may be repeated; default: all uninstantiated modules)
   -D <name>[=val]   define a preprocessor macro
   -I <dir>          add an include directory
+  -sv_lib <name>    load the DPI-C library <name>.so (under -sv_root); C/C++ sources (.c,
+                    .cc, .cpp) on the command line are compiled into one first, with
+                    svdpi.h to include ($CC/$CXX, default cc/c++), and .so files loaded
+  -sv_root <dir>    the directory of -sv_lib libraries
   --max-time <t>    stop simulation after time t
   -q, --quiet       no startup summary on stderr (files, modules, signals, processes and the
                     parse / elaboration / native compile times)
