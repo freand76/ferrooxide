@@ -61,7 +61,9 @@ wait machinery must not assume static targets (A3).
    File split left: real numbers -> `real.rs` when that code changes.
 4. **UVM** (168 sv-tests, `-DUVM_NO_DPI`; reproduce with the command `tests/svtests.py`
    builds for a `uvm` test): 164 pass, the other 4 are unwinnable. Error lines in the
-   test file are reported past its end.
+   test file are reported past its end. UVM's C code (`uvm_dpi.cc`) works with
+   `-DVERILATOR` (item 7); the sv-tests runner keeps `-DUVM_NO_DPI` on purpose (no score
+   to gain, no C++ build per test, as the other simulating runner does).
 5. **Debug front ends**: Surfer bugs upstream (stale `cached_time_range`, `signal_id` for
    CXXRTL; fixed locally in `/projects/surfer`); MCP over HTTP and history queries; CDSP
    arrays, port directions, diagnostics; interactive watch/conditional breakpoints.
@@ -76,32 +78,32 @@ wait machinery must not assume static targets (A3).
    resolution, A3 instance checks. Cycles vary ±4% with layout: compare instructions too.
 7. **Outputs / Verilog-2005 rest**: FST, VCD of arrays, VPI, configurations/libraries,
    timing checks, SDF. VPI so far (`rt/vpi.rs`, `vm/vpi.rs`, headers and the variadic
-   functions in C, `vpi_user.h`, `vpi_shim.c`; tests `vpi/`): from foreign code in DPI-C
-   calls, objects by name and index (signals, array elements, bits, instances), the
-   instance tree and the nets and variables of a scope, properties, values in every
-   format, deposit, force and release (a library naming `vpi_put_value` makes every
-   signal forceable), time, errors, `vpi_printf`, `vpi_control(vpiFinish)`, declared
-   ranges (vpiLeftRange/vpiRightRange), `tf_dofinish` (`veriuser.h`);
-   `vlog_startup_routines` of every loaded library, run before compiling;
-   `vpi_register_systf` (tasks; int, real, time and sized functions; compiletf at the
-   start, sizetf when compiled; signals named whole as arguments are the signals, others
-   values; call handles, `vpi_put/get_userdata` per call site); callbacks (`Sim::vpi`, called
-   between active processes, after the writing regions, at the end of the time step):
+   functions in C, `vpi_user.h`, `vpi_shim.c`; tests `vpi/`): from foreign code the
+   simulator runs (DPI-C calls, callbacks, system task calls, startup routines), objects by
+   name and index (signals, array elements, bits, instances), the instance tree and the nets
+   and variables of a scope, properties, values in every format, deposit, force and release
+   (a library naming `vpi_put_value` makes every signal forceable), time, errors,
+   `vpi_printf`, `vpi_control(vpiFinish)`, declared ranges (vpiLeftRange/vpiRightRange),
+   `tf_dofinish` (`veriuser.h`); `vlog_startup_routines` of every loaded library, run before
+   compiling; `vpi_register_systf` (tasks; int, real, time and sized functions; compiletf at
+   the start, sizetf when compiled; signals named whole as arguments are the signals, others
+   values; call handles, `vpi_put/get_userdata` per call site); callbacks (`Sim::vpi`,
+   called between active processes, after the writing regions, at the end of the time step):
    cbValueChange (compared with the last value seen), cbAfterDelay, cbAtStartOfSimTime
    (absolute time), cbReadWriteSynch, cbReadOnlySynch, cbAtEndOfSimTime, cbNextSimTime,
-   cbEndOfCompile, cbStart/EndOfSimulation; delayed puts (inertial ones replace the
-   object's pending inertial put); int/byte/shortint/longint/bit/time/enum/struct/union variable types;
-   parameters (`Program::params`: by name, `pkg::name`, iterated, vpiLocalParam,
-   vpiConstType), generate blocks, named blocks and packages as scopes, part selects;
-   ports (`Program::vpi_ports`: in order, direction, index, value, vpiLowConn); reasons for events that do not happen here
-   are accepted and never called. UVM's C code works with its VPI-only backend
-   (`-DVERILATOR` for `uvm_dpi.cc`): HDL backdoor read, deposit and part selects, command
-   line, regular expressions (that backend refuses force and release). Left (A4):
-   arguments of system tasks as expressions (vpiOperation without operands),
-   their values only during the call, vpiHighConn of ports, generate scope arrays (vpiGenScopeArray),
-   array parameters, chandle variables (vpiLongIntVar), arrays of structs or enums (vpiReg),
-   vpiReturnEvent and cancelling events, exports
-   called from callbacks, cbForce/cbRelease/cbStmt, the changed element's index.
+   cbEndOfCompile, cbStart/EndOfSimulation; delayed puts (inertial ones replace the object's
+   pending inertial put); int/byte/shortint/longint/bit/time/enum/struct/union variable
+   types; parameters (`Program::params`: by name, `pkg::name`, iterated, vpiLocalParam,
+   vpiConstType), generate blocks, named blocks and packages as scopes, part selects; ports
+   (`Program::vpi_ports`: in order, direction, index, value, vpiLowConn); reasons for events
+   that do not happen here are accepted and never called. UVM's C code works with its
+   VPI-only backend (`-DVERILATOR` for `uvm_dpi.cc`): HDL backdoor read, deposit and part
+   selects, command line, regular expressions (that backend refuses force and release). Left
+   (A4): arguments of system tasks as expressions (vpiOperation without operands), their
+   values only during the call, vpiHighConn of ports, generate scope arrays
+   (vpiGenScopeArray), array parameters, chandle variables (vpiLongIntVar), arrays of
+   structs or enums (vpiReg), vpiReturnEvent and cancelling events, exports called from
+   callbacks, cbForce/cbRelease/cbStmt, the changed element's index.
 8. **Maintenance** (when the code around them changes):
    - compiler pseudo calls: `$__ticks`, `$__str`, `$__strbits`, `$__toreal`, `$__tostring`,
      `$__tag_check`, `$__pattern` (`$__process_*` stay: the `std` package's interface);
@@ -119,8 +121,6 @@ wait machinery must not assume static targets (A3).
 10. **DPI-C** (clause 35, annexes H and I): levels 1 and 2 done (`lower/items.rs`
     `dpi_import`, compiler `foreign.rs`, `rt/dpi.rs`, `vm/foreign.rs`, CLI
     `crates/ferrooxide/src/foreign.rs`; tests `subr/dpi_*.v`, `tests/dpi`). Left:
-    - UVM's C code (`uvm_dpi.cc`): works with `-DVERILATOR` (item 7); the sv-tests runner
-      still passes `-DUVM_NO_DPI`;
     - C thread-local storage differs between imported task calls;
     - open array arguments of exports; struct members that are unions, class handles,
       dynamic arrays or arrays of unpacked structs; unpacked struct members that are arrays

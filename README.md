@@ -91,8 +91,9 @@ Verilog-2005 plus common SystemVerilog:
   tagged unions and `matches`, `randcase`/`randsequence`, clocking blocks (also through
   interfaces and virtual interfaces), covergroups (coverpoints, bins, `illegal_bins`), DPI-C
   imports and exports, VPI (objects by name, the instance tree, values read, written,
-  forced and released, callbacks, startup routines, user system tasks and functions;
-  enough for UVM's C code), array methods (`sort`, `find`, `sum`,
+  forced and released, callbacks, startup routines, user system tasks and functions,
+  parameters, ports, generate blocks; enough for UVM's C code: `uvm_dpi.cc` compiled with
+  `-DVERILATOR`, the backend that uses only VPI), array methods (`sort`, `find`, `sum`,
   ...), `string` parameters, `chandle`, `ref` arguments, `fork` in loops with `automatic`
   variables, `wait fork`, immediate assertions, `inside`, `foreach` (also over class members
   and strings), `unique`/`priority`, assignment patterns with type keys and replication
