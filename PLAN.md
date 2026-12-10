@@ -106,7 +106,7 @@ wait machinery must not assume static targets (A3).
       select: copied, [0:n-1]); no open packed dimension; the variadic accessors read
       their indexes as fixed arguments (not Apple AArch64);
     - exports (and imports in a build without the JIT) take at most 16 integer or 8 real
-      arguments; enum arguments as their base type.
+      arguments.
 
 ## Testing pitfalls
 - Fork branches start last to first (trigger another branch after `#0`); `join_any` leaves
