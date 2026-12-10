@@ -917,6 +917,18 @@ pub fn compile_dialect(
             c.prog.vpi_dims.insert(sg, d);
         }
     }
+    // (VPI: the nets and variables named by escaped identifiers that are no simple ones)
+    for sc in &c.scopes {
+        for (n, sym) in &sc.syms {
+            let simple = n.chars().next().is_some_and(|f| f.is_ascii_alphabetic() || f == '_')
+                && n.chars().all(|x| x.is_ascii_alphanumeric() || x == '_' || x == '$');
+            if let (false, Sym::Sig(s)) = (simple, sym) {
+                if c.prog.signals.get(*s as usize).is_some_and(|i| i.name.strip_suffix(n.as_str()).is_some_and(|p| p == format!("{}.", sc.name))) {
+                    c.prog.vpi_escaped.insert(*s, n.clone());
+                }
+            }
+        }
+    }
     c.prog.vpi_packed = c.sigs.packed_dims.iter().chain(&c.sigs.vpi_struct_dims).map(|(&s, d)| (s, d.clone())).collect();
     if let Some(e) = c.sigs.mem_error.take() {
         return Err(e);

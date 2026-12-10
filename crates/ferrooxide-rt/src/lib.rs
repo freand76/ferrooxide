@@ -244,6 +244,9 @@ pub struct Program {
     /// the packed dimensions of each vector that has several, (left, right) each,
     /// outermost first (VPI); its bits are stored as one vector [W-1:0]
     pub vpi_packed: std::collections::HashMap<u32, Vec<(i64, i64)>>,
+    /// the identifier of each net or variable declared with an escaped identifier that is
+    /// not a simple one (`\a.b `), as the simulator names it (`a.b`; VPI)
+    pub vpi_escaped: std::collections::HashMap<u32, String>,
     /// the functions exported to foreign code (`export "DPI-C"`), each instance
     pub dpi_exports: Vec<dpi::DpiExport>,
     /// the order in which the processes start at time 0 (empty: by index)

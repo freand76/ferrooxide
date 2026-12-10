@@ -1,0 +1,5 @@
+'\weird.signal[1] ' 'top.\weird.signal[1] '
+'\(.*|regex) ' 'top.\(.*|regex) '
+'plain' 'top.plain'
+in scope: top.\weird.signal[1] ; bit: '\weird.signal[1] [3]' vpiRegBit
+weird=1001

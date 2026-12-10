@@ -810,6 +810,40 @@ fn leaf(name: &str) -> &str {
     name.rsplit('.').next().unwrap_or(name)
 }
 
+/// The full name and the name of a net or variable (or of an element or select of one)
+/// that `name` names, when its identifier is an escaped one (`\a.b `, 5.6.1): with the
+/// backslash and the ending space, as declared.
+fn escaped_names(s: &Sim, o: &Obj, name: &str) -> Option<(String, String)> {
+    let (Obj::Sig { sig, .. } | Obj::Word { sig, .. } | Obj::Bit { sig, .. } | Obj::Sub { sig, .. }) = *o else { return None };
+    let id = s.vpi_escaped(sig)?;
+    let base = &s.vpi_info(sig).name;
+    let suffix = name.strip_prefix(base.as_str())?;
+    let scope = &base[..base.len() - id.len()];
+    let local = format!("\\{id} {suffix}");
+    Some((format!("{scope}{local}"), local))
+}
+
+/// `name` with its escaped identifiers (`\a.b `) as the simulator names them (`a.b`).
+fn unescape(name: &str) -> String {
+    let mut out = String::with_capacity(name.len());
+    let mut rest = name;
+    while let Some(i) = rest.find('\\') {
+        // (a backslash that starts a component)
+        if i > 0 && !rest[..i].ends_with('.') {
+            out.push_str(&rest[..=i]);
+            rest = &rest[i + 1..];
+            continue;
+        }
+        out.push_str(&rest[..i]);
+        let id = &rest[i + 1..];
+        let end = id.find(' ').unwrap_or(id.len());
+        out.push_str(&id[..end]);
+        rest = id.get(end + 1..).unwrap_or("");
+    }
+    out.push_str(rest);
+    out
+}
+
 /// The instance `name` is in: its prefix that is a scope (None at the top).
 fn parent_scope(s: &Sim, name: &str) -> Option<String> {
     let mut n = name;
@@ -982,7 +1016,7 @@ pub unsafe extern "C" fn vpi_handle_by_name(name: *const c_char, scope: *const c
         return std::ptr::null_mut();
     }
     // SAFETY: (the caller's)
-    let n = unsafe { CStr::from_ptr(name) }.to_string_lossy().into_owned();
+    let n = unescape(&unsafe { CStr::from_ptr(name) }.to_string_lossy());
     // SAFETY: (the caller's)
     let within = match unsafe { obj(scope) } {
         Some(Obj::Scope(sc)) => Some(format!("{sc}.{n}")),
@@ -1203,7 +1237,13 @@ pub unsafe extern "C" fn vpi_iterate(ty: c_int, h: *const c_void) -> *mut c_void
         VPI_NET | VPI_REG | VPI_VARIABLES | VPI_MEMORY | VPI_REG_ARRAY | VPI_NET_ARRAY | VPI_INTEGER_VAR | VPI_REAL_VAR | VPI_STRING_VAR | VPI_TIME_VAR | VPI_LONG_INT_VAR | VPI_SHORT_INT_VAR | VPI_INT_VAR | VPI_BYTE_VAR | VPI_BIT_VAR | VPI_ENUM_VAR | VPI_STRUCT_VAR | VPI_UNION_VAR => {
             let Some(sc) = scope else { return std::ptr::null_mut() };
             let prefix = format!("{sc}.");
-            let names: Vec<(String, u32)> = s.vpi_names().iter().filter(|(n, _)| n.strip_prefix(&prefix).is_some_and(|r| !r.contains('.'))).cloned().collect();
+            // (a name with a dot after the scope's: its own only if an escaped identifier)
+            let names: Vec<(String, u32)> = s
+                .vpi_names()
+                .iter()
+                .filter(|(n, sg)| n.strip_prefix(&prefix).is_some_and(|r| !r.contains('.') || s.vpi_escaped(*sg).is_some_and(|id| id == r)))
+                .cloned()
+                .collect();
             for (n, sig) in names {
                 let t = sig_type(s, sig, false);
                 let net = s.vpi_info(sig).kind == SigKind::Wire;
@@ -1471,6 +1511,9 @@ pub unsafe extern "C" fn vpi_get_str(prop: c_int, h: *const c_void) -> *mut c_ch
         }
         _ => return std::ptr::null_mut(),
     };
+    if let (VPI_NAME | VPI_FULL_NAME, Some((full, local))) = (prop, escaped_names(s, o, &name)) {
+        return text(if prop == VPI_NAME { local } else { full }.as_bytes());
+    }
     match prop {
         VPI_NAME => text(leaf(&name).as_bytes()),
         VPI_FULL_NAME => text(name.as_bytes()),

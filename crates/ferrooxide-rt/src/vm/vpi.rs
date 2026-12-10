@@ -273,6 +273,12 @@ impl Sim {
         v
     }
 
+    /// The identifier of `sig` when it was declared with an escaped identifier that is no
+    /// simple one (with its dots and brackets, without the backslash).
+    pub(crate) fn vpi_escaped(&self, sig: u32) -> Option<&str> {
+        self.prog.vpi_escaped.get(&sig).map(|s| s.as_str())
+    }
+
     /// The names and signals of all nets and variables (one name per signal: its own).
     pub(crate) fn vpi_names(&self) -> &[(String, u32)] {
         &self.prog.names
