@@ -151,7 +151,10 @@ impl<'a> Compiler<'a> {
             let fi = &self.subr.func_inst[key];
             (fi.scope, fi.ret, fi.ports.clone(), fi.this)
         };
-        if ret.is_some_and(|r| self.sig(r).depth > 0) || ports.iter().any(|&(d, s)| d != Dir::Input && self.sig(s).depth > 0) {
+        // (array outputs: only for foreign code, which takes them from the unit's results,
+        // `dpi_exports`)
+        let array_outs = self.subr.unit_array_outs.as_ref() == Some(key);
+        if ret.is_some_and(|r| self.sig(r).depth > 0) || (!array_outs && ports.iter().any(|&(d, s)| d != Dir::Input && self.sig(s).depth > 0)) {
             return Ok(false);
         }
         // an output array goes back as its handle: a static subroutine's would be the same
@@ -203,7 +206,7 @@ impl<'a> Compiler<'a> {
         for (i, &(dir, ps)) in ports.iter().enumerate() {
             if (dir == Dir::Output || dir == Dir::Inout) && !refs.iter().any(|r| r.0 == i) {
                 let s = self.sig(ps);
-                srcs.push((s.slot, 2 * rt::nw(s.width) as u32));
+                srcs.push((s.slot, 2 * rt::nw(s.width) as u32 * s.depth.max(1)));
             }
         }
         self.emit(Instr::RetUnit { srcs: srcs.into_boxed_slice() });

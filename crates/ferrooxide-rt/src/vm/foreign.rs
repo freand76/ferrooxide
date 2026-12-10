@@ -734,17 +734,20 @@ impl Sim {
             if !a.inp {
                 continue;
             }
-            let sz = a.csize();
-            let bytes: Vec<u8> = if a.out || matches!(a.ty, CType::BitVec | CType::LogicVec | CType::Struct) {
-                // SAFETY: C passed a pointer to the value (H.7.6)
-                unsafe { std::slice::from_raw_parts(v as *const u8, sz) }.to_vec()
+            let (sz, count, ew) = (a.csize(), a.elems.max(1) as usize, 2 * nw(a.w));
+            let bytes: Vec<u8> = if a.out || a.elems > 0 || matches!(a.ty, CType::BitVec | CType::LogicVec | CType::Struct) {
+                // SAFETY: C passed a pointer to the value, or to a C array of the elements
+                // of an unpacked array (H.7.5, H.7.6)
+                unsafe { std::slice::from_raw_parts(v as *const u8, sz * count) }.to_vec()
             } else {
                 v.to_le_bytes()[..sz].to_vec()
             };
-            let mut w = vec![0u64; 2 * nw(a.w)];
-            self.dpi_decode(a, &bytes, &mut w);
-            let s = a.slot as usize;
-            self.mem[s..s + w.len()].copy_from_slice(&w);
+            let mut w = vec![0u64; ew];
+            for k in 0..count {
+                self.dpi_decode(a, &bytes[k * sz..(k + 1) * sz], &mut w);
+                let s = a.slot as usize + Self::dpi_elem(a, k) * ew;
+                self.mem[s..s + ew].copy_from_slice(&w);
+            }
         }
         self.export_run(p, at, ExportRun { k, vals })
     }
@@ -786,14 +789,17 @@ impl Sim {
             if !a.out {
                 continue;
             }
-            let n = 2 * nw(a.w);
+            let (n, count, sz) = (2 * nw(a.w), a.elems.max(1) as usize, a.csize());
             let at = e.dsts[j] as usize;
             j += 1;
-            let w = self.mem[at..at + n].to_vec();
-            let sz = a.csize();
-            // SAFETY: C passed a pointer to the output (H.7.6)
-            let dst = unsafe { std::slice::from_raw_parts_mut(v as *mut u8, sz) };
-            self.dpi_encode(a, &w, dst, &mut texts);
+            let w = self.mem[at..at + n * count].to_vec();
+            // SAFETY: C passed a pointer to the output, or to a C array of its elements
+            // (H.7.5, H.7.6)
+            let dst = unsafe { std::slice::from_raw_parts_mut(v as *mut u8, sz * count) };
+            for k in 0..count {
+                let e = Self::dpi_elem(a, k);
+                self.dpi_encode(a, &w[e * n..(e + 1) * n], &mut dst[k * sz..(k + 1) * sz], &mut texts);
+            }
         }
         self.dpi_texts.extend(texts);
         let _ = self.out.flush();

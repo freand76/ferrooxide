@@ -98,7 +98,7 @@ wait machinery must not assume static targets (A3).
       until then UVM keeps `-DUVM_NO_DPI`;
     - an imported task waiting in an export from a class method; C thread-local storage
       differs between imported task calls;
-    - unpacked array arguments of exports; struct members that are arrays, unions, class
+    - open array arguments of exports; struct members that are arrays, unions, class
       handles or multi-dimensional packed vectors;
     - open arrays: several unpacked dimensions (at most 3) and the actual's bounds only
       for a whole fixed-size array variable (a dynamic array: one dimension, [0:n-1]; a

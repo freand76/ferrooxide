@@ -310,11 +310,16 @@ impl<'a> Compiler<'a> {
             let key = (sid, if f.automatic { format!("{}#unit", f.name) } else { f.name.clone() });
             let unit = match self.subr.units.get(&key).copied() {
                 Some(u) => Some(u),
-                None if self.unit_ok(f, sid) => self.compile_unit(f, &key)?,
+                None if self.unit_ok(f, sid) => {
+                    self.subr.unit_array_outs = Some(key.clone());
+                    let u = self.compile_unit(f, &key);
+                    self.subr.unit_array_outs = None;
+                    u?
+                }
                 None => None,
             };
             let Some(unit) = unit else {
-                return self.err(format!("exported {what} '{}' cannot be called from foreign code: it has unpacked array outputs or results", e.name));
+                return self.err(format!("exported {what} '{}' cannot be called from foreign code: its result is an unpacked array", e.name));
             };
             self.file = self.scopes[sid].file.clone();
             self.line = e.line;
@@ -331,8 +336,8 @@ impl<'a> Compiler<'a> {
             }
             let mut args = Vec::new();
             for (p, &(_, s)) in formals.iter().zip(&ports) {
-                if p.unpacked {
-                    return self.err(format!("argument '{}' of exported {what} '{}': unpacked arrays are not supported", p.name, e.name));
+                if matches!(self.sig_type(s), Type::Dyn { .. }) {
+                    return self.err(format!("argument '{}' of exported {what} '{}': open arrays are not supported", p.name, e.name));
                 }
                 args.push(self.dpi_arg_of(s, p, fscope)?);
             }
@@ -352,7 +357,7 @@ impl<'a> Compiler<'a> {
             let mut dsts = Vec::new();
             for a in ret.iter().chain(args.iter().filter(|a| a.out)) {
                 dsts.push(self.prog.mem.len() as u32);
-                let n = 2 * rt::nw(a.w);
+                let n = 2 * rt::nw(a.w) * a.elems.max(1) as usize;
                 self.prog.mem.extend(std::iter::repeat_n(0, n));
             }
             let floats = args.iter().filter(|a| matches!(a.ty, CType::Real | CType::ShortReal) && !a.out).count();
