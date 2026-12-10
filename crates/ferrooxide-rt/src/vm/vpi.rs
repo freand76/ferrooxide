@@ -300,6 +300,29 @@ impl Sim {
         Ok(())
     }
 
+    /// Write `planes` to `sig` (element `elem`, bit `pos`) `delay` ticks from now; an
+    /// inertial write replaces the pending inertial write of the same place.
+    pub(crate) fn vpi_write_later(&mut self, sig: u32, elem: Option<u32>, pos: Option<u32>, planes: &[u64], delay: u64, inertial: bool) {
+        let w = self.sigs[sig as usize].width;
+        let (res, sw) = match (elem, pos) {
+            (None, None) => (Res::Whole, w),
+            (Some(e), None) => (Res::Elem(e), w),
+            (None, Some(b)) => (Res::Bits { lsb: b, w: 1, soff: 0 }, 1),
+            (Some(e), Some(b)) => (Res::ElemBits { e, lsb: b, w: 1, soff: 0 }, 1),
+        };
+        let val: Box<[u64]> = planes.into();
+        let at = self.time + delay;
+        if inertial {
+            let key = (sig, elem.unwrap_or(u32::MAX), pos.unwrap_or(0));
+            self.inertial_seq = self.inertial_seq.wrapping_add(1);
+            let gen = self.inertial_seq;
+            self.inertial.insert(key, PendingInertial { gen, val: val.clone() });
+            self.future.entry(at).or_default().push(Fut::Inertial { key, gen, sig, res, sw, val });
+        } else {
+            self.future.entry(at).or_default().push(Fut::Put { sig, res, sw, val });
+        }
+    }
+
     /// The simulation time in ticks of the precision, and the precision (a power of 10 of
     /// seconds).
     pub(crate) fn vpi_time(&self) -> (u64, i32) {

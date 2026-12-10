@@ -102,8 +102,7 @@ void poke(void) {
   v.value.integer = 1;
   vpi_put_value(h("top.mem"), &v, NULL, vpiNoDelay);
   if (vpi_chk_error(&e)) vpi_printf("error level %d: %s\n", e.level, e.message);
-  s_vpi_time t = {vpiSimTime, 0, 5};
-  vpi_put_value(h("top.a"), &v, &t, vpiInertialDelay);
+  vpi_put_value(h("top.a"), &v, NULL, vpiInertialDelay);
   if (vpi_chk_error(&e)) vpi_printf("error level %d: %s\n", e.level, e.message);
   vpi_get(vpiSize, h("top.a"));
   vpi_printf("then: %d\n", vpi_chk_error(NULL));

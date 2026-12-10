@@ -24,7 +24,7 @@ r as its own type: format 7
 time 1, precision -9
 top.mem[3][3:0]: not found
 error level 3: vpi_put_value: an array has no value
-error level 3: vpi_put_value: a delayed write is not supported
+error level 3: vpi_put_value: a delayed write needs a time
 then: 0
 a=5b mem1=1x mem3=0000z1z0 w=b big=03XXXX222211111111 r=-0.125 s=-3 txt= Hi
 forced w=7

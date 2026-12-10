@@ -89,13 +89,15 @@ wait machinery must not assume static targets (A3).
    between active processes, after the writing regions, at the end of the time step):
    cbValueChange (compared with the last value seen), cbAfterDelay, cbAtStartOfSimTime
    (absolute time), cbReadWriteSynch, cbReadOnlySynch, cbAtEndOfSimTime, cbNextSimTime,
-   cbEndOfCompile, cbStart/EndOfSimulation; reasons for events that do not happen here
+   cbEndOfCompile, cbStart/EndOfSimulation; delayed puts (inertial ones replace the
+   object's pending inertial put); int/byte/shortint/longint/bit/time variable types; reasons for events that do not happen here
    are accepted and never called. UVM's C code works with its VPI-only backend
    (`-DVERILATOR` for `uvm_dpi.cc`): HDL backdoor read, deposit and part selects, command
    line, regular expressions (that backend refuses force and release). Left (A4):
-   delayed puts, arguments of system tasks as expressions (vpiOperation without operands),
+   arguments of system tasks as expressions (vpiOperation without operands),
    their values only during the call, part-select objects, parameters, ports, nets of
-   generate scopes, SystemVerilog variable types (all variables are vpiReg), exports
+   generate scopes, enum/struct/chandle variable types (vpiReg, chandle vpiLongIntVar),
+   vpiReturnEvent and cancelling events, exports
    called from callbacks, cbForce/cbRelease/cbStmt, the changed element's index.
 8. **Maintenance** (when the code around them changes):
    - compiler pseudo calls: `$__ticks`, `$__str`, `$__strbits`, `$__toreal`, `$__tostring`,

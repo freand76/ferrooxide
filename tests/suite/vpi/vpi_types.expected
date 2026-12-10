@@ -1,0 +1,9 @@
+top.i vpiIntVar 32 1
+top.b vpiByteVar 8 1
+top.s vpiShortIntVar 16 1
+top.l vpiLongIntVar 64 1
+top.bt vpiBitVar 4 0
+top.t vpiTimeVar 64 0
+top.g vpiReg 3 0
+top.w vpiNet 1 0
+int var i

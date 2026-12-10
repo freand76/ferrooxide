@@ -115,6 +115,18 @@ const VPI_NET_ARRAY: c_int = 114;
 const VPI_REG_ARRAY: c_int = 116;
 /// `vpiStringVar`
 const VPI_STRING_VAR: c_int = 616;
+/// `vpiTimeVar`
+const VPI_TIME_VAR: c_int = 63;
+/// `vpiLongIntVar`
+const VPI_LONG_INT_VAR: c_int = 610;
+/// `vpiShortIntVar`
+const VPI_SHORT_INT_VAR: c_int = 611;
+/// `vpiIntVar`
+const VPI_INT_VAR: c_int = 612;
+/// `vpiByteVar`
+const VPI_BYTE_VAR: c_int = 614;
+/// `vpiBitVar`
+const VPI_BIT_VAR: c_int = 620;
 /// `vpiParent`
 const VPI_PARENT: c_int = 81;
 /// `vpiScope`
@@ -879,6 +891,7 @@ fn sig_type(s: &Sim, sig: u32, elem: bool) -> c_int {
     }
     match () {
         _ if net => VPI_NET,
+        _ if i.vpi_type != 0 => i.vpi_type as c_int,
         _ if i.real => VPI_REAL_VAR,
         _ if i.string => VPI_STRING_VAR,
         _ if i.event => VPI_NAMED_EVENT,
@@ -931,7 +944,7 @@ pub unsafe extern "C" fn vpi_iterate(ty: c_int, h: *const c_void) -> *mut c_void
                 }
             }
         }
-        VPI_NET | VPI_REG | VPI_VARIABLES | VPI_MEMORY | VPI_REG_ARRAY | VPI_NET_ARRAY | VPI_INTEGER_VAR | VPI_REAL_VAR | VPI_STRING_VAR => {
+        VPI_NET | VPI_REG | VPI_VARIABLES | VPI_MEMORY | VPI_REG_ARRAY | VPI_NET_ARRAY | VPI_INTEGER_VAR | VPI_REAL_VAR | VPI_STRING_VAR | VPI_TIME_VAR | VPI_LONG_INT_VAR | VPI_SHORT_INT_VAR | VPI_INT_VAR | VPI_BYTE_VAR | VPI_BIT_VAR => {
             let Some(sc) = scope else { return std::ptr::null_mut() };
             let prefix = format!("{sc}.");
             let names: Vec<(String, u32)> = s.vpi_names().iter().filter(|(n, _)| n.strip_prefix(&prefix).is_some_and(|r| !r.contains('.'))).cloned().collect();
@@ -1128,6 +1141,12 @@ pub unsafe extern "C" fn vpi_get_str(prop: c_int, h: *const c_void) -> *mut c_ch
                 VPI_INTEGER_VAR => "vpiIntegerVar",
                 VPI_REAL_VAR => "vpiRealVar",
                 VPI_STRING_VAR => "vpiStringVar",
+                VPI_TIME_VAR => "vpiTimeVar",
+                VPI_LONG_INT_VAR => "vpiLongIntVar",
+                VPI_SHORT_INT_VAR => "vpiShortIntVar",
+                VPI_INT_VAR => "vpiIntVar",
+                VPI_BYTE_VAR => "vpiByteVar",
+                VPI_BIT_VAR => "vpiBitVar",
                 VPI_NAMED_EVENT => "vpiNamedEvent",
                 VPI_NET_ARRAY => "vpiNetArray",
                 VPI_REG_ARRAY => "vpiRegArray",
@@ -1471,21 +1490,19 @@ pub unsafe extern "C" fn vpi_put_value(h: *const c_void, v: *const VpiValue, t: 
             return std::ptr::null_mut();
         }
     };
+    // (a delay: ticks, and whether it is inertial)
+    let mut delay = (0u64, false);
     let how = match flags & !RETURN_EVENT {
         RELEASE => VpiPut::Release,
         FORCE => VpiPut::Force,
         NO_DELAY => VpiPut::Deposit,
         INERTIAL | TRANSPORT | PURE_TRANSPORT => {
             // SAFETY: (the caller's)
-            let zero = unsafe { t.as_ref() }.is_none_or(|t| match t.ty {
-                SIM_TIME => t.high == 0 && t.low == 0,
-                SCALED_REAL_TIME => t.real == 0.0,
-                _ => true,
-            });
-            if !zero {
-                error("vpi_put_value: a delayed write is not supported");
+            let Some(t) = (unsafe { t.as_ref() }) else {
+                error("vpi_put_value: a delayed write needs a time");
                 return std::ptr::null_mut();
-            }
+            };
+            delay = (ticks(t), flags & !RETURN_EVENT == INERTIAL);
             VpiPut::Deposit
         }
         f => {
@@ -1517,6 +1534,12 @@ pub unsafe extern "C" fn vpi_put_value(h: *const c_void, v: *const VpiValue, t: 
             }
         }
     };
+    if delay.0 > 0 {
+        // (IEEE 1800-2017 38.34: the value is written when the delay has passed; an inertial
+        // write first cancels the object's pending ones)
+        s.vpi_write_later(sig, elem, pos, &planes, delay.0, delay.1);
+        return std::ptr::null_mut();
+    }
     // a bit: the whole value with the bit changed
     let planes = match pos {
         Some(b) if how != VpiPut::Release => {

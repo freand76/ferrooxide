@@ -207,6 +207,17 @@ enum Fut {
     },
     /// a VPI callback (key) due at this time, in the region of its kind
     Vpi(u32, VpiWhen),
+    /// a delayed write of foreign code (`vpi_put_value` with a transport delay)
+    Put {
+        /// the destination signal
+        sig: u32,
+        /// where in the signal
+        res: Res,
+        /// the width of the value
+        sw: u32,
+        /// the value
+        val: Box<[u64]>,
+    },
     /// a delayed continuous-assignment update, valid while its generation is current
     Inertial {
         /// the target: (signal, element (u32::MAX: none), lsb)
@@ -965,6 +976,7 @@ impl Sim {
                         self.push_generic(Nba { sig, res, off, sw });
                     }
                     Fut::Vpi(k, w) => self.vpi_schedule(k, w, 0),
+                    Fut::Put { sig, res, sw, val } => self.apply(sig, res, &val, sw),
                     Fut::Inertial { key, gen, sig, res, sw, val } => {
                         if self.inertial.get(&key).is_some_and(|p| p.gen == gen) {
                             self.inertial.remove(&key);

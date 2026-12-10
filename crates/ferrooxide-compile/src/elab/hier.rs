@@ -34,6 +34,7 @@ impl<'a> Compiler<'a> {
             string: info.string,
             event: info.event,
             sparse: false,
+            vpi_type: info.vpi_type,
         }, ty);
         self.nets.elem_alias.insert((arr, e), id);
         Some(id)

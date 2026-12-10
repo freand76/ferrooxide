@@ -1139,6 +1139,7 @@ impl<'a> Compiler<'a> {
             string: false,
             event: false,
             sparse,
+            vpi_type: 0,
         }, types::Type::vec(width, signed));
         self.prog.names.push((name, id));
         id

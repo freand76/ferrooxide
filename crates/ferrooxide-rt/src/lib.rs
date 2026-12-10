@@ -108,6 +108,8 @@ pub struct SignalInfo {
     /// element not yet written; written ones live in pages outside the memory
     /// (`vm::Sim`'s sparse store, keyed by `slot`)
     pub sparse: bool,
+    /// its VPI type when its kind does not tell (vpiIntVar, vpiBitVar, ...; 0: none)
+    pub vpi_type: u16,
 }
 
 impl SignalInfo {
