@@ -719,10 +719,14 @@ struct Cb {
     user_data: *mut c_char,
     /// cbValueChange: the object's value when last seen
     last: Vec<u64>,
+    /// the handle `vpi_register_cb` gave for it
+    handle: *mut c_void,
 }
 
-/// The registered callbacks, by key, and the next key.
-struct Cbs(std::collections::HashMap<u32, Cb>, u32);
+/// The registered callbacks, by key, the next key, and the handles of callbacks that ended,
+/// for new ones: callback handles belong to the simulator (releasing one does nothing), so
+/// that one-shot callbacks, whose handles nobody releases, do not pile up.
+struct Cbs(std::collections::HashMap<u32, Cb>, u32, Vec<usize>);
 
 // SAFETY: the pointers are foreign code's, used only on the thread that runs it while the
 // simulator waits (as all of VPI)
@@ -734,7 +738,7 @@ static CBS: std::sync::Mutex<Option<Cbs>> = std::sync::Mutex::new(None);
 /// `f` on the registered callbacks.
 fn cbs<R>(f: impl FnOnce(&mut Cbs) -> R) -> R {
     let mut g = CBS.lock().unwrap_or_else(|e| e.into_inner());
-    f(g.get_or_insert_with(|| Cbs(Default::default(), 1)))
+    f(g.get_or_insert_with(|| Cbs(Default::default(), 1, Vec::new())))
 }
 
 /// A new handle for `o`.
@@ -2029,6 +2033,11 @@ pub unsafe extern "C" fn vpi_release_handle(h: *mut c_void) -> c_int {
     if h.is_null() {
         return 0;
     }
+    // (a callback's handle belongs to the simulator)
+    // SAFETY: (the caller's)
+    if matches!(unsafe { obj(h) }, Some(Obj::Cb(_))) {
+        return 1;
+    }
     // SAFETY: (the caller's)
     let o = unsafe { Box::from_raw(h as *mut Obj) };
     if let Obj::Iter(items) = *o {
@@ -2158,6 +2167,7 @@ pub unsafe extern "C" fn vpi_register_cb(d: *const CbData) -> *mut c_void {
         format: value.map_or(SUPPRESS, |v| v.format),
         user_data: d.user_data,
         last: Vec::new(),
+        handle: std::ptr::null_mut(),
     };
     let when = match d.reason {
         CB_VALUE_CHANGE => {
@@ -2211,11 +2221,20 @@ pub unsafe extern "C" fn vpi_register_cb(d: *const CbData) -> *mut c_void {
             return std::ptr::null_mut();
         }
     };
-    let key = cbs(|c| {
+    let (key, h) = cbs(|c| {
         let k = c.1;
         c.1 += 1;
+        let h = match c.2.pop() {
+            Some(p) => {
+                // SAFETY: the handle of a callback that ended, kept for reuse
+                unsafe { *(p as *mut Obj) = Obj::Cb(k) };
+                p as *mut c_void
+            }
+            None => handle(Obj::Cb(k)),
+        };
+        cb.handle = h;
         c.0.insert(k, cb);
-        k
+        (k, h)
     });
     if let Some((w, delay)) = when {
         match s {
@@ -2223,7 +2242,7 @@ pub unsafe extern "C" fn vpi_register_cb(d: *const CbData) -> *mut c_void {
             None => registry(|r| r.pending.push((key, w, delay))),
         }
     }
-    handle(Obj::Cb(key))
+    h
 }
 
 /// Remove callback `h` and free its handle.
@@ -2241,7 +2260,13 @@ pub unsafe extern "C" fn vpi_remove_cb(h: *mut c_void) -> c_int {
         error("vpi_remove_cb: not a callback");
         return 0;
     };
-    let cb = cbs(|c| c.0.remove(&k));
+    let cb = cbs(|c| {
+        let cb = c.0.remove(&k);
+        if let Some(cb) = &cb {
+            c.2.push(cb.handle as usize);
+        }
+        cb
+    });
     // SAFETY: called by foreign code the simulator runs
     if let Some(s) = unsafe { vpi_sim() } {
         s.vpi_unschedule(k);
@@ -2250,8 +2275,6 @@ pub unsafe extern "C" fn vpi_remove_cb(h: *mut c_void) -> c_int {
         // SAFETY: its own handle
         unsafe { vpi_release_handle(cb.obj) };
     }
-    // SAFETY: (the caller's)
-    unsafe { vpi_release_handle(h) };
     cb.is_some() as c_int
 }
 
@@ -2321,8 +2344,12 @@ pub(crate) fn fire(key: u32) -> bool {
     // SAFETY: the routine foreign code registered for this
     unsafe { rtn(&mut d) };
     if !keep {
-        // (called once; its handle stays the user's to release)
-        cbs(|c| c.0.remove(&key));
+        // (called once: its handle is for a new callback)
+        cbs(|c| {
+            if let Some(cb) = c.0.remove(&key) {
+                c.2.push(cb.handle as usize);
+            }
+        });
     }
     keep && cbs(|c| c.0.contains_key(&key))
 }
