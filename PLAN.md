@@ -67,7 +67,11 @@ wait machinery must not assume static targets (A3).
    arrays, port directions, diagnostics; interactive watch/conditional breakpoints.
 6. **Performance** (only an instructions check after runtime changes for now): Ibex
    (`tests/ibex.sh --stats`) runs ~19k clock cycles/s (RV32IMC, ~300 activations a cycle)
-   and ~4k with `SecureIbex` (lockstep, ~1300 activations a cycle; `dit_test` 176 s);
+   and ~4k with `SecureIbex` (lockstep, ~1300 activations a cycle; `dit_test` 183 s).
+   Concurrent assertions take most of it: with `-DVERILATOR` (assertions compiled out)
+   `dit_test` simulates in 42 s, `hello_test` in 0.12 s instead of 0.8 s; assertion
+   attempts per tick are the first target. Verilator (5.055, same source and wrapper) is
+   ~15x faster than that again (`dit_test` 2.7 s) but builds 16-40 s before running;
    `notify` (biggest), timing wheel for `Sim::future`, wide ops leaving the JIT, inline multi-driver
    resolution, A3 instance checks. Cycles vary ±4% with layout: compare instructions too.
 7. **Outputs / Verilog-2005 rest**: FST, VCD of arrays, `$dumpvars` arguments, VPI (A4:
