@@ -64,6 +64,11 @@ pub(crate) struct VpiHooks {
     watch: HashMap<u32, Vec<u32>>,
     /// value-change callbacks whose signal changed (each once)
     changed: Vec<u32>,
+    /// the watched signals that changed, in order (each once)
+    changed_sigs: Vec<u32>,
+    /// the signals of the changes whose callbacks are being called that have not had their
+    /// turn yet, in order: a callback registered for one of them sees its change
+    unseen: Vec<u32>,
     /// callbacks for the active region
     now: Vec<u32>,
     /// cbReadWriteSynch callbacks of this time step
@@ -120,6 +125,9 @@ impl Sim {
     #[cold]
     pub(super) fn vpi_changed(&mut self, sig: u32) {
         let Some(l) = self.vpi.watch.get(&sig) else { return };
+        if !self.vpi.changed_sigs.contains(&sig) {
+            self.vpi.changed_sigs.push(sig);
+        }
         for &k in l {
             if !self.vpi.changed.contains(&k) {
                 self.vpi.changed.push(k);
@@ -134,8 +142,22 @@ impl Sim {
             self.vpi_pending = false;
             let mut ks = std::mem::take(&mut self.vpi.changed);
             ks.append(&mut self.vpi.now);
+            self.vpi.unseen = std::mem::take(&mut self.vpi.changed_sigs);
             self.vpi_fire(ks);
+            self.vpi.unseen.clear();
         }
+    }
+
+    /// Whether `sig` changed and the callbacks of its change are still to come (when
+    /// called as each signal changes, a callback registered now would see it).
+    pub(crate) fn vpi_unseen(&self, sig: u32) -> bool {
+        self.vpi.unseen.contains(&sig)
+    }
+
+    /// Value-change callback `key` is due now (registered for a change still to come).
+    pub(crate) fn vpi_due(&mut self, key: u32) {
+        self.vpi.changed.push(key);
+        self.vpi_pending = true;
     }
 
     /// Call callbacks `ks`, in order; a value-change callback that stays registered keeps
@@ -143,6 +165,13 @@ impl Sim {
     pub(super) fn vpi_fire(&mut self, ks: Vec<u32>) {
         let outer = vpi_enter(self as *mut Sim);
         for k in ks {
+            // (the changes before this callback's have had their turn)
+            if !self.vpi.unseen.is_empty() {
+                let w = &self.vpi.watch;
+                if let Some(i) = self.vpi.unseen.iter().position(|s| w.get(s).is_some_and(|l| l.contains(&k))) {
+                    self.vpi.unseen.drain(..=i);
+                }
+            }
             let keep = crate::vpi::fire(k);
             if !keep && self.vpi.watch.values().any(|l| l.contains(&k)) {
                 self.vpi_unschedule(k);
@@ -279,9 +308,10 @@ impl Sim {
         self.prog.vpi_escaped.get(&sig).map(|s| s.as_str())
     }
 
-    /// The names and signals of all nets and variables (one name per signal: its own).
-    pub(crate) fn vpi_names(&self) -> &[(String, u32)] {
-        &self.prog.names
+    /// The names and signals of all nets and variables (one name per signal: its own; not
+    /// the results of functions).
+    pub(crate) fn vpi_names(&self) -> Vec<(String, u32)> {
+        self.prog.names.iter().filter(|(_, s)| !self.prog.vpi_results.contains(s)).cloned().collect()
     }
 
     /// The unpacked dimensions of array `sig`, (left, right) each, outermost first (none

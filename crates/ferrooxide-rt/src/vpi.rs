@@ -1240,9 +1240,8 @@ pub unsafe extern "C" fn vpi_iterate(ty: c_int, h: *const c_void) -> *mut c_void
             // (a name with a dot after the scope's: its own only if an escaped identifier)
             let names: Vec<(String, u32)> = s
                 .vpi_names()
-                .iter()
+                .into_iter()
                 .filter(|(n, sg)| n.strip_prefix(&prefix).is_some_and(|r| !r.contains('.') || s.vpi_escaped(*sg).is_some_and(|id| id == r)))
-                .cloned()
                 .collect();
             for (n, sig) in names {
                 let t = sig_type(s, sig, false);
@@ -2221,6 +2220,7 @@ pub unsafe extern "C" fn vpi_register_cb(d: *const CbData) -> *mut c_void {
         last: Vec::new(),
         handle: std::ptr::null_mut(),
     };
+    let mut due = false;
     let when = match d.reason {
         CB_VALUE_CHANGE => {
             // SAFETY: (the caller's)
@@ -2236,11 +2236,13 @@ pub unsafe extern "C" fn vpi_register_cb(d: *const CbData) -> *mut c_void {
                 error("vpi_register_cb: cbValueChange needs an object with a value");
                 return std::ptr::null_mut();
             };
-            cb.last = p;
             let sig = match o {
                 Obj::Sig { sig, .. } | Obj::Word { sig, .. } | Obj::Bit { sig, .. } => sig,
                 _ => unreachable!(),
             };
+            // (a change whose callbacks are still to come: this one is called for it too)
+            due = s.vpi_unseen(sig);
+            cb.last = if due { Vec::new() } else { p };
             cb.obj = handle(o);
             Some((VpiWhen::Change(sig), 0))
         }
@@ -2292,6 +2294,12 @@ pub unsafe extern "C" fn vpi_register_cb(d: *const CbData) -> *mut c_void {
         match s {
             Some(s) => s.vpi_schedule(key, w, delay),
             None => registry(|r| r.pending.push((key, w, delay))),
+        }
+    }
+    if due {
+        // SAFETY: called by foreign code the simulator runs
+        if let Some(s) = unsafe { vpi_sim() } {
+            s.vpi_due(key);
         }
     }
     h

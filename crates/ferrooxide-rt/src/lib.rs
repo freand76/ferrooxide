@@ -247,6 +247,9 @@ pub struct Program {
     /// the identifier of each net or variable declared with an escaped identifier that is
     /// not a simple one (`\a.b `), as the simulator names it (`a.b`; VPI)
     pub vpi_escaped: std::collections::HashMap<u32, String>,
+    /// the results of functions: variables of the function's scope, not of its instance's
+    /// (VPI)
+    pub vpi_results: std::collections::HashSet<u32>,
     /// the functions exported to foreign code (`export "DPI-C"`), each instance
     pub dpi_exports: Vec<dpi::DpiExport>,
     /// the order in which the processes start at time 0 (empty: by index)
