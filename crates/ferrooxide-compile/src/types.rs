@@ -437,7 +437,12 @@ impl<'a> Compiler<'a> {
                 "$countones" | "$countbits" => v(32, false),
                 "$left" | "$right" | "$low" | "$high" | "$size" | "$increment" | "$dimensions" | "$unpacked_dimensions" => v(32, true),
                 "$onehot" | "$onehot0" | "$isunknown" => v(1, false),
-                _ => return self.err(format!("unsupported system function '{name}'")),
+                n => match rt::vpi::systf(n).map(|i| i.func) {
+                    Some(Some((_, _, true))) => Type::Real,
+                    Some(Some((w, signed, false))) => v(w, signed),
+                    Some(None) => return self.err(format!("system task {n} called as a function")),
+                    None => return self.err(format!("unsupported system function '{name}'")),
+                },
             },
         })
     }

@@ -91,7 +91,8 @@ Verilog-2005 plus common SystemVerilog:
   tagged unions and `matches`, `randcase`/`randsequence`, clocking blocks (also through
   interfaces and virtual interfaces), covergroups (coverpoints, bins, `illegal_bins`), DPI-C
   imports and exports, VPI (objects by name, the instance tree, values read, written,
-  forced and released, callbacks, startup routines; enough for UVM's C code), array methods (`sort`, `find`, `sum`,
+  forced and released, callbacks, startup routines, user system tasks and functions;
+  enough for UVM's C code), array methods (`sort`, `find`, `sum`,
   ...), `string` parameters, `chandle`, `ref` arguments, `fork` in loops with `automatic`
   variables, `wait fork`, immediate assertions, `inside`, `foreach` (also over class members
   and strings), `unique`/`priority`, assignment patterns with type keys and replication
@@ -106,7 +107,7 @@ Verilog-2005 plus common SystemVerilog:
   `$past`/`$rose`/`$fell`/`$stable`/`$changed`/`$sampled`; checkers; deferred assertions
   (`assert #0`, `assert final`); elaboration system tasks; streaming concatenations (`{<<8{a, b}}`, also as assignment targets)
 
-Not yet: VPI system tasks (`vpi_register_systf`), SDF and timing checks, FST, configurations and libraries, `%v` strength
+Not yet: SDF and timing checks, FST, configurations and libraries, `%v` strength
 display. Some of the features above stop short of the full standard; the full list is
 "Unsupported (known)" in [PLAN.md](PLAN.md).
 [sv-tests](https://github.com/chipsalliance/sv-tests) pass at 99.7% (5095 of 5109, run as its

@@ -7,6 +7,7 @@ use crate::vm::{vpi_sim, Sim, VpiPut, VpiWhen};
 use crate::SigKind;
 use std::cell::RefCell;
 use std::collections::VecDeque;
+use std::sync::atomic::Ordering;
 use std::ffi::{c_char, c_double, c_int, c_uint, c_void, CStr, CString};
 
 /// `vpi_user.h` for compiling foreign code.
@@ -26,6 +27,44 @@ const VPI_INTEGER_VAR: c_int = 25;
 const VPI_ITERATOR: c_int = 27;
 /// `vpiConstant`
 const VPI_CONSTANT: c_int = 7;
+/// `vpiOperation`
+const VPI_OPERATION: c_int = 39;
+/// `vpiSysFuncCall`
+const VPI_SYS_FUNC_CALL: c_int = 56;
+/// `vpiSysTaskCall`
+const VPI_SYS_TASK_CALL: c_int = 57;
+/// `vpiUserSystf`
+const VPI_USER_SYSTF: c_int = 67;
+/// `vpiSysTfCall`
+const VPI_SYS_TF_CALL: c_int = 85;
+/// `vpiArgument`
+const VPI_ARGUMENT: c_int = 89;
+/// `vpiFile`
+const VPI_FILE: c_int = 5;
+/// `vpiLineNo`
+const VPI_LINE_NO: c_int = 6;
+/// `vpiConstType`
+const VPI_CONST_TYPE: c_int = 40;
+/// `vpiDecConst`
+const VPI_DEC_CONST: c_int = 1;
+/// `vpiStringConst`
+const VPI_STRING_CONST: c_int = 6;
+/// `vpiFuncType` (`vpiSysFuncType`)
+const VPI_FUNC_TYPE: c_int = 44;
+/// `vpiUserDefn`
+const VPI_USER_DEFN: c_int = 45;
+/// `vpiSysTask` (`s_vpi_systf_data.type`)
+const SYS_TASK: c_int = 1;
+/// `vpiIntFunc`
+const INT_FUNC: c_int = 1;
+/// `vpiRealFunc`
+const REAL_FUNC: c_int = 2;
+/// `vpiTimeFunc`
+const TIME_FUNC: c_int = 3;
+/// `vpiSizedFunc`
+const SIZED_FUNC: c_int = 4;
+/// `vpiSizedSignedFunc`
+const SIZED_SIGNED_FUNC: c_int = 5;
 /// `vpiCallback`
 const VPI_CALLBACK: c_int = 107;
 /// `vpiLeftRange`
@@ -282,8 +321,297 @@ enum Obj {
     Iter(VecDeque<*mut Obj>),
     /// an integer constant (a bound of a declared range)
     Const(i64),
+    /// a call of a VPI system task or function (in the program's code)
+    Call(*const VpiCall),
+    /// argument `.1` of a call, when it is no signal
+    Arg(*const VpiCall, usize),
+    /// a registered system task or function (its index in `SYSTFS`)
+    Systf(u32),
     /// a registered callback (its key in `CBS`)
     Cb(u32),
+}
+
+/// An argument of a call of a VPI system task or function.
+#[derive(Clone, Debug)]
+pub enum VpiArg {
+    /// left out (`$f(a, , b)`)
+    Empty,
+    /// a string literal
+    Lit(String),
+    /// a signal named whole: the routine may read and write it
+    Sig(u32),
+    /// an integral value
+    Val {
+        /// its slot
+        s: u32,
+        /// its width
+        w: u32,
+        /// signed
+        signed: bool,
+    },
+    /// a real value
+    Real {
+        /// its slot
+        s: u32,
+    },
+    /// a `string` value
+    SVar {
+        /// its slot
+        s: u32,
+    },
+}
+
+/// The result of a call of a VPI system function.
+#[derive(Clone, Copy, Debug)]
+pub struct VpiRet {
+    /// where it goes
+    pub slot: u32,
+    /// its width
+    pub width: u32,
+    /// signed
+    pub signed: bool,
+    /// a real
+    pub real: bool,
+}
+
+/// A call of a system task or function foreign code registered (`vpi_register_systf`).
+#[derive(Clone, Debug)]
+pub struct VpiCall {
+    /// the registration (`SYSTFS`)
+    pub key: u32,
+    /// the call in the source (`next_site`): what `vpi_put_userdata` keys on
+    pub site: u32,
+    /// its name (`$hello`)
+    pub name: String,
+    /// the arguments
+    pub args: Vec<VpiArg>,
+    /// the result of a function (None: called as a task)
+    pub ret: Option<VpiRet>,
+    /// the scope of the call
+    pub scope: String,
+    /// "file:line" of the call
+    pub loc: String,
+}
+
+/// `s_vpi_systf_data`
+#[repr(C)]
+pub struct SystfData {
+    /// vpiSysTask or vpiSysFunc
+    pub ty: c_int,
+    /// a function's result: vpiIntFunc, vpiRealFunc, vpiTimeFunc, vpiSized(Signed)Func
+    pub sysfunctype: c_int,
+    /// its name, with the `$`
+    pub tfname: *mut c_char,
+    /// called for each call
+    pub calltf: Option<unsafe extern "C" fn(*mut c_char) -> c_int>,
+    /// called once per call in the design, before the simulation
+    pub compiletf: Option<unsafe extern "C" fn(*mut c_char) -> c_int>,
+    /// a sized function's width
+    pub sizetf: Option<unsafe extern "C" fn(*mut c_char) -> c_int>,
+    /// the user's data, given to the routines
+    pub user_data: *mut c_char,
+}
+
+/// A registered system task or function.
+struct Systf {
+    /// its name, with the `$`
+    name: CString,
+    /// vpiSysTask or vpiSysFunc
+    ty: c_int,
+    /// a function's result type
+    functype: c_int,
+    /// the routines
+    calltf: Option<unsafe extern "C" fn(*mut c_char) -> c_int>,
+    /// (see `SystfData`)
+    compiletf: Option<unsafe extern "C" fn(*mut c_char) -> c_int>,
+    /// (see `SystfData`)
+    sizetf: Option<unsafe extern "C" fn(*mut c_char) -> c_int>,
+    /// the user's data
+    user_data: *mut c_char,
+}
+
+/// The registered system tasks and functions; the user data of calls (by site); the
+/// callbacks registered before the simulator existed (key, when, delay).
+#[derive(Default)]
+struct Registry {
+    /// (see the type)
+    systfs: Vec<Systf>,
+    /// (see the type)
+    userdata: std::collections::HashMap<usize, usize>,
+    /// (see the type)
+    pending: Vec<(u32, VpiWhen, u64)>,
+}
+
+// SAFETY: as `Cbs`
+unsafe impl Send for Registry {}
+
+/// (see `Registry`)
+static REGISTRY: std::sync::Mutex<Option<Registry>> = std::sync::Mutex::new(None);
+
+/// `f` on the registry.
+fn registry<R>(f: impl FnOnce(&mut Registry) -> R) -> R {
+    let mut g = REGISTRY.lock().unwrap_or_else(|e| e.into_inner());
+    f(g.get_or_insert_with(Default::default))
+}
+
+/// What the compiler needs of a registered system task or function.
+#[derive(Clone, Copy, Debug)]
+pub struct SystfInfo {
+    /// its key (`VpiCall::key`)
+    pub key: u32,
+    /// a function: its result's width, signedness, and whether it is a real
+    pub func: Option<(u32, bool, bool)>,
+}
+
+/// The system task or function `name` foreign code registered, if any (a sized function's
+/// sizetf is called here).
+pub fn systf(name: &str) -> Option<SystfInfo> {
+    let (key, ty, functype, sizetf, user) = registry(|r| {
+        r.systfs.iter().enumerate().rev().find(|(_, t)| t.name.as_bytes() == name.as_bytes()).map(|(k, t)| (k as u32, t.ty, t.functype, t.sizetf, t.user_data))
+    })?;
+    if ty == SYS_TASK {
+        return Some(SystfInfo { key, func: None });
+    }
+    let sized = |signed| {
+        // SAFETY: the routine foreign code registered for this
+        let w = sizetf.map_or(32, |f| unsafe { f(user) });
+        (w.clamp(1, 1 << 20) as u32, signed, false)
+    };
+    let f = match functype {
+        REAL_FUNC => (64, false, true),
+        TIME_FUNC => (64, false, false),
+        SIZED_FUNC => sized(false),
+        SIZED_SIGNED_FUNC => sized(true),
+        _ => (32, true, false),
+    };
+    Some(SystfInfo { key, func: Some(f) })
+}
+
+/// A new call site id (`VpiCall::site`).
+pub fn next_site() -> u32 {
+    static NEXT: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+    NEXT.fetch_add(1, Ordering::Relaxed)
+}
+
+/// The words of a plane of a `w`-bit value.
+fn nwords(w: u32) -> usize {
+    w.div_ceil(64).max(1) as usize
+}
+
+/// The call foreign code runs in (`vpi_handle(vpiSysTfCall, NULL)`; null: none).
+static CURRENT: std::sync::atomic::AtomicPtr<VpiCall> = std::sync::atomic::AtomicPtr::new(std::ptr::null_mut());
+
+/// Run routine `f` of the registration of `c` as call `c`.
+fn run_as(c: &VpiCall, f: impl FnOnce(&Systf) -> Option<unsafe extern "C" fn(*mut c_char) -> c_int>) {
+    let Some((rtn, user)) = registry(|r| r.systfs.get(c.key as usize).and_then(|t| f(t).map(|x| (x, t.user_data)))) else { return };
+    let prev = CURRENT.swap(c as *const VpiCall as *mut VpiCall, Ordering::SeqCst);
+    clear_error();
+    // SAFETY: the routine foreign code registered for this
+    unsafe { rtn(user) };
+    CURRENT.store(prev, Ordering::SeqCst);
+}
+
+/// Call `c`'s calltf (the simulator's `vpi_systf`).
+pub(crate) fn call(c: &VpiCall) {
+    run_as(c, |t| t.calltf);
+}
+
+/// Call `c`'s compiletf (before the simulation starts).
+pub(crate) fn compile(c: &VpiCall) {
+    run_as(c, |t| t.compiletf);
+}
+
+/// The callbacks registered before the simulator existed.
+pub(crate) fn take_pending() -> Vec<(u32, VpiWhen, u64)> {
+    registry(|r| std::mem::take(&mut r.pending))
+}
+
+/// Register a system task or function (IEEE 1800-2017 38.37), to be called by its name
+/// in the design: from a startup routine, before the design is compiled.
+///
+/// # Safety
+/// `d` must be a valid `s_vpi_systf_data`.
+#[no_mangle]
+pub unsafe extern "C" fn vpi_register_systf(d: *const SystfData) -> *mut c_void {
+    clear_error();
+    // SAFETY: (the caller's)
+    let Some(d) = (unsafe { d.as_ref() }) else { return std::ptr::null_mut() };
+    if d.tfname.is_null() {
+        error("vpi_register_systf: no name");
+        return std::ptr::null_mut();
+    }
+    // SAFETY: (the caller's)
+    let name = unsafe { CStr::from_ptr(d.tfname) }.to_owned();
+    if !name.as_bytes().starts_with(b"$") {
+        error("vpi_register_systf: the name must start with $");
+        return std::ptr::null_mut();
+    }
+    let key = registry(|r| {
+        r.systfs.push(Systf { name, ty: d.ty, functype: d.sysfunctype, calltf: d.calltf, compiletf: d.compiletf, sizetf: d.sizetf, user_data: d.user_data });
+        r.systfs.len() as u32 - 1
+    });
+    handle(Obj::Systf(key))
+}
+
+/// The registration of system task or function `h` (or of a call's) into `d`.
+///
+/// # Safety
+/// `h` must be a handle, `d` a valid `s_vpi_systf_data`.
+#[no_mangle]
+pub unsafe extern "C" fn vpi_get_systf_info(h: *const c_void, d: *mut SystfData) {
+    clear_error();
+    // SAFETY: (the caller's)
+    let key = match unsafe { obj(h) } {
+        Some(Obj::Systf(k)) => *k,
+        // SAFETY: a call in the program's code
+        Some(Obj::Call(c)) => unsafe { (**c).key },
+        _ => return,
+    };
+    // SAFETY: (the caller's)
+    let Some(d) = (unsafe { d.as_mut() }) else { return };
+    registry(|r| {
+        if let Some(t) = r.systfs.get(key as usize) {
+            d.ty = t.ty;
+            d.sysfunctype = t.functype;
+            d.tfname = t.name.as_ptr() as *mut c_char;
+            d.calltf = t.calltf;
+            d.compiletf = t.compiletf;
+            d.sizetf = t.sizetf;
+            d.user_data = t.user_data;
+        }
+    });
+}
+
+/// Keep `data` with call `h` (`vpi_get_userdata`).
+///
+/// # Safety
+/// `h` must be a handle.
+#[no_mangle]
+pub unsafe extern "C" fn vpi_put_userdata(h: *const c_void, data: *mut c_void) -> c_int {
+    clear_error();
+    // SAFETY: (the caller's)
+    let Some(Obj::Call(c)) = (unsafe { obj(h) }) else {
+        error("vpi_put_userdata: not a system task or function call");
+        return 0;
+    };
+    // SAFETY: a call in the program's code
+    let c = unsafe { (**c).site } as usize;
+    registry(|r| r.userdata.insert(c, data as usize));
+    1
+}
+
+/// The data `vpi_put_userdata` kept with call `h` (null: none).
+///
+/// # Safety
+/// `h` must be a handle.
+#[no_mangle]
+pub unsafe extern "C" fn vpi_get_userdata(h: *const c_void) -> *mut c_void {
+    clear_error();
+    // SAFETY: (the caller's)
+    let Some(Obj::Call(c)) = (unsafe { obj(h) }) else { return std::ptr::null_mut() };
+    // SAFETY: a call in the program's code
+    let c = unsafe { (**c).site } as usize;
+    registry(|r| r.userdata.get(&c).copied().unwrap_or(0)) as *mut c_void
 }
 
 /// `s_cb_data`: a callback's reason, routine, object and what it is given.
@@ -496,8 +824,24 @@ pub unsafe extern "C" fn vpi_handle_by_index(h: *const c_void, index: c_int) -> 
 pub unsafe extern "C" fn vpi_handle(ty: c_int, h: *const c_void) -> *mut c_void {
     clear_error();
     let Some(s) = sim() else { return std::ptr::null_mut() };
+    if ty == VPI_SYS_TF_CALL && h.is_null() {
+        let c = CURRENT.load(Ordering::SeqCst);
+        return if c.is_null() { std::ptr::null_mut() } else { handle(Obj::Call(c)) };
+    }
     // SAFETY: (the caller's)
     let Some(o) = (unsafe { obj(h) }) else { return std::ptr::null_mut() };
+    if let Obj::Call(c) = o {
+        // SAFETY: a call in the program's code
+        let c = unsafe { &**c };
+        return match ty {
+            VPI_SCOPE => handle(Obj::Scope(c.scope.clone())),
+            VPI_USER_SYSTF => handle(Obj::Systf(c.key)),
+            _ => {
+                error(format!("vpi_handle: relation {ty} of a call is not supported"));
+                std::ptr::null_mut()
+            }
+        };
+    }
     let name = match o {
         Obj::Scope(n) | Obj::Sig { name: n, .. } | Obj::Word { name: n, .. } | Obj::Bit { name: n, .. } => n.clone(),
         _ => return std::ptr::null_mut(),
@@ -556,6 +900,23 @@ pub unsafe extern "C" fn vpi_iterate(ty: c_int, h: *const c_void) -> *mut c_void
     let scope = match unsafe { obj(h) } {
         None => None,
         Some(Obj::Scope(n)) => Some(n.clone()),
+        Some(Obj::Call(c)) if ty == VPI_ARGUMENT => {
+            let c = *c;
+            // SAFETY: a call in the program's code
+            let args = unsafe { &(*c).args };
+            if args.is_empty() {
+                return std::ptr::null_mut();
+            }
+            let items = args
+                .iter()
+                .enumerate()
+                .map(|(k, a)| match a {
+                    VpiArg::Sig(sig) => handle(Obj::Sig { sig: *sig, name: s.vpi_info(*sig).name.clone() }) as *mut Obj,
+                    _ => handle(Obj::Arg(c, k)) as *mut Obj,
+                })
+                .collect();
+            return handle(Obj::Iter(items));
+        }
         Some(_) => {
             error(format!("vpi_iterate: {ty} of this object is not supported"));
             return std::ptr::null_mut();
@@ -641,9 +1002,39 @@ pub unsafe extern "C" fn vpi_get(prop: c_int, h: *const c_void) -> c_int {
         }
         Obj::Iter(_) => return if prop == VPI_TYPE { VPI_ITERATOR } else { VPI_UNDEFINED },
         Obj::Cb(_) => return if prop == VPI_TYPE { VPI_CALLBACK } else { VPI_UNDEFINED },
+        Obj::Systf(_) => return if prop == VPI_TYPE { VPI_USER_SYSTF } else { VPI_UNDEFINED },
+        Obj::Call(c) => {
+            // SAFETY: a call in the program's code
+            let c = unsafe { &**c };
+            let func = c.ret.is_some();
+            return match prop {
+                VPI_TYPE => if func { VPI_SYS_FUNC_CALL } else { VPI_SYS_TASK_CALL },
+                VPI_LINE_NO => c.loc.rsplit_once(':').and_then(|x| x.1.parse().ok()).unwrap_or(0),
+                VPI_USER_DEFN => 1,
+                VPI_FUNC_TYPE if func => registry(|r| r.systfs.get(c.key as usize).map_or(INT_FUNC, |t| t.functype)),
+                VPI_SIZE => c.ret.map_or(VPI_UNDEFINED, |r| r.width as c_int),
+                _ => VPI_UNDEFINED,
+            };
+        }
+        Obj::Arg(c, k) => {
+            // SAFETY: a call in the program's code
+            let a = unsafe { &(&(**c).args)[*k] };
+            return match (prop, a) {
+                (VPI_TYPE, VpiArg::Lit(_)) => VPI_CONSTANT,
+                (VPI_TYPE, _) => VPI_OPERATION,
+                (VPI_CONST_TYPE, VpiArg::Lit(_)) => VPI_STRING_CONST,
+                (VPI_SIZE, VpiArg::Lit(t)) => 8 * t.len() as c_int,
+                (VPI_SIZE, VpiArg::Val { w, .. }) => *w as c_int,
+                (VPI_SIZE, VpiArg::Real { .. }) => 64,
+                (VPI_SIGNED, VpiArg::Val { signed, .. }) => *signed as c_int,
+                (VPI_SIGNED, _) => 0,
+                _ => VPI_UNDEFINED,
+            };
+        }
         Obj::Const(_) => {
             return match prop {
                 VPI_TYPE => VPI_CONSTANT,
+                VPI_CONST_TYPE => VPI_DEC_CONST,
                 VPI_SIZE => 32,
                 VPI_SIGNED => 1,
                 _ => VPI_UNDEFINED,
@@ -697,6 +1088,25 @@ pub unsafe extern "C" fn vpi_get_str(prop: c_int, h: *const c_void) -> *mut c_ch
     let Some(o) = (unsafe { obj(h) }) else { return std::ptr::null_mut() };
     let name = match o {
         Obj::Scope(n) | Obj::Sig { name: n, .. } | Obj::Word { name: n, .. } | Obj::Bit { name: n, .. } => n.clone(),
+        Obj::Call(c) => {
+            // SAFETY: a call in the program's code
+            let c = unsafe { &**c };
+            return match prop {
+                VPI_NAME => text(c.name.as_bytes()),
+                VPI_FILE => text(c.loc.rsplit_once(':').map_or(c.loc.as_str(), |x| x.0).as_bytes()),
+                _ => std::ptr::null_mut(),
+            };
+        }
+        Obj::Systf(k) if prop == VPI_NAME => {
+            return registry(|r| r.systfs.get(*k as usize).map(|t| t.name.as_bytes().to_vec())).map_or(std::ptr::null_mut(), |n| text(&n))
+        }
+        Obj::Arg(c, k) if prop == VPI_NAME || prop == VPI_DEF_NAME => {
+            // SAFETY: a call in the program's code
+            return match unsafe { &(&(**c).args)[*k] } {
+                VpiArg::Lit(t) => text(t.as_bytes()),
+                _ => std::ptr::null_mut(),
+            };
+        }
         _ => return std::ptr::null_mut(),
     };
     match prop {
@@ -735,6 +1145,33 @@ pub unsafe extern "C" fn vpi_get_str(prop: c_int, h: *const c_void) -> *mut c_ch
 fn read(s: &mut Sim, o: &Obj) -> Option<(Vec<u64>, u32, bool, bool, bool)> {
     let (sig, elem, pos) = match *o {
         Obj::Const(v) => return Some((vec![v as u32 as u64, 0], 32, true, false, false)),
+        Obj::Arg(c, k) => {
+            // SAFETY: a call in the program's code
+            return match unsafe { &(&(*c).args)[k] } {
+                VpiArg::Empty | VpiArg::Sig(_) => None,
+                VpiArg::Lit(t) => {
+                    // (8 bits a character, the first in the highest bits)
+                    let w = (8 * t.len()).max(8) as u32;
+                    let n = nwords(w);
+                    let mut p = vec![0u64; 2 * n];
+                    for (i, b) in t.bytes().rev().enumerate() {
+                        p[i / 8] |= (b as u64) << (8 * (i % 8));
+                    }
+                    Some((p, w, false, false, true))
+                }
+                &VpiArg::Val { s: slot, w, signed } => Some((s.vpi_slot(slot, 2 * nwords(w)), w, signed, false, false)),
+                &VpiArg::Real { s: slot } => Some((s.vpi_slot(slot, 2), 64, false, true, false)),
+                &VpiArg::SVar { s: slot } => {
+                    let t = s.vpi_str_at(slot);
+                    let w = (8 * t.len()).max(8) as u32;
+                    let mut p = vec![0u64; 2 * nwords(w)];
+                    for (i, b) in t.iter().rev().enumerate() {
+                        p[i / 8] |= (*b as u64) << (8 * (i % 8));
+                    }
+                    Some((p, w, false, false, true))
+                }
+            };
+        }
         Obj::Sig { sig, .. } => (sig, None, None),
         Obj::Word { sig, elem, .. } => (sig, Some(elem), None),
         Obj::Bit { sig, elem, pos, .. } => (sig, elem, Some(pos)),
@@ -869,6 +1306,16 @@ pub unsafe extern "C" fn vpi_get_value(h: *const c_void, v: *mut VpiValue) {
         STRING if string => {
             let sig = match *o {
                 Obj::Sig { sig, .. } => sig,
+                Obj::Arg(c, k) => {
+                    // SAFETY: a call in the program's code
+                    let t = match unsafe { &(&(*c).args)[k] } {
+                        VpiArg::Lit(t) => t.as_bytes().to_vec(),
+                        &VpiArg::SVar { s: slot } => s.vpi_str_at(slot),
+                        _ => Vec::new(),
+                    };
+                    v.value.str = text(&t);
+                    return;
+                }
                 _ => return,
             };
             let t = s.vpi_read_str(sig);
@@ -1000,6 +1447,21 @@ pub unsafe extern "C" fn vpi_put_value(h: *const c_void, v: *const VpiValue, t: 
     let Some(s) = sim() else { return std::ptr::null_mut() };
     // SAFETY: (the caller's)
     let Some(o) = (unsafe { obj(h) }) else { return std::ptr::null_mut() };
+    if let Obj::Call(c) = *o {
+        // (a system function's result)
+        // SAFETY: a call in the program's code
+        let Some(r) = (unsafe { &*c }).ret else {
+            error("vpi_put_value: a system task has no result");
+            return std::ptr::null_mut();
+        };
+        // SAFETY: (the caller's)
+        let Some(p) = (unsafe { v.as_ref() }).and_then(|v| unsafe { planes_of(v, r.width, r.real) }) else {
+            error("vpi_put_value: a value that cannot be read");
+            return std::ptr::null_mut();
+        };
+        s.vpi_set_slot(r.slot, &p);
+        return std::ptr::null_mut();
+    }
     let (sig, elem, pos) = match *o {
         Obj::Sig { sig, .. } => (sig, None, None),
         Obj::Word { sig, elem, .. } => (sig, Some(elem), None),
@@ -1271,7 +1733,9 @@ fn ticks(t: &VpiTime) -> u64 {
 #[no_mangle]
 pub unsafe extern "C" fn vpi_register_cb(d: *const CbData) -> *mut c_void {
     clear_error();
-    let Some(s) = sim() else { return std::ptr::null_mut() };
+    // (from a startup routine: no simulator yet; the registration waits for it)
+    // SAFETY: called by foreign code the simulator runs, or before there is one
+    let mut s = unsafe { vpi_sim() };
     // SAFETY: (the caller's)
     let Some(d) = (unsafe { d.as_ref() }) else { return std::ptr::null_mut() };
     let Some(rtn) = d.cb_rtn else {
@@ -1296,6 +1760,10 @@ pub unsafe extern "C" fn vpi_register_cb(d: *const CbData) -> *mut c_void {
                 error("vpi_register_cb: cbValueChange needs a net, variable, element or bit");
                 return std::ptr::null_mut();
             };
+            let Some(s) = s.as_deref_mut() else {
+                error("vpi_register_cb: no objects before the simulation starts");
+                return std::ptr::null_mut();
+            };
             let Some((p, ..)) = read(s, &o) else {
                 error("vpi_register_cb: cbValueChange needs an object with a value");
                 return std::ptr::null_mut();
@@ -1313,7 +1781,7 @@ pub unsafe extern "C" fn vpi_register_cb(d: *const CbData) -> *mut c_void {
                 error("vpi_register_cb: this reason needs a time");
                 return std::ptr::null_mut();
             };
-            let now = s.vpi_time().0;
+            let now = s.as_deref().map_or(0, |s| s.vpi_time().0);
             let at = match d.reason {
                 // (an absolute time; a past one: now)
                 CB_AT_START_OF_SIM_TIME | CB_AT_END_OF_SIM_TIME => ticks(t).max(now),
@@ -1344,7 +1812,10 @@ pub unsafe extern "C" fn vpi_register_cb(d: *const CbData) -> *mut c_void {
         k
     });
     if let Some((w, delay)) = when {
-        s.vpi_schedule(key, w, delay);
+        match s {
+            Some(s) => s.vpi_schedule(key, w, delay),
+            None => registry(|r| r.pending.push((key, w, delay))),
+        }
     }
     handle(Obj::Cb(key))
 }
@@ -1450,8 +1921,10 @@ pub(crate) fn fire(key: u32) -> bool {
     keep && cbs(|c| c.0.contains_key(&key))
 }
 
-/// Run the `vlog_startup_routines` of the loaded libraries (IEEE 1800-2017 36.9.1).
-pub(crate) fn startup() {
+/// Run the `vlog_startup_routines` of the loaded libraries (IEEE 1800-2017 36.9.1): before
+/// the design is compiled, so that it may call the system tasks and functions they
+/// register.
+pub fn startup() {
     for a in crate::dpi::lookup_each("vlog_startup_routines") {
         let mut p = a as *const Option<unsafe extern "C" fn()>;
         // SAFETY: the null-terminated array of routines the standard defines
@@ -1507,5 +1980,9 @@ pub fn exports() -> Vec<*const c_void> {
         vpi_register_cb as *const c_void,
         vpi_remove_cb as *const c_void,
         vpi_get_cb_info as *const c_void,
+        vpi_register_systf as *const c_void,
+        vpi_get_systf_info as *const c_void,
+        vpi_put_userdata as *const c_void,
+        vpi_get_userdata as *const c_void,
     ]
 }

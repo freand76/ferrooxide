@@ -270,6 +270,7 @@ fn main() -> ExitCode {
             eprintln!("ferrooxide: {e}");
             return ExitCode::from(1);
         }
+        ferrooxide_rt::vpi::startup();
     }
     let t1 = Instant::now();
     let (mut prog, warnings, findings) = match ferrooxide_compile::compile_dialect(&modules, &tops, lint, dialect.clone()) {

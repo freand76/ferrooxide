@@ -2427,7 +2427,12 @@ impl<'a> Compiler<'a> {
                 }
                 self.emit(sys(SysTask::Flush));
             }
-            _ => self.warn(format!("system task '{name}' is not supported, ignored")),
+            n => match rt::vpi::systf(n) {
+                Some(info) => {
+                    self.vpi_systf_call(n, info, args, false, sid)?;
+                }
+                None => self.warn(format!("system task '{name}' is not supported, ignored")),
+            },
         }
         Ok(())
     }

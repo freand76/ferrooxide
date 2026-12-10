@@ -1992,7 +1992,14 @@ impl<'a> Compiler<'a> {
                 let h = self.str_expr(&args[0], sid)?;
                 Ok(self.resize(h, 64, w, false))
             }
-            _ => self.err(format!("unsupported system function '{name}'")),
+            n => match rt::vpi::systf(n) {
+                Some(info) => {
+                    let a: Vec<Option<Expr>> = args.iter().cloned().map(Some).collect();
+                    let r = self.vpi_systf_call(n, info, &a, true, sid)?.unwrap();
+                    Ok(self.resize(r.slot, r.width, w, r.signed && s))
+                }
+                None => self.err(format!("unsupported system function '{name}'")),
+            },
         }
     }
 
@@ -2239,6 +2246,12 @@ impl<'a> Compiler<'a> {
                     let d = self.tmp(64);
                     self.emit(Instr::RBin { op: rt::RealOp::FromShortBits, d, a: k, b: k });
                     Ok(d)
+                }
+                n if rt::vpi::systf(n).is_some() => {
+                    let info = rt::vpi::systf(n).unwrap();
+                    let a: Vec<Option<Expr>> = args.iter().cloned().map(Some).collect();
+                    // (a real function: integral results are converted before)
+                    Ok(self.vpi_systf_call(n, info, &a, true, sid)?.unwrap().slot)
                 }
                 _ => {
                     // $bitstoreal

@@ -317,6 +317,7 @@ impl Sim {
                     return true;
                 }
             }
+            SysTask::Vpi(c) => self.vpi_systf(c),
             SysTask::FileRead { kind, d, src, scope, loc } => {
                 let r = self.file_read(kind, *src, scope, loc);
                 let d = *d as usize;

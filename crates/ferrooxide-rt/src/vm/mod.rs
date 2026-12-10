@@ -895,11 +895,7 @@ impl Sim {
         }
         // VPI: the libraries' startup routines, then cbEndOfCompile / cbStartOfSimulation
         if crate::dpi::any_loaded() {
-            let outer = vpi::vpi_enter(self as *mut Sim);
-            crate::vpi::startup();
-            vpi::vpi_enter(outer);
-            let ks = std::mem::take(&mut self.vpi.start_of_sim);
-            self.vpi_fire(ks);
+            self.vpi_start();
         }
         let order: Vec<u32> =
             if self.prog.start_order.is_empty() { (0..self.nprocs).collect() } else { self.prog.start_order.clone() };

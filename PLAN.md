@@ -82,7 +82,10 @@ wait machinery must not assume static targets (A3).
    format, deposit, force and release (a library naming `vpi_put_value` makes every
    signal forceable), time, errors, `vpi_printf`, `vpi_control(vpiFinish)`, declared
    ranges (vpiLeftRange/vpiRightRange), `tf_dofinish` (`veriuser.h`);
-   `vlog_startup_routines` of every loaded library; callbacks (`Sim::vpi`, called
+   `vlog_startup_routines` of every loaded library, run before compiling;
+   `vpi_register_systf` (tasks; int, real, time and sized functions; compiletf at the
+   start, sizetf when compiled; signals named whole as arguments are the signals, others
+   values; call handles, `vpi_put/get_userdata` per call site); callbacks (`Sim::vpi`, called
    between active processes, after the writing regions, at the end of the time step):
    cbValueChange (compared with the last value seen), cbAfterDelay, cbAtStartOfSimTime
    (absolute time), cbReadWriteSynch, cbReadOnlySynch, cbAtEndOfSimTime, cbNextSimTime,
@@ -90,7 +93,8 @@ wait machinery must not assume static targets (A3).
    are accepted and never called. UVM's C code works with its VPI-only backend
    (`-DVERILATOR` for `uvm_dpi.cc`): HDL backdoor read, deposit and part selects, command
    line, regular expressions (that backend refuses force and release). Left (A4):
-   `vpi_register_systf`, delayed puts, part-select objects, parameters, ports, nets of
+   delayed puts, arguments of system tasks as expressions (vpiOperation without operands),
+   their values only during the call, part-select objects, parameters, ports, nets of
    generate scopes, SystemVerilog variable types (all variables are vpiReg), exports
    called from callbacks, cbForce/cbRelease/cbStmt, the changed element's index.
 8. **Maintenance** (when the code around them changes):

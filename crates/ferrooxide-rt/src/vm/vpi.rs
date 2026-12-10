@@ -154,6 +154,67 @@ impl Sim {
         vpi_enter(outer);
     }
 
+    /// Call system task or function `c` (`vpi_register_systf`): its result first 0.
+    pub(super) fn vpi_systf(&mut self, c: &crate::vpi::VpiCall) {
+        if let Some(r) = c.ret {
+            let n = if r.real { 1 } else { nw(r.width) };
+            self.mem[r.slot as usize..r.slot as usize + 2 * n].fill(0);
+        }
+        let outer = vpi_enter(self as *mut Sim);
+        crate::vpi::call(c);
+        vpi_enter(outer);
+    }
+
+    /// The words at `slot` (`n` of them).
+    pub(crate) fn vpi_slot(&self, slot: u32, n: usize) -> Vec<u64> {
+        self.mem[slot as usize..slot as usize + n].to_vec()
+    }
+
+    /// Set the words at `slot`.
+    pub(crate) fn vpi_set_slot(&mut self, slot: u32, v: &[u64]) {
+        self.mem[slot as usize..slot as usize + v.len()].copy_from_slice(v);
+    }
+
+    /// The text of the string at `slot`.
+    pub(crate) fn vpi_str_at(&mut self, slot: u32) -> Vec<u8> {
+        self.str_at(slot).to_vec()
+    }
+
+    /// The calls of VPI system tasks and functions in the design.
+    pub(super) fn vpi_calls(&self) -> Vec<*const crate::vpi::VpiCall> {
+        let mut v = Vec::new();
+        for code in self.prog.procs.iter().map(|p| &p.code).chain(self.prog.units.iter().map(|u| &u.code)) {
+            for i in code.iter() {
+                if let Instr::Sys(t) = i {
+                    if let crate::SysTask::Vpi(c) = &**t {
+                        v.push(c as *const _);
+                    }
+                }
+            }
+        }
+        v
+    }
+
+    /// Before the processes start: the libraries' registrations made before the simulator
+    /// existed, the compiletf routines of the calls, then cbEndOfCompile and
+    /// cbStartOfSimulation.
+    pub(super) fn vpi_start(&mut self) {
+        for (k, w, d) in crate::vpi::take_pending() {
+            self.vpi_schedule(k, w, d);
+        }
+        let calls = self.vpi_calls();
+        if !calls.is_empty() {
+            let outer = vpi_enter(self as *mut Sim);
+            for c in calls {
+                // SAFETY: the program's code, which lives as long as the simulator
+                crate::vpi::compile(unsafe { &*c });
+            }
+            vpi_enter(outer);
+        }
+        let ks = std::mem::take(&mut self.vpi.start_of_sim);
+        self.vpi_fire(ks);
+    }
+
     /// The signal named `name` (full hierarchical name).
     pub(crate) fn vpi_signal(&self, name: &str) -> Option<u32> {
         self.prog.names.iter().find(|(n, _)| n == name).map(|x| x.1)

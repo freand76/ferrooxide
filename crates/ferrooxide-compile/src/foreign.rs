@@ -8,6 +8,43 @@ use ferrooxide_front::ast::{ForeignImport, ForeignPort, RealKw};
 use rt::dpi::{CType, DpiArg, DpiCall, DpiExport, DpiMember};
 
 impl<'a> Compiler<'a> {
+    /// A call of system task or function `name` that foreign code registered
+    /// (`vpi_register_systf`; IEEE 1800-2017 38.37): its result goes to a new slot (`ret`:
+    /// called as a function). Signals named whole are passed as themselves (the routine
+    /// may write them), other arguments as their values.
+    pub(crate) fn vpi_systf_call(&mut self, name: &str, info: rt::vpi::SystfInfo, args: &[Option<Expr>], ret: bool, sid: usize) -> R<Option<rt::vpi::VpiRet>> {
+        use rt::vpi::VpiArg;
+        let mut v = Vec::new();
+        for a in args {
+            let sym = match a.as_ref().map(|e| &e.kind) {
+                Some(ExprKind::Ident(n)) => self.lookup(n, sid),
+                Some(ExprKind::Hier(p)) => self.lookup_hier(p, sid),
+                _ => None,
+            };
+            v.push(match (a, sym) {
+                (None, _) => VpiArg::Empty,
+                (Some(Expr { kind: ExprKind::Str(t), .. }), _) => VpiArg::Lit(t.clone()),
+                (_, Some(Sym::Sig(s))) if !self.sigs.automatic.contains(&s) && !matches!(self.sig_type(s), Type::Dyn { .. } | Type::Class(_)) => VpiArg::Sig(s),
+                (Some(e), _) if self.type_of(e, sid)?.is_str() => VpiArg::SVar { s: self.str_expr(e, sid)? },
+                (Some(e), _) if self.type_of(e, sid)?.is_real() => VpiArg::Real { s: self.rexpr(e, sid)? },
+                (Some(e), _) => {
+                    let (s, w, signed) = self.self_expr(e, sid)?;
+                    VpiArg::Val { s, w, signed }
+                }
+            });
+        }
+        let r = match (ret, info.func) {
+            (true, Some((width, signed, real))) => {
+                Some(rt::vpi::VpiRet { slot: self.tmp(if real { 64 } else { width }), width, signed, real })
+            }
+            (true, None) => return self.err(format!("system task {name} called as a function")),
+            (false, _) => None,
+        };
+        let call = rt::vpi::VpiCall { key: info.key, site: rt::vpi::next_site(), name: name.to_string(), args: v, ret: r, scope: self.scopes[sid].name.clone(), loc: self.loc() };
+        self.emit(Instr::Sys(Box::new(rt::SysTask::Vpi(call))));
+        Ok(r)
+    }
+
     /// The body of an imported subroutine (in its scope `sid`): the call of its C function,
     /// or, without one in the loaded libraries, a fatal error when it runs.
     pub(crate) fn foreign_call(&mut self, f: &ForeignImport, sid: usize) -> R<()> {

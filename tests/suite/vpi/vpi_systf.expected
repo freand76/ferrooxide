@@ -1,0 +1,8 @@
+2 calls of $show
+$show #2 (user data) in top line 18: [7] "hello" [25/32] 5 [48/12] 2748 [39/4] 13 [47] 3 [616] "text" [39] 1
+n=7 add=37 half=1.5 mixed=3.5
+ones=111111111111111111111111111111111111111x width=40 now=0
+$show #1 (user data) in top.u line 9: [7] "in sub" [25/32] 7
+@2 n -> 9
+@5 n -> 10
+now=6000 sum=10

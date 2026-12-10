@@ -35,14 +35,18 @@ typedef PLI_UINT32 *vpiHandle;
 #define vpiNamedEvent 34
 #define vpiNet 36
 #define vpiNetBit 37
+#define vpiOperation 39
 #define vpiParameter 41
 #define vpiPartSelect 42
 #define vpiPort 44
 #define vpiRealVar 47
+#define vpiSysFuncCall 56
+#define vpiSysTaskCall 57
 #define vpiReg 48
 #define vpiRegBit 49
 #define vpiTask 59
 #define vpiTimeVar 63
+#define vpiUserSystf 67
 #define vpiVarSelect 68
 #define vpiBitSelect 106
 #define vpiCallback 107
@@ -54,6 +58,8 @@ typedef PLI_UINT32 *vpiHandle;
 #define vpiParent 81
 #define vpiRightRange 83
 #define vpiScope 84
+#define vpiSysTfCall 85
+#define vpiArgument 89
 #define vpiInternalScope 92
 #define vpiVariables 100
 
@@ -65,6 +71,22 @@ typedef PLI_UINT32 *vpiHandle;
 #define vpiSize 4
 #define vpiFile 5
 #define vpiLineNo 6
+#define vpiConstType 40
+#define vpiDecConst 1
+#define vpiRealConst 2
+#define vpiBinaryConst 3
+#define vpiOctConst 4
+#define vpiHexConst 5
+#define vpiStringConst 6
+#define vpiIntConst 7
+#define vpiFuncType 44
+#define vpiSysFuncType vpiFuncType
+#define vpiIntFunc 1
+#define vpiRealFunc 2
+#define vpiTimeFunc 3
+#define vpiSizedFunc 4
+#define vpiSizedSignedFunc 5
+#define vpiUserDefn 45
 #define vpiTopModule 7
 #define vpiCellInstance 8
 #define vpiDefName 9
@@ -238,6 +260,20 @@ typedef struct t_cb_data {
   PLI_BYTE8 *user_data;
 } s_cb_data, *p_cb_data;
 
+/* vpi_register_systf */
+#define vpiSysTask 1
+#define vpiSysFunc 2
+
+typedef struct t_vpi_systf_data {
+  PLI_INT32 type;
+  PLI_INT32 sysfunctype;
+  PLI_BYTE8 *tfname;
+  PLI_INT32 (*calltf)(PLI_BYTE8 *);
+  PLI_INT32 (*compiletf)(PLI_BYTE8 *);
+  PLI_INT32 (*sizetf)(PLI_BYTE8 *);
+  PLI_BYTE8 *user_data;
+} s_vpi_systf_data, *p_vpi_systf_data;
+
 typedef struct t_vpi_vlog_info {
   PLI_INT32 argc;
   PLI_BYTE8 **argv;
@@ -260,6 +296,10 @@ typedef struct t_vpi_error_info {
 #define vpiPLI 2
 #define vpiRun 3
 
+vpiHandle vpi_register_systf(p_vpi_systf_data systf_data_p);
+void vpi_get_systf_info(vpiHandle object, p_vpi_systf_data systf_data_p);
+PLI_INT32 vpi_put_userdata(vpiHandle obj, void *userdata);
+void *vpi_get_userdata(vpiHandle obj);
 vpiHandle vpi_register_cb(p_cb_data cb_data_p);
 PLI_INT32 vpi_remove_cb(vpiHandle cb_obj);
 void vpi_get_cb_info(vpiHandle object, p_cb_data cb_data_p);
