@@ -32,6 +32,7 @@ typedef PLI_UINT32 *vpiHandle;
 #define vpiMemory 29
 #define vpiMemoryWord 30
 #define vpiModule 32
+#define vpiNamedBegin 33
 #define vpiNamedEvent 34
 #define vpiNet 36
 #define vpiNetBit 37
@@ -52,6 +53,8 @@ typedef PLI_UINT32 *vpiHandle;
 #define vpiCallback 107
 #define vpiNetArray 114
 #define vpiRegArray 116
+#define vpiGenScopeArray 133
+#define vpiGenScope 134
 
 /* relations */
 #define vpiLeftRange 79
@@ -72,6 +75,7 @@ typedef PLI_UINT32 *vpiHandle;
 #define vpiFile 5
 #define vpiLineNo 6
 #define vpiConstType 40
+#define vpiLocalParam 70
 #define vpiDecConst 1
 #define vpiRealConst 2
 #define vpiBinaryConst 3

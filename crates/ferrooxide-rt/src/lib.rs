@@ -180,6 +180,25 @@ pub struct ProcDef {
     pub fused: bool,
 }
 
+/// A parameter's value, for VPI.
+#[derive(Clone, Debug)]
+pub struct ParamInfo {
+    /// its hierarchical name
+    pub name: String,
+    /// the value and unknown planes (a real: its bits)
+    pub planes: Vec<u64>,
+    /// its width
+    pub width: u32,
+    /// signed
+    pub signed: bool,
+    /// a real
+    pub real: bool,
+    /// a string (the text as a vector)
+    pub string: bool,
+    /// a `localparam`
+    pub local: bool,
+}
+
 /// The compiled design: everything the simulator needs.
 #[derive(Default, Clone, Debug)]
 pub struct Program {
@@ -195,6 +214,12 @@ pub struct Program {
     pub names: Vec<(String, u32)>,
     /// the module of each instance, by hierarchical path (`%l`)
     pub cells: std::collections::HashMap<String, String>,
+    /// the parameters of instances and packages (VPI)
+    pub params: Vec<ParamInfo>,
+    /// the generate blocks (true) and named blocks (false), by hierarchical path (VPI)
+    pub vpi_scopes: std::collections::HashMap<String, bool>,
+    /// the packages (among `cells`)
+    pub vpi_packages: std::collections::HashSet<String>,
     /// the functions exported to foreign code (`export "DPI-C"`), each instance
     pub dpi_exports: Vec<dpi::DpiExport>,
     /// the order in which the processes start at time 0 (empty: by index)

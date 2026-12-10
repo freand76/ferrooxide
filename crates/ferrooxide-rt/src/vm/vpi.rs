@@ -220,9 +220,35 @@ impl Sim {
         self.prog.names.iter().find(|(n, _)| n == name).map(|x| x.1)
     }
 
+    /// Parameter `k`.
+    pub(crate) fn vpi_param(&self, k: u32) -> &crate::ParamInfo {
+        &self.prog.params[k as usize]
+    }
+
+    /// The parameter named `name` (full hierarchical name).
+    pub(crate) fn vpi_param_named(&self, name: &str) -> Option<u32> {
+        self.prog.params.iter().position(|p| p.name == name).map(|k| k as u32)
+    }
+
+    /// The parameters declared directly in scope `scope`.
+    pub(crate) fn vpi_params_in(&self, scope: &str) -> Vec<u32> {
+        let pre = format!("{scope}.");
+        (0..self.prog.params.len() as u32).filter(|&k| self.prog.params[k as usize].name.strip_prefix(&pre).is_some_and(|r| !r.contains('.'))).collect()
+    }
+
     /// Whether `name` is an instance (or a top module).
     pub(crate) fn vpi_is_scope(&self, name: &str) -> bool {
-        self.prog.cells.contains_key(name)
+        self.prog.cells.contains_key(name) || self.prog.vpi_scopes.contains_key(name)
+    }
+
+    /// Whether scope `name` is a package.
+    pub(crate) fn vpi_is_package(&self, name: &str) -> bool {
+        self.prog.vpi_packages.contains(name)
+    }
+
+    /// Whether scope `name` is a generate block (Some(true)) or a named block (Some(false)).
+    pub(crate) fn vpi_block(&self, name: &str) -> Option<bool> {
+        self.prog.vpi_scopes.get(name).copied()
     }
 
     /// The module of instance `name`.
@@ -232,7 +258,7 @@ impl Sim {
 
     /// The instances and top modules.
     pub(crate) fn vpi_scopes(&self) -> Vec<String> {
-        let mut v: Vec<String> = self.prog.cells.keys().cloned().collect();
+        let mut v: Vec<String> = self.prog.cells.keys().chain(self.prog.vpi_scopes.keys()).cloned().collect();
         v.sort();
         v
     }
@@ -300,20 +326,20 @@ impl Sim {
         Ok(())
     }
 
-    /// Write `planes` to `sig` (element `elem`, bit `pos`) `delay` ticks from now; an
+    /// Write `planes` to `sig` (element `elem`, bits `pos`: lowest, count) `delay` ticks from now; an
     /// inertial write replaces the pending inertial write of the same place.
-    pub(crate) fn vpi_write_later(&mut self, sig: u32, elem: Option<u32>, pos: Option<u32>, planes: &[u64], delay: u64, inertial: bool) {
+    pub(crate) fn vpi_write_later(&mut self, sig: u32, elem: Option<u32>, pos: Option<(u32, u32)>, planes: &[u64], delay: u64, inertial: bool) {
         let w = self.sigs[sig as usize].width;
         let (res, sw) = match (elem, pos) {
             (None, None) => (Res::Whole, w),
             (Some(e), None) => (Res::Elem(e), w),
-            (None, Some(b)) => (Res::Bits { lsb: b, w: 1, soff: 0 }, 1),
-            (Some(e), Some(b)) => (Res::ElemBits { e, lsb: b, w: 1, soff: 0 }, 1),
+            (None, Some((b, pw))) => (Res::Bits { lsb: b, w: pw, soff: 0 }, pw),
+            (Some(e), Some((b, pw))) => (Res::ElemBits { e, lsb: b, w: pw, soff: 0 }, pw),
         };
         let val: Box<[u64]> = planes.into();
         let at = self.time + delay;
         if inertial {
-            let key = (sig, elem.unwrap_or(u32::MAX), pos.unwrap_or(0));
+            let key = (sig, elem.unwrap_or(u32::MAX), pos.map_or(0, |p| p.0));
             self.inertial_seq = self.inertial_seq.wrapping_add(1);
             let gen = self.inertial_seq;
             self.inertial.insert(key, PendingInertial { gen, val: val.clone() });

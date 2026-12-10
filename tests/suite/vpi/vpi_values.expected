@@ -22,7 +22,6 @@ str: a string
 r: 2.5
 r as its own type: format 7
 time 1, precision -9
-top.mem[3][3:0]: not found
 error level 3: vpi_put_value: an array has no value
 error level 3: vpi_put_value: a delayed write needs a time
 then: 0

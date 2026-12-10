@@ -127,6 +127,18 @@ const VPI_INT_VAR: c_int = 612;
 const VPI_BYTE_VAR: c_int = 614;
 /// `vpiBitVar`
 const VPI_BIT_VAR: c_int = 620;
+/// `vpiPackage`
+const VPI_PACKAGE: c_int = 600;
+/// `vpiNamedBegin`
+const VPI_NAMED_BEGIN: c_int = 33;
+/// `vpiGenScope`
+const VPI_GEN_SCOPE: c_int = 134;
+/// `vpiPartSelect`
+const VPI_PART_SELECT: c_int = 42;
+/// `vpiParameter`
+const VPI_PARAMETER: c_int = 41;
+/// `vpiLocalParam`
+const VPI_LOCAL_PARAM: c_int = 70;
 /// `vpiParent`
 const VPI_PARENT: c_int = 81;
 /// `vpiScope`
@@ -318,14 +330,16 @@ enum Obj {
         /// the name it was found by (`a[3]`)
         name: String,
     },
-    /// a bit of a vector or of an array element
+    /// a bit or part select of a vector or of an array element
     Bit {
         /// the vector or array
         sig: u32,
         /// the element (None: a vector)
         elem: Option<u32>,
-        /// the bit, from bit 0
+        /// the (lowest) bit, from bit 0
         pos: u32,
+        /// the number of bits (1: a bit)
+        w: u32,
         /// the name it was found by (`v[3]`)
         name: String,
     },
@@ -339,6 +353,8 @@ enum Obj {
     Arg(*const VpiCall, usize),
     /// a registered system task or function (its index in `SYSTFS`)
     Systf(u32),
+    /// a parameter (`Program::params`)
+    Param(u32),
     /// a registered callback (its key in `CBS`)
     Cb(u32),
 }
@@ -760,6 +776,18 @@ fn parent_scope(s: &Sim, name: &str) -> Option<String> {
     None
 }
 
+/// The VPI type of scope `name`: vpiModule, vpiPackage, vpiGenScope or vpiNamedBegin.
+fn scope_type(s: &Sim, name: &str) -> c_int {
+    if s.vpi_is_package(name) {
+        return VPI_PACKAGE;
+    }
+    match s.vpi_block(name) {
+        Some(true) => VPI_GEN_SCOPE,
+        Some(false) => VPI_NAMED_BEGIN,
+        None => VPI_MODULE,
+    }
+}
+
 /// The object named `name` (a full hierarchical name).
 fn find(s: &mut Sim, name: &str) -> Option<Obj> {
     if let Some(sig) = s.vpi_signal(name) {
@@ -768,9 +796,29 @@ fn find(s: &mut Sim, name: &str) -> Option<Obj> {
     if s.vpi_is_scope(name) {
         return Some(Obj::Scope(name.to_string()));
     }
+    if let Some(k) = s.vpi_param_named(name) {
+        return Some(Obj::Param(k));
+    }
+    // a name in a package: `pkg::name`
+    if let Some((p, n)) = name.split_once("::") {
+        if let Some(k) = s.vpi_param_named(&format!("{p}.{n}")) {
+            return Some(Obj::Param(k));
+        }
+        if let Some(sig) = s.vpi_signal(&format!("{p}.{n}")) {
+            return Some(Obj::Sig { sig, name: name.to_string() });
+        }
+    }
     // an element of an array, or a bit of a vector or element: `name[index]`
     let base = name.strip_suffix(']')?;
     let (base, ix) = base.rsplit_once('[')?;
+    if let Some((a, b)) = ix.split_once(':') {
+        let (a, b): (i64, i64) = (a.trim().parse().ok()?, b.trim().parse().ok()?);
+        return match find(s, base)? {
+            Obj::Sig { sig, .. } if s.vpi_info(sig).depth == 0 => part(s, sig, None, a, b, name),
+            Obj::Word { sig, elem, .. } => part(s, sig, Some(elem), a, b, name),
+            _ => None,
+        };
+    }
     let index: i64 = ix.trim().parse().ok()?;
     match find(s, base)? {
         Obj::Sig { sig, .. } if s.vpi_info(sig).depth > 0 => s.vpi_elem(sig, index).map(|elem| Obj::Word { sig, elem, name: name.to_string() }),
@@ -784,7 +832,13 @@ fn find(s: &mut Sim, name: &str) -> Option<Obj> {
 fn bit(s: &Sim, sig: u32, elem: Option<u32>, index: i64, name: &str) -> Option<Obj> {
     let i = s.vpi_info(sig);
     let pos = if i.msb >= i.lsb { index - i.lsb } else { i.lsb - index };
-    (pos >= 0 && pos < i.width as i64 && !i.real && !i.string).then(|| Obj::Bit { sig, elem, pos: pos as u32, name: name.to_string() })
+    (pos >= 0 && pos < i.width as i64 && !i.real && !i.string).then(|| Obj::Bit { sig, elem, pos: pos as u32, w: 1, name: name.to_string() })
+}
+
+/// Part select `[a:b]` (indices as declared, either order) of vector `sig` (element `elem`).
+fn part(s: &Sim, sig: u32, elem: Option<u32>, a: i64, b: i64, name: &str) -> Option<Obj> {
+    let (Obj::Bit { pos: pa, .. }, Obj::Bit { pos: pb, .. }) = (bit(s, sig, elem, a, name)?, bit(s, sig, elem, b, name)?) else { return None };
+    Some(Obj::Bit { sig, elem, pos: pa.min(pb), w: pa.abs_diff(pb) + 1, name: name.to_string() })
 }
 
 /// The object named `name`, in scope `scope` or from the top.
@@ -856,6 +910,7 @@ pub unsafe extern "C" fn vpi_handle(ty: c_int, h: *const c_void) -> *mut c_void 
     }
     let name = match o {
         Obj::Scope(n) | Obj::Sig { name: n, .. } | Obj::Word { name: n, .. } | Obj::Bit { name: n, .. } => n.clone(),
+        Obj::Param(k) => s.vpi_param(*k).name.clone(),
         _ => return std::ptr::null_mut(),
     };
     match (ty, &*o) {
@@ -874,7 +929,15 @@ pub unsafe extern "C" fn vpi_handle(ty: c_int, h: *const c_void) -> *mut c_void 
             let base = name.rsplit_once('[').map_or(name.as_str(), |x| x.0);
             handle(Obj::Word { sig: *sig, elem: *elem, name: base.to_string() })
         }
-        (VPI_SCOPE | VPI_MODULE | VPI_PARENT, _) => parent_scope(s, &name).map_or(std::ptr::null_mut(), |p| handle(Obj::Scope(p))),
+        (VPI_MODULE, _) => {
+            // (the module instance around it, through generate and named blocks)
+            let mut p = parent_scope(s, &name);
+            while let Some(n) = p.as_deref().filter(|n| scope_type(s, n) != VPI_MODULE) {
+                p = parent_scope(s, n);
+            }
+            p.map_or(std::ptr::null_mut(), |p| handle(Obj::Scope(p)))
+        }
+        (VPI_SCOPE | VPI_PARENT, _) => parent_scope(s, &name).map_or(std::ptr::null_mut(), |p| handle(Obj::Scope(p))),
         _ => {
             error(format!("vpi_handle: relation {ty} is not supported"));
             std::ptr::null_mut()
@@ -937,9 +1000,9 @@ pub unsafe extern "C" fn vpi_iterate(ty: c_int, h: *const c_void) -> *mut c_void
     };
     let mut items: VecDeque<*mut Obj> = VecDeque::new();
     match ty {
-        VPI_MODULE | VPI_INTERNAL_SCOPE => {
+        VPI_MODULE | VPI_INTERNAL_SCOPE | VPI_GEN_SCOPE | VPI_NAMED_BEGIN | VPI_PACKAGE => {
             for n in s.vpi_scopes() {
-                if parent_scope(s, &n) == scope {
+                if parent_scope(s, &n) == scope && (ty == VPI_INTERNAL_SCOPE || scope_type(s, &n) == ty) {
                     items.push_back(handle(Obj::Scope(n)) as *mut Obj);
                 }
             }
@@ -959,6 +1022,12 @@ pub unsafe extern "C" fn vpi_iterate(ty: c_int, h: *const c_void) -> *mut c_void
                 if ok {
                     items.push_back(handle(Obj::Sig { sig, name: n }) as *mut Obj);
                 }
+            }
+        }
+        VPI_PARAMETER => {
+            let Some(sc) = scope else { return std::ptr::null_mut() };
+            for k in s.vpi_params_in(&sc) {
+                items.push_back(handle(Obj::Param(k)) as *mut Obj);
             }
         }
         _ => {
@@ -1008,14 +1077,29 @@ pub unsafe extern "C" fn vpi_get(prop: c_int, h: *const c_void) -> c_int {
     let (sig, elem) = match o {
         Obj::Scope(n) => {
             return match prop {
-                VPI_TYPE => VPI_MODULE,
-                VPI_TOP_MODULE => parent_scope(s, n).is_none() as c_int,
+                VPI_TYPE => scope_type(s, n),
+                VPI_TOP_MODULE => (scope_type(s, n) == VPI_MODULE && parent_scope(s, n).is_none()) as c_int,
                 _ => VPI_UNDEFINED,
             }
         }
         Obj::Iter(_) => return if prop == VPI_TYPE { VPI_ITERATOR } else { VPI_UNDEFINED },
         Obj::Cb(_) => return if prop == VPI_TYPE { VPI_CALLBACK } else { VPI_UNDEFINED },
         Obj::Systf(_) => return if prop == VPI_TYPE { VPI_USER_SYSTF } else { VPI_UNDEFINED },
+        Obj::Param(k) => {
+            let p = s.vpi_param(*k);
+            return match prop {
+                VPI_TYPE => VPI_PARAMETER,
+                VPI_SIZE => p.width as c_int,
+                VPI_SIGNED => p.signed as c_int,
+                VPI_LOCAL_PARAM => p.local as c_int,
+                VPI_CONST_TYPE => match () {
+                    _ if p.real => 2,
+                    _ if p.string => VPI_STRING_CONST,
+                    _ => 3,
+                },
+                _ => VPI_UNDEFINED,
+            };
+        }
         Obj::Call(c) => {
             // SAFETY: a call in the program's code
             let c = unsafe { &**c };
@@ -1053,12 +1137,15 @@ pub unsafe extern "C" fn vpi_get(prop: c_int, h: *const c_void) -> c_int {
                 _ => VPI_UNDEFINED,
             }
         }
-        Obj::Bit { sig, .. } => {
+        Obj::Bit { sig, w, .. } => {
             let net = s.vpi_info(*sig).kind == SigKind::Wire;
             return match prop {
+                VPI_TYPE if *w > 1 => VPI_PART_SELECT,
                 VPI_TYPE => if net { VPI_NET_BIT } else { VPI_REG_BIT },
-                VPI_SIZE | VPI_SCALAR => 1,
-                VPI_VECTOR | VPI_SIGNED | VPI_ARRAY => 0,
+                VPI_SIZE => *w as c_int,
+                VPI_SCALAR => (*w == 1) as c_int,
+                VPI_VECTOR => (*w > 1) as c_int,
+                VPI_SIGNED | VPI_ARRAY => 0,
                 _ => VPI_UNDEFINED,
             };
         }
@@ -1110,6 +1197,14 @@ pub unsafe extern "C" fn vpi_get_str(prop: c_int, h: *const c_void) -> *mut c_ch
                 _ => std::ptr::null_mut(),
             };
         }
+        Obj::Param(k) => {
+            // (a package's: `p::name`)
+            let n = s.vpi_param(*k).name.clone();
+            match n.split_once('.') {
+                Some((p, rest)) if s.vpi_is_package(p) => format!("{p}::{rest}"),
+                _ => n,
+            }
+        }
         Obj::Systf(k) if prop == VPI_NAME => {
             return registry(|r| r.systfs.get(*k as usize).map(|t| t.name.as_bytes().to_vec())).map_or(std::ptr::null_mut(), |n| text(&n))
         }
@@ -1151,6 +1246,11 @@ pub unsafe extern "C" fn vpi_get_str(prop: c_int, h: *const c_void) -> *mut c_ch
                 VPI_NET_ARRAY => "vpiNetArray",
                 VPI_REG_ARRAY => "vpiRegArray",
                 VPI_ITERATOR => "vpiIterator",
+                VPI_PARAMETER => "vpiParameter",
+                VPI_GEN_SCOPE => "vpiGenScope",
+                VPI_PACKAGE => "vpiPackage",
+                VPI_PART_SELECT => "vpiPartSelect",
+                VPI_NAMED_BEGIN => "vpiNamedBegin",
                 _ => return std::ptr::null_mut(),
             };
             text(n.as_bytes())
@@ -1164,6 +1264,10 @@ pub unsafe extern "C" fn vpi_get_str(prop: c_int, h: *const c_void) -> *mut c_ch
 fn read(s: &mut Sim, o: &Obj) -> Option<(Vec<u64>, u32, bool, bool, bool)> {
     let (sig, elem, pos) = match *o {
         Obj::Const(v) => return Some((vec![v as u32 as u64, 0], 32, true, false, false)),
+        Obj::Param(k) => {
+            let p = s.vpi_param(k);
+            return Some((p.planes.clone(), p.width, p.signed, p.real, p.string));
+        }
         Obj::Arg(c, k) => {
             // SAFETY: a call in the program's code
             return match unsafe { &(&(*c).args)[k] } {
@@ -1193,7 +1297,7 @@ fn read(s: &mut Sim, o: &Obj) -> Option<(Vec<u64>, u32, bool, bool, bool)> {
         }
         Obj::Sig { sig, .. } => (sig, None, None),
         Obj::Word { sig, elem, .. } => (sig, Some(elem), None),
-        Obj::Bit { sig, elem, pos, .. } => (sig, elem, Some(pos)),
+        Obj::Bit { sig, elem, pos, w, .. } => (sig, elem, Some((pos, w))),
         _ => return None,
     };
     let i = s.vpi_info(sig);
@@ -1203,10 +1307,18 @@ fn read(s: &mut Sim, o: &Obj) -> Option<(Vec<u64>, u32, bool, bool, bool)> {
     let (w, signed, real, string) = (i.width, i.signed, i.real, i.string);
     let p = s.vpi_read(sig, elem);
     match pos {
-        Some(b) => {
+        Some((b, pw)) => {
             let n = p.len() / 2;
-            let g = |k: usize| (p[k + (b / 64) as usize] >> (b % 64)) & 1;
-            Some((vec![g(0), g(n)], 1, false, false, false))
+            let m = nwords(pw);
+            let mut out = vec![0u64; 2 * m];
+            for k in 0..pw {
+                let src = b + k;
+                for plane in 0..2 {
+                    let bit = (p[plane * n + (src / 64) as usize] >> (src % 64)) & 1;
+                    out[plane * m + (k / 64) as usize] |= bit << (k % 64);
+                }
+            }
+            Some((out, pw, false, false, false))
         }
         None => Some((p, w, signed, real, string)),
     }
@@ -1322,7 +1434,7 @@ pub unsafe extern "C" fn vpi_get_value(h: *const c_void, v: *mut VpiValue) {
         LONG_INT => v.value.long = if real { f64::from_bits(p[0]).round() as i64 } else { int_of(&p, w, signed) },
         REAL if real => v.value.real = f64::from_bits(p[0]),
         REAL => v.value.real = int_of(&p, w, signed) as f64,
-        STRING if string => {
+        STRING if string && !matches!(o, Obj::Param(_)) => {
             let sig = match *o {
                 Obj::Sig { sig, .. } => sig,
                 Obj::Arg(c, k) => {
@@ -1484,7 +1596,11 @@ pub unsafe extern "C" fn vpi_put_value(h: *const c_void, v: *const VpiValue, t: 
     let (sig, elem, pos) = match *o {
         Obj::Sig { sig, .. } => (sig, None, None),
         Obj::Word { sig, elem, .. } => (sig, Some(elem), None),
-        Obj::Bit { sig, elem, pos, .. } => (sig, elem, Some(pos)),
+        Obj::Bit { sig, elem, pos, w, .. } => (sig, elem, Some((pos, w))),
+        Obj::Param(_) => {
+            error("vpi_put_value: a parameter cannot be written");
+            return std::ptr::null_mut();
+        }
         _ => {
             error("vpi_put_value: this object has no value");
             return std::ptr::null_mut();
@@ -1526,7 +1642,7 @@ pub unsafe extern "C" fn vpi_put_value(h: *const c_void, v: *const VpiValue, t: 
         // SAFETY: (the caller's)
         let Some(v) = (unsafe { v.as_ref() }) else { return std::ptr::null_mut() };
         // SAFETY: (the caller's)
-        match unsafe { planes_of(v, if pos.is_some() { 1 } else { w }, real && pos.is_none()) } {
+        match unsafe { planes_of(v, pos.map_or(w, |p| p.1), real && pos.is_none()) } {
             Some(p) => p,
             None => {
                 error(format!("vpi_put_value: format {} is not supported here", v.format));
@@ -1540,14 +1656,19 @@ pub unsafe extern "C" fn vpi_put_value(h: *const c_void, v: *const VpiValue, t: 
         s.vpi_write_later(sig, elem, pos, &planes, delay.0, delay.1);
         return std::ptr::null_mut();
     }
-    // a bit: the whole value with the bit changed
+    // a bit or part select: the whole value with those bits changed
     let planes = match pos {
-        Some(b) if how != VpiPut::Release => {
+        Some((b, pw)) if how != VpiPut::Release => {
             let mut cur = s.vpi_read(sig, elem);
             let n = cur.len() / 2;
-            let (q, r) = ((b / 64) as usize, b % 64);
-            cur[q] = (cur[q] & !(1 << r)) | ((planes[0] & 1) << r);
-            cur[n + q] = (cur[n + q] & !(1 << r)) | ((planes[1] & 1) << r);
+            let m = planes.len() / 2;
+            for k in 0..pw {
+                let (q, r) = (((b + k) / 64) as usize, (b + k) % 64);
+                for plane in 0..2 {
+                    let bit = (planes[plane * m + (k / 64) as usize] >> (k % 64)) & 1;
+                    cur[plane * n + q] = (cur[plane * n + q] & !(1 << r)) | (bit << r);
+                }
+            }
             cur
         }
         _ => planes,
@@ -1632,7 +1753,7 @@ pub unsafe extern "C" fn vpi_compare_objects(a: *const c_void, b: *const c_void)
         (Some(Obj::Scope(x)), Some(Obj::Scope(y))) => x == y,
         (Some(Obj::Sig { sig: x, .. }), Some(Obj::Sig { sig: y, .. })) => x == y,
         (Some(Obj::Word { sig: x, elem: e, .. }), Some(Obj::Word { sig: y, elem: f, .. })) => x == y && e == f,
-        (Some(Obj::Bit { sig: x, elem: e, pos: p, .. }), Some(Obj::Bit { sig: y, elem: f, pos: q, .. })) => x == y && e == f && p == q,
+        (Some(Obj::Bit { sig: x, elem: e, pos: p, w: a, .. }), Some(Obj::Bit { sig: y, elem: f, pos: q, w: b, .. })) => x == y && e == f && p == q && a == b,
         _ => a == b,
     };
     same as c_int
@@ -1733,7 +1854,7 @@ fn same_obj(o: &Obj) -> Option<Obj> {
     Some(match o {
         Obj::Sig { sig, name } => Obj::Sig { sig: *sig, name: name.clone() },
         Obj::Word { sig, elem, name } => Obj::Word { sig: *sig, elem: *elem, name: name.clone() },
-        Obj::Bit { sig, elem, pos, name } => Obj::Bit { sig: *sig, elem: *elem, pos: *pos, name: name.clone() },
+        Obj::Bit { sig, elem, pos, w, name } => Obj::Bit { sig: *sig, elem: *elem, pos: *pos, w: *w, name: name.clone() },
         _ => return None,
     })
 }

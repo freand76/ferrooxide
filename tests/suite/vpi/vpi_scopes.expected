@@ -1,0 +1,18 @@
+top.W: vpiParameter size 32 local 0 const type 3 = 8
+top.L: vpiParameter size 32 local 1 const type 3 = 16
+top.R: vpiParameter size 64 local 0 const type 2 = 1.5
+top.S: vpiParameter size 24 local 0 const type 6 = "str"
+top.u.D: vpiParameter size 32 local 0 const type 3 = 5
+p::K: vpiParameter size 32 local 0 const type 3 = 42
+parameters of top: W L R S
+error: vpi_put_value: a parameter cannot be written
+vpiGenScope g[0] reg:r (module top)
+vpiGenScope g[1] reg:r (module top)
+  vpiGenScope deep reg:z (module top)
+vpiNamedBegin main reg:t (module top)
+vpiModule u reg:q (module top)
+top.g[1].r: top.g[1].r
+top.a[5:2]: vpiPartSelect size 4 = 1101
+top.m[1][7:4] = 1100; top.a[9:0] not found
+a=100z1x00 m1=11000110
+a=100z1x11

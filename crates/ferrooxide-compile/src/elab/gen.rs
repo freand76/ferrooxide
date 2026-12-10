@@ -21,11 +21,12 @@ impl<'a> Compiler<'a> {
             let it_name = format!("{bname}[{v}]");
             let path = format!("{}.{}", self.scopes[sid].name, it_name);
             let file = self.file.clone();
-            let isid = self.new_scope(path, Some(sid), file);
+            let isid = self.new_scope(path.clone(), Some(sid), file);
             self.scopes[isid].syms.insert(init_var.clone(), Sym::Const(Const::from_i64(v, 32, true)));
             if !self.const_eval(cond, isid)?.is_true() {
                 break;
             }
+            self.prog.vpi_scopes.insert(path, true);
             self.scopes[sid].children.insert(it_name, isid);
             self.elab_items(body, isid, false, &HashMap::new(), None)?;
             if step_var != init_var {
@@ -122,6 +123,7 @@ impl<'a> Compiler<'a> {
         }
         let path = format!("{}.{}", self.scopes[sid].name, bname);
         let file = self.file.clone();
+        self.prog.vpi_scopes.insert(path.clone(), true);
         let child = self.new_scope(path, Some(sid), file);
         self.scopes[sid].children.insert(bname, child);
         self.elab_items(items, child, false, &HashMap::new(), None)

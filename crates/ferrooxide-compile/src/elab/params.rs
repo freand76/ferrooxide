@@ -186,6 +186,25 @@ impl<'a> Compiler<'a> {
         let pt = self.param_ty(p, sid)?;
         let v = self.param_value(p, &pt, ov, en.is_some(), sid)?;
         self.insert_param(p, &pt, v, en, sid)?;
+        if en.is_none() && !p.spec && p.unpacked.is_empty() {
+            // (for VPI)
+            let name = format!("{}.{}", self.scopes[sid].name, p.name);
+            let string = self.is_string_param(&p.name, sid) || self.is_str_param(&p.name, sid);
+            let info = match self.scopes[sid].syms.get(&p.name) {
+                Some(Sym::Const(c)) => Some(rt::ParamInfo {
+                    name,
+                    planes: c.a.iter().chain(&c.b).copied().collect(),
+                    width: c.w,
+                    signed: c.signed,
+                    real: false,
+                    string,
+                    local: p.local,
+                }),
+                Some(Sym::Real(f)) => Some(rt::ParamInfo { name, planes: vec![f.to_bits(), 0], width: 64, signed: false, real: true, string: false, local: p.local }),
+                _ => None,
+            };
+            self.prog.params.extend(info);
+        }
         if let Some(r) = pt.range {
             self.scopes[sid].param_ranges.insert(p.name.clone(), r);
         }

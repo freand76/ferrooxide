@@ -748,6 +748,9 @@ impl<'a> Compiler<'a> {
                     }
                     let file = self.file.clone();
                     let b = self.new_scope(path.clone(), Some(sid), file);
+                    if name.is_some() && self.code.pb.last().is_some_and(|p| p.proc != NONE) {
+                        self.prog.vpi_scopes.entry(path.clone()).or_insert(false);
+                    }
                     if let Some(n) = name {
                         self.scopes[sid].children.insert(n.clone(), b);
                     }
