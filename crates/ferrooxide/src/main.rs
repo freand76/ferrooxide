@@ -38,6 +38,8 @@ options:
                     quoted string)
   -gno-io-range-error  a port declared without a range whose net declaration has one is
                     a warning (default: an error); -Wno-anachronisms: not even that
+  --timescale <u>/<p>  time unit and precision of design elements the source gives none
+                    (as a `timescale before the first file; default 1ns/1ns)
   -u                every file is a compilation unit of its own (macros, `timescale,
                     `default_nettype and file-scope declarations end with the file)
   --vcd <file>      write a VCD of the signals selected by --trace (all without --trace),
@@ -145,6 +147,14 @@ fn main() -> ExitCode {
                 Some((Some(t), _)) => max_time = Some(t),
                 Some((None, v)) => {
                     eprintln!("ferrooxide: bad --max-time value '{v}' (a number of simulation ticks)");
+                    return ExitCode::from(2);
+                }
+                None => return ExitCode::from(2),
+            },
+            "--timescale" => match val("--timescale").map(|v| (ferrooxide_front::preproc::parse_timescale(&v), v)) {
+                Some((Some((u, p)), _)) if p <= u => opts.timescale = Some((u, p)),
+                Some((_, v)) => {
+                    eprintln!("ferrooxide: bad --timescale value '{v}' (a unit and a precision no coarser, as 1ns/1ps)");
                     return ExitCode::from(2);
                 }
                 None => return ExitCode::from(2),

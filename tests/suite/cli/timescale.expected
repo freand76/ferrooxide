@@ -1,0 +1,6 @@
+Time scale of (t.s) is 1ns / 1ps
+Time scale of (t.l) is 10ns / 1ns
+Time scale of (t) is 1us / 1ns
+late at 20000
+t at 1500000: $time 2
+sub at 1500500

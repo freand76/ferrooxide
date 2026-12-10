@@ -85,6 +85,8 @@ pub(crate) struct Lower {
     unit_name: String,
     /// `timeunit` / `timeprecision` at file scope and in the current module
     file_tu: (Option<i32>, Option<i32>),
+    /// the time unit and precision where nothing in the source gives them (`--timescale`)
+    default_tu: (i32, i32),
     /// (see `file_tu`)
     local_tu: (Option<i32>, Option<i32>),
     /// modules made for packages (added after the file's modules)
@@ -169,6 +171,7 @@ struct PkgCtx {
 /// Lower the parsed files (one compilation unit unless `separate_units`).
 pub fn lower_files(files: &[t::SourceFile], opts: &Options) -> Result<Vec<Module>> {
     let mut l = Lower::new();
+    l.default_tu = opts.timescale.unwrap_or(DEFAULT_TIMESCALE);
     l.collect_checkers(files);
     let mut modules = Vec::new();
     // the built-in package `std`, imported (`import std::*`) into every compilation unit
@@ -254,6 +257,7 @@ impl Lower {
             unit_pkgs: Vec::new(),
             unit_name: "$unit".into(),
             file_tu: (None, None),
+            default_tu: DEFAULT_TIMESCALE,
             local_tu: (None, None),
             pkg_modules: Vec::new(),
             kw_names: Vec::new(),
@@ -322,7 +326,7 @@ impl Lower {
             t::Directive::Keywords(Some(v)) => self.keywords.push(v.clone()),
             t::Directive::Keywords(None) => _ = self.keywords.pop(),
             t::Directive::ResetAll => {
-                self.timescale = Some(DEFAULT_TIMESCALE);
+                self.timescale = Some(self.default_tu);
                 self.default_nettype = None;
                 self.unconnected_drive = None;
             }
@@ -469,19 +473,22 @@ impl Lower {
 
     /// The time unit and precision in effect.
     pub(crate) fn eff_timescale(&self) -> Option<(i32, i32)> {
+        let d = self.default_tu;
         let base = self.timescale.or(match self.file_tu {
             (None, None) => None,
-            (u, p) => Some((u.unwrap_or(DEFAULT_TIMESCALE.0), p.unwrap_or(DEFAULT_TIMESCALE.1))),
+            (u, p) => Some((u.unwrap_or(d.0), p.unwrap_or(d.1))),
         });
-        match self.local_tu {
+        let eff = match self.local_tu {
             (None, None) => base,
-            (u, p) => Some((u.or(base.map(|b| b.0)).unwrap_or(DEFAULT_TIMESCALE.0), p.or(base.map(|b| b.1)).unwrap_or(DEFAULT_TIMESCALE.1))),
-        }
+            (u, p) => Some((u.or(base.map(|b| b.0)).unwrap_or(d.0), p.or(base.map(|b| b.1)).unwrap_or(d.1))),
+        };
+        // (`--timescale`: as given in the source)
+        eff.or((d != DEFAULT_TIMESCALE).then_some(d))
     }
 
     /// A time literal in units of the current module, rounded to its precision, as a real.
     pub(crate) fn time_literal(&self, v: f64, e: i32) -> Expr {
-        let (unit, prec) = self.eff_timescale().unwrap_or(DEFAULT_TIMESCALE);
+        let (unit, prec) = self.eff_timescale().unwrap_or(self.default_tu);
         let scale = |v: f64, k: i32| if k >= 0 { v * 10f64.powi(k) } else { v / 10f64.powi(-k) };
         let steps = scale(v, e - prec).round();
         ExprKind::Real(scale(steps, prec - unit)).into()

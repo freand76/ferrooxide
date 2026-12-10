@@ -116,6 +116,9 @@ pub struct Options {
     /// every file is a compilation unit of its own (`-u`): macros, `timescale,
     /// `default_nettype and file-scope items do not carry over to the next file
     pub separate_units: bool,
+    /// `--timescale`: the time unit and precision (powers of ten of seconds) of design
+    /// elements that no `timescale, `timeunit` or `timeprecision` gives one
+    pub timescale: Option<(i32, i32)>,
 }
 
 /// Parse a list of source files into modules: the parser builds the syntax tree, the

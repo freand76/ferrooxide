@@ -759,7 +759,7 @@ fn substitute_params(body: &str, params: &[String], args: &[String]) -> String {
 }
 
 /// `1ns / 1ps` -> (-9, -12): powers of ten of seconds
-fn parse_timescale(spec: &str) -> Option<(i32, i32)> {
+pub fn parse_timescale(spec: &str) -> Option<(i32, i32)> {
     let mut parts = spec.split('/');
     let one = |t: &str| -> Option<i32> {
         let t: String = t.chars().filter(|c| !c.is_whitespace()).collect();
