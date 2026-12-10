@@ -228,9 +228,13 @@ pub struct DpiArg {
     pub elems: u32,
     /// for an array: the stored element at each C index (empty: the same index)
     pub order: Vec<u32>,
-    /// an open array (`int a[]`, 35.5.6.1): the variable is a dynamic array; C gets an
-    /// `svOpenArrayHandle` (an `OpenArray`)
+    /// an open array (`int a[]`, 35.5.6.1): C gets an `svOpenArrayHandle` (an
+    /// `OpenArray`); the variable is a dynamic array, or with `dims` the actual, a fixed-size
+    /// array of `elems` elements
     pub open: bool,
+    /// an open array given a fixed-size array: the (left, right) bounds of its unpacked
+    /// dimensions, the outermost first
+    pub dims: Vec<(i32, i32)>,
     /// a struct (`CType::Struct`): its members, nested structs' flattened
     pub members: Vec<DpiMember>,
     /// a struct: its size in C (bytes)
@@ -262,13 +266,13 @@ impl DpiArg {
 
     /// A value of C type `ty`, `w` bits wide, as an argument of its own (for its layout).
     pub fn leaf(ty: CType, w: u32) -> DpiArg {
-        DpiArg { slot: 0, w, signed: false, ty, out: false, inp: true, elems: 0, order: Vec::new(), open: false, members: Vec::new(), size: 0 }
+        DpiArg { slot: 0, w, signed: false, ty, out: false, inp: true, elems: 0, order: Vec::new(), open: false, dims: Vec::new(), members: Vec::new(), size: 0 }
     }
 }
 
 /// What an `svOpenArrayHandle` points at during a call: the elements of an open array
-/// argument in C's layout and how to find them (IEEE 1800-2017 H.12). Its one unpacked
-/// dimension is [0:n-1], its packed one [w-1:0].
+/// argument in C's layout (the left index of each dimension first) and how to find them
+/// (IEEE 1800-2017 H.12). Its packed dimension is [w-1:0].
 pub struct OpenArray {
     /// the first element
     pub data: *mut u8,
@@ -280,7 +284,13 @@ pub struct OpenArray {
     pub ty: CType,
     /// the element's width in bits
     pub w: u32,
+    /// the (left, right) bounds of each unpacked dimension, the outermost first
+    pub dims: Vec<(c_int, c_int)>,
 }
+
+/// The unpacked dimensions an open array can have (the indexes the variadic functions
+/// read).
+pub const MAX_OPEN_DIMS: u32 = 3;
 
 impl CType {
     /// The bytes one element of this type takes in a C array (`w`: its width in bits).
@@ -551,13 +561,12 @@ unsafe fn open<'x>(h: *const c_void) -> &'x OpenArray {
     unsafe { &*(h as *const OpenArray) }
 }
 
-/// The bounds (left, right) of dimension `d` of an open array: 0 the packed one, 1 the
-/// unpacked one; None for another.
+/// The bounds (left, right) of dimension `d` of an open array: 0 the packed one, 1.. the
+/// unpacked ones, the outermost first; None for another.
 fn bounds(a: &OpenArray, d: c_int) -> Option<(c_int, c_int)> {
     match d {
         0 => Some((a.w as c_int - 1, 0)),
-        1 => Some((0, a.n as c_int - 1)),
-        _ => None,
+        _ => a.dims.get(d as usize - 1).copied().filter(|_| d > 0),
     }
 }
 
@@ -581,33 +590,24 @@ pub unsafe extern "C" fn svRight(h: *const c_void, d: c_int) -> c_int {
     bounds(unsafe { open(h) }, d).map_or(0, |b| b.1)
 }
 
-/// The lower bound of dimension `d`.
+/// The lower bound of dimension `d` (0 for an empty dynamic array, [0:-1]).
 ///
 /// # Safety
 /// `h` must be an open array handle of the running call.
 #[no_mangle]
 pub unsafe extern "C" fn svLow(h: *const c_void, d: c_int) -> c_int {
     // SAFETY: (the caller's)
-    let a = unsafe { open(h) };
-    // (an empty array: [0:-1])
-    if d == 1 {
-        return 0;
-    }
-    bounds(a, d).map_or(0, |b| b.0.min(b.1))
+    bounds(unsafe { open(h) }, d).map_or(0, |b| if b == (0, -1) { 0 } else { b.0.min(b.1) })
 }
 
-/// The upper bound of dimension `d`.
+/// The upper bound of dimension `d` (-1 for an empty dynamic array).
 ///
 /// # Safety
 /// `h` must be an open array handle of the running call.
 #[no_mangle]
 pub unsafe extern "C" fn svHigh(h: *const c_void, d: c_int) -> c_int {
     // SAFETY: (the caller's)
-    let a = unsafe { open(h) };
-    if d == 1 {
-        return a.n as c_int - 1;
-    }
-    bounds(a, d).map_or(0, |b| b.0.max(b.1))
+    bounds(unsafe { open(h) }, d).map_or(0, |b| if b == (0, -1) { -1 } else { b.0.max(b.1) })
 }
 
 /// 1 if the left bound of dimension `d` is not below its right one, else -1.
@@ -627,17 +627,17 @@ pub unsafe extern "C" fn svIncrement(h: *const c_void, d: c_int) -> c_int {
 #[no_mangle]
 pub unsafe extern "C" fn svSize(h: *const c_void, d: c_int) -> c_int {
     // SAFETY: (the caller's)
-    let a = unsafe { open(h) };
-    if d == 1 {
-        return a.n as c_int;
-    }
-    bounds(a, d).map_or(0, |b| (b.0 - b.1).abs() + 1)
+    bounds(unsafe { open(h) }, d).map_or(0, |b| if b == (0, -1) { 0 } else { (b.0 - b.1).abs() + 1 })
 }
 
 /// The number of unpacked dimensions.
+///
+/// # Safety
+/// `h` must be an open array handle of the running call.
 #[no_mangle]
-pub extern "C" fn svDimensions(_h: *const c_void) -> c_int {
-    1
+pub unsafe extern "C" fn svDimensions(h: *const c_void) -> c_int {
+    // SAFETY: (the caller's)
+    unsafe { open(h) }.dims.len() as c_int
 }
 
 /// The elements in C's layout (H.12.3).
@@ -661,54 +661,46 @@ pub unsafe extern "C" fn svSizeOfArray(h: *const c_void) -> c_int {
     (a.size * a.n) as c_int
 }
 
-/// Element `i` (null outside the array). The functions with indices are variadic in
-/// `svdpi.h`; with one unpacked dimension only the first index counts, and on the
-/// supported targets it arrives where a fixed argument would.
+/// The element at indexes `ix` of open array `h` as a byte slice (None outside the array):
+/// the first of `ix` as many as it has dimensions, or (`exact`) exactly that many.
 ///
 /// # Safety
 /// `h` must be an open array handle of the running call.
-#[no_mangle]
-pub unsafe extern "C" fn svGetArrElemPtr(h: *const c_void, i: c_int) -> *mut c_void {
+unsafe fn elem<'x>(h: *const c_void, ix: &[c_int], exact: bool) -> Option<(&'x OpenArray, &'x mut [u8])> {
     // SAFETY: (the caller's)
     let a = unsafe { open(h) };
-    if i < 0 || i as usize >= a.n {
-        return std::ptr::null_mut();
+    if ix.len() < a.dims.len() || (exact && ix.len() != a.dims.len()) {
+        return None;
     }
-    // SAFETY: inside the elements
-    unsafe { a.data.add(i as usize * a.size) as *mut c_void }
+    let mut at = 0usize;
+    for (&(l, r), &i) in a.dims.iter().zip(ix) {
+        let (k, n) = if l <= r { (i - l, r - l + 1) } else { (l - i, l - r + 1) };
+        if k < 0 || k >= n {
+            return None;
+        }
+        at = at * n as usize + k as usize;
+    }
+    // SAFETY: an element of `size` bytes inside the array
+    Some((a, unsafe { std::slice::from_raw_parts_mut(a.data.add(at * a.size), a.size) }))
 }
 
-/// (`svGetArrElemPtr` with one index)
+/// `svGetArrElemPtr`: the element's address (null outside the array).
 ///
 /// # Safety
-/// `h` must be an open array handle of the running call.
-#[no_mangle]
-pub unsafe extern "C" fn svGetArrElemPtr1(h: *const c_void, i: c_int) -> *mut c_void {
+/// As `elem`.
+unsafe fn elem_ptr(h: *const c_void, ix: &[c_int], exact: bool) -> *mut c_void {
     // SAFETY: (the caller's)
-    unsafe { svGetArrElemPtr(h, i) }
+    unsafe { elem(h, ix, exact) }.map_or(std::ptr::null_mut(), |(_, e)| e.as_mut_ptr() as *mut c_void)
 }
 
-/// Element `i` of an open array as a byte slice (None outside it).
+/// `svGetBitArrElemVecVal`: the element as `svBitVecVal` chunks into `d` (H.12.5); an
+/// integer type's element as its packed value.
 ///
 /// # Safety
-/// `h` must be an open array handle of the running call.
-unsafe fn elem<'x>(h: *const c_void, i: c_int) -> Option<(&'x OpenArray, &'x mut [u8])> {
+/// As `elem`; `d` must hold the element's chunks.
+unsafe fn get_bit_vec(d: *mut SvBitVecVal, h: *const c_void, ix: &[c_int], exact: bool) {
     // SAFETY: (the caller's)
-    let a = unsafe { open(h) };
-    let p = unsafe { svGetArrElemPtr(h, i) } as *mut u8;
-    // SAFETY: an element of `size` bytes
-    (!p.is_null()).then(|| (a, unsafe { std::slice::from_raw_parts_mut(p, a.size) }))
-}
-
-/// Element `i` as `svBitVecVal` chunks into `d` (H.12.5); an integer type's element as
-/// its packed value.
-///
-/// # Safety
-/// `h` must be an open array handle of the running call, `d` hold the element's chunks.
-#[no_mangle]
-pub unsafe extern "C" fn svGetBitArrElemVecVal(d: *mut SvBitVecVal, h: *const c_void, i: c_int) {
-    // SAFETY: (the caller's)
-    let Some((a, e)) = (unsafe { elem(h, i) }) else { return };
+    let Some((a, e)) = (unsafe { elem(h, ix, exact) }) else { return };
     for k in 0..a.w.div_ceil(32) as usize {
         let c = match a.ty {
             CType::LogicVec => u32::from_le_bytes(e[8 * k..8 * k + 4].try_into().unwrap()),
@@ -726,24 +718,13 @@ pub unsafe extern "C" fn svGetBitArrElemVecVal(d: *mut SvBitVecVal, h: *const c_
     }
 }
 
-/// (`svGetBitArrElemVecVal` with one index)
+/// `svGetLogicArrElemVecVal`: the element as `svLogicVecVal` chunks into `d`.
 ///
 /// # Safety
-/// As `svGetBitArrElemVecVal`.
-#[no_mangle]
-pub unsafe extern "C" fn svGetBitArrElem1VecVal(d: *mut SvBitVecVal, h: *const c_void, i: c_int) {
+/// As `elem`; `d` must hold the element's chunks.
+unsafe fn get_logic_vec(d: *mut SvLogicVecVal, h: *const c_void, ix: &[c_int], exact: bool) {
     // SAFETY: (the caller's)
-    unsafe { svGetBitArrElemVecVal(d, h, i) }
-}
-
-/// Element `i` as `svLogicVecVal` chunks into `d`.
-///
-/// # Safety
-/// `h` must be an open array handle of the running call, `d` hold the element's chunks.
-#[no_mangle]
-pub unsafe extern "C" fn svGetLogicArrElemVecVal(d: *mut SvLogicVecVal, h: *const c_void, i: c_int) {
-    // SAFETY: (the caller's)
-    let Some((a, e)) = (unsafe { elem(h, i) }) else { return };
+    let Some((a, e)) = (unsafe { elem(h, ix, exact) }) else { return };
     for k in 0..a.w.div_ceil(32) as usize {
         let c = match a.ty {
             CType::LogicVec => SvLogicVecVal {
@@ -764,24 +745,13 @@ pub unsafe extern "C" fn svGetLogicArrElemVecVal(d: *mut SvLogicVecVal, h: *cons
     }
 }
 
-/// (`svGetLogicArrElemVecVal` with one index)
+/// `svPutBitArrElemVecVal`: set the element from `svBitVecVal` chunks `s`.
 ///
 /// # Safety
-/// As `svGetLogicArrElemVecVal`.
-#[no_mangle]
-pub unsafe extern "C" fn svGetLogicArrElem1VecVal(d: *mut SvLogicVecVal, h: *const c_void, i: c_int) {
+/// As `elem`; `s` must hold the element's chunks.
+unsafe fn put_bit_vec(h: *const c_void, s: *const SvBitVecVal, ix: &[c_int], exact: bool) {
     // SAFETY: (the caller's)
-    unsafe { svGetLogicArrElemVecVal(d, h, i) }
-}
-
-/// Set element `i` from `svBitVecVal` chunks `s`.
-///
-/// # Safety
-/// `h` must be an open array handle of the running call, `s` hold the element's chunks.
-#[no_mangle]
-pub unsafe extern "C" fn svPutBitArrElemVecVal(h: *const c_void, s: *const SvBitVecVal, i: c_int) {
-    // SAFETY: (the caller's)
-    let Some((a, e)) = (unsafe { elem(h, i) }) else { return };
+    let Some((a, e)) = (unsafe { elem(h, ix, exact) }) else { return };
     for k in 0..a.w.div_ceil(32) as usize {
         // SAFETY: (the caller's)
         let c = unsafe { *s.add(k) };
@@ -800,24 +770,13 @@ pub unsafe extern "C" fn svPutBitArrElemVecVal(h: *const c_void, s: *const SvBit
     }
 }
 
-/// (`svPutBitArrElemVecVal` with one index)
+/// `svPutLogicArrElemVecVal`: set the element from `svLogicVecVal` chunks `s`.
 ///
 /// # Safety
-/// As `svPutBitArrElemVecVal`.
-#[no_mangle]
-pub unsafe extern "C" fn svPutBitArrElem1VecVal(h: *const c_void, s: *const SvBitVecVal, i: c_int) {
+/// As `elem`; `s` must hold the element's chunks.
+unsafe fn put_logic_vec(h: *const c_void, s: *const SvLogicVecVal, ix: &[c_int], exact: bool) {
     // SAFETY: (the caller's)
-    unsafe { svPutBitArrElemVecVal(h, s, i) }
-}
-
-/// Set element `i` from `svLogicVecVal` chunks `s`.
-///
-/// # Safety
-/// `h` must be an open array handle of the running call, `s` hold the element's chunks.
-#[no_mangle]
-pub unsafe extern "C" fn svPutLogicArrElemVecVal(h: *const c_void, s: *const SvLogicVecVal, i: c_int) {
-    // SAFETY: (the caller's)
-    let Some((a, e)) = (unsafe { elem(h, i) }) else { return };
+    let Some((a, e)) = (unsafe { elem(h, ix, exact) }) else { return };
     for k in 0..a.w.div_ceil(32) as usize {
         // SAFETY: (the caller's)
         let c = unsafe { *s.add(k) };
@@ -837,101 +796,107 @@ pub unsafe extern "C" fn svPutLogicArrElemVecVal(h: *const c_void, s: *const SvL
     }
 }
 
-/// (`svPutLogicArrElemVecVal` with one index)
+/// `svGetBitArrElem`: the element of an array of scalar bits (or bit 0 of another).
 ///
 /// # Safety
-/// As `svPutLogicArrElemVecVal`.
-#[no_mangle]
-pub unsafe extern "C" fn svPutLogicArrElem1VecVal(h: *const c_void, s: *const SvLogicVecVal, i: c_int) {
+/// As `elem`.
+unsafe fn get_bit(h: *const c_void, ix: &[c_int], exact: bool) -> u8 {
     // SAFETY: (the caller's)
-    unsafe { svPutLogicArrElemVecVal(h, s, i) }
+    unsafe { elem(h, ix, exact) }.map_or(0, |(_, e)| e[0] & 1)
 }
 
-/// Element `i` of an array of scalar bits (or bit 0 of another element).
+/// `svGetLogicArrElem`: the element of an array of scalar logic values (or bit 0 of
+/// another); x outside the array.
 ///
 /// # Safety
-/// `h` must be an open array handle of the running call.
-#[no_mangle]
-pub unsafe extern "C" fn svGetBitArrElem(h: *const c_void, i: c_int) -> u8 {
+/// As `elem`.
+unsafe fn get_logic(h: *const c_void, ix: &[c_int], exact: bool) -> u8 {
     // SAFETY: (the caller's)
-    unsafe { elem(h, i) }.map_or(0, |(_, e)| e[0] & 1)
-}
-
-/// (`svGetBitArrElem` with one index)
-///
-/// # Safety
-/// As `svGetBitArrElem`.
-#[no_mangle]
-pub unsafe extern "C" fn svGetBitArrElem1(h: *const c_void, i: c_int) -> u8 {
-    // SAFETY: (the caller's)
-    unsafe { svGetBitArrElem(h, i) }
-}
-
-/// Element `i` of an array of scalar logic values (or bit 0 of another element).
-///
-/// # Safety
-/// `h` must be an open array handle of the running call.
-#[no_mangle]
-pub unsafe extern "C" fn svGetLogicArrElem(h: *const c_void, i: c_int) -> u8 {
-    // SAFETY: (the caller's)
-    unsafe { elem(h, i) }.map_or(3, |(a, e)| match a.ty {
+    unsafe { elem(h, ix, exact) }.map_or(3, |(a, e)| match a.ty {
         CType::Logic => e[0] & 3,
         CType::LogicVec => (e[0] & 1) | ((e[4] & 1) << 1),
         _ => e[0] & 1,
     })
 }
 
-/// (`svGetLogicArrElem` with one index)
+/// `svPutBitArrElem`: set the element of an array of scalar bits.
 ///
 /// # Safety
-/// As `svGetLogicArrElem`.
-#[no_mangle]
-pub unsafe extern "C" fn svGetLogicArrElem1(h: *const c_void, i: c_int) -> u8 {
-    // SAFETY: (the caller's)
-    unsafe { svGetLogicArrElem(h, i) }
-}
-
-/// Set element `i` of an array of scalar bits.
-///
-/// # Safety
-/// `h` must be an open array handle of the running call.
-#[no_mangle]
-pub unsafe extern "C" fn svPutBitArrElem(h: *const c_void, v: u8, i: c_int) {
-    // SAFETY: (the caller's)
+/// As `elem`.
+unsafe fn put_bit(h: *const c_void, v: u8, ix: &[c_int], exact: bool) {
     let v = v as u32 & 1;
-    unsafe { svPutBitArrElemVecVal(h, &v, i) }
-}
-
-/// (`svPutBitArrElem` with one index)
-///
-/// # Safety
-/// As `svPutBitArrElem`.
-#[no_mangle]
-pub unsafe extern "C" fn svPutBitArrElem1(h: *const c_void, v: u8, i: c_int) {
     // SAFETY: (the caller's)
-    unsafe { svPutBitArrElem(h, v, i) }
+    unsafe { put_bit_vec(h, &v, ix, exact) }
 }
 
-/// Set element `i` of an array of scalar logic values.
+/// `svPutLogicArrElem`: set the element of an array of scalar logic values.
 ///
 /// # Safety
-/// `h` must be an open array handle of the running call.
-#[no_mangle]
-pub unsafe extern "C" fn svPutLogicArrElem(h: *const c_void, v: u8, i: c_int) {
+/// As `elem`.
+unsafe fn put_logic(h: *const c_void, v: u8, ix: &[c_int], exact: bool) {
     let c = SvLogicVecVal { aval: v as u32 & 1, bval: (v as u32 >> 1) & 1 };
     // SAFETY: (the caller's)
-    unsafe { svPutLogicArrElemVecVal(h, &c, i) }
+    unsafe { put_logic_vec(h, &c, ix, exact) }
 }
 
-/// (`svPutLogicArrElem` with one index)
-///
-/// # Safety
-/// As `svPutLogicArrElem`.
-#[no_mangle]
-pub unsafe extern "C" fn svPutLogicArrElem1(h: *const c_void, v: u8, i: c_int) {
-    // SAFETY: (the caller's)
-    unsafe { svPutLogicArrElem(h, v, i) }
+/// The `svdpi.h` functions of an element of an open array (H.12.4, H.12.5) for one core
+/// function: the variadic one, which reads as many indexes as the array has dimensions (up
+/// to `MAX_OPEN_DIMS`; they arrive where fixed arguments would on x86-64 System V and
+/// AArch64 other than Apple's), and those taking 1, 2 or 3 indexes, which must match them.
+macro_rules! indexed {
+    ($core:ident ($($p:ident: $t:ty),*) $(-> $r:ty)?; $var:ident, $one:ident, $two:ident, $three:ident) => {
+        #[doc = concat!("`", stringify!($var), "` (H.12): see `", stringify!($core), "`; variadic in `svdpi.h`.")]
+        ///
+        /// # Safety
+        /// The handle must be an open array handle of the running call, pointers valid for
+        /// its element.
+        #[no_mangle]
+        pub unsafe extern "C" fn $var($($p: $t,)* i1: c_int, i2: c_int, i3: c_int) $(-> $r)? {
+            // SAFETY: (the caller's)
+            unsafe { $core($($p,)* &[i1, i2, i3], false) }
+        }
+
+        #[doc = concat!("`", stringify!($var), "` with one index.")]
+        ///
+        /// # Safety
+        /// As the variadic one.
+        #[no_mangle]
+        pub unsafe extern "C" fn $one($($p: $t,)* i1: c_int) $(-> $r)? {
+            // SAFETY: (the caller's)
+            unsafe { $core($($p,)* &[i1], true) }
+        }
+
+        #[doc = concat!("`", stringify!($var), "` with two indexes.")]
+        ///
+        /// # Safety
+        /// As the variadic one.
+        #[no_mangle]
+        pub unsafe extern "C" fn $two($($p: $t,)* i1: c_int, i2: c_int) $(-> $r)? {
+            // SAFETY: (the caller's)
+            unsafe { $core($($p,)* &[i1, i2], true) }
+        }
+
+        #[doc = concat!("`", stringify!($var), "` with three indexes.")]
+        ///
+        /// # Safety
+        /// As the variadic one.
+        #[no_mangle]
+        pub unsafe extern "C" fn $three($($p: $t,)* i1: c_int, i2: c_int, i3: c_int) $(-> $r)? {
+            // SAFETY: (the caller's)
+            unsafe { $core($($p,)* &[i1, i2, i3], true) }
+        }
+    };
 }
+
+indexed!(elem_ptr(h: *const c_void) -> *mut c_void; svGetArrElemPtr, svGetArrElemPtr1, svGetArrElemPtr2, svGetArrElemPtr3);
+indexed!(get_bit_vec(d: *mut SvBitVecVal, h: *const c_void); svGetBitArrElemVecVal, svGetBitArrElem1VecVal, svGetBitArrElem2VecVal, svGetBitArrElem3VecVal);
+indexed!(get_logic_vec(d: *mut SvLogicVecVal, h: *const c_void); svGetLogicArrElemVecVal, svGetLogicArrElem1VecVal, svGetLogicArrElem2VecVal, svGetLogicArrElem3VecVal);
+indexed!(put_bit_vec(h: *const c_void, s: *const SvBitVecVal); svPutBitArrElemVecVal, svPutBitArrElem1VecVal, svPutBitArrElem2VecVal, svPutBitArrElem3VecVal);
+indexed!(put_logic_vec(h: *const c_void, s: *const SvLogicVecVal); svPutLogicArrElemVecVal, svPutLogicArrElem1VecVal, svPutLogicArrElem2VecVal, svPutLogicArrElem3VecVal);
+indexed!(get_bit(h: *const c_void) -> u8; svGetBitArrElem, svGetBitArrElem1, svGetBitArrElem2, svGetBitArrElem3);
+indexed!(get_logic(h: *const c_void) -> u8; svGetLogicArrElem, svGetLogicArrElem1, svGetLogicArrElem2, svGetLogicArrElem3);
+indexed!(put_bit(h: *const c_void, v: u8); svPutBitArrElem, svPutBitArrElem1, svPutBitArrElem2, svPutBitArrElem3);
+indexed!(put_logic(h: *const c_void, v: u8); svPutLogicArrElem, svPutLogicArrElem1, svPutLogicArrElem2, svPutLogicArrElem3);
 
 // ---- scopes (35.5.3, H.9) ----
 
@@ -1049,22 +1014,40 @@ pub fn exports() -> Vec<*const c_void> {
         svSizeOfArray as *const c_void,
         svGetArrElemPtr as *const c_void,
         svGetArrElemPtr1 as *const c_void,
+        svGetArrElemPtr2 as *const c_void,
+        svGetArrElemPtr3 as *const c_void,
         svGetBitArrElemVecVal as *const c_void,
         svGetBitArrElem1VecVal as *const c_void,
+        svGetBitArrElem2VecVal as *const c_void,
+        svGetBitArrElem3VecVal as *const c_void,
         svGetLogicArrElemVecVal as *const c_void,
         svGetLogicArrElem1VecVal as *const c_void,
+        svGetLogicArrElem2VecVal as *const c_void,
+        svGetLogicArrElem3VecVal as *const c_void,
         svPutBitArrElemVecVal as *const c_void,
         svPutBitArrElem1VecVal as *const c_void,
+        svPutBitArrElem2VecVal as *const c_void,
+        svPutBitArrElem3VecVal as *const c_void,
         svPutLogicArrElemVecVal as *const c_void,
         svPutLogicArrElem1VecVal as *const c_void,
+        svPutLogicArrElem2VecVal as *const c_void,
+        svPutLogicArrElem3VecVal as *const c_void,
         svGetBitArrElem as *const c_void,
         svGetBitArrElem1 as *const c_void,
+        svGetBitArrElem2 as *const c_void,
+        svGetBitArrElem3 as *const c_void,
         svGetLogicArrElem as *const c_void,
         svGetLogicArrElem1 as *const c_void,
+        svGetLogicArrElem2 as *const c_void,
+        svGetLogicArrElem3 as *const c_void,
         svPutBitArrElem as *const c_void,
         svPutBitArrElem1 as *const c_void,
+        svPutBitArrElem2 as *const c_void,
+        svPutBitArrElem3 as *const c_void,
         svPutLogicArrElem as *const c_void,
         svPutLogicArrElem1 as *const c_void,
+        svPutLogicArrElem2 as *const c_void,
+        svPutLogicArrElem3 as *const c_void,
         svGetScope as *const c_void,
         svSetScope as *const c_void,
         svGetNameFromScope as *const c_void,

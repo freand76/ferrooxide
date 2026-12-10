@@ -43,7 +43,8 @@ void svGetPartselLogic(svLogicVecVal *d, const svLogicVecVal *s, int i, int w);
 void svPutPartselBit(svBitVecVal *d, const svBitVecVal s, int i, int w);
 void svPutPartselLogic(svLogicVecVal *d, const svLogicVecVal s, int i, int w);
 
-/* open arrays (one unpacked dimension, [0:n-1]; dimension 0 is the packed one) */
+/* open arrays (up to 3 unpacked dimensions, dimension 0 is the packed one; a dynamic
+   array is [0:n-1]) */
 int svLeft(const svOpenArrayHandle h, int d);
 int svRight(const svOpenArrayHandle h, int d);
 int svLow(const svOpenArrayHandle h, int d);
@@ -55,22 +56,40 @@ void *svGetArrayPtr(const svOpenArrayHandle h);
 int svSizeOfArray(const svOpenArrayHandle h);
 void *svGetArrElemPtr(const svOpenArrayHandle h, int indx1, ...);
 void *svGetArrElemPtr1(const svOpenArrayHandle h, int indx1);
+void *svGetArrElemPtr2(const svOpenArrayHandle h, int indx1, int indx2);
+void *svGetArrElemPtr3(const svOpenArrayHandle h, int indx1, int indx2, int indx3);
 void svPutBitArrElemVecVal(const svOpenArrayHandle d, const svBitVecVal *s, int indx1, ...);
 void svPutBitArrElem1VecVal(const svOpenArrayHandle d, const svBitVecVal *s, int indx1);
+void svPutBitArrElem2VecVal(const svOpenArrayHandle d, const svBitVecVal *s, int indx1, int indx2);
+void svPutBitArrElem3VecVal(const svOpenArrayHandle d, const svBitVecVal *s, int indx1, int indx2, int indx3);
 void svPutLogicArrElemVecVal(const svOpenArrayHandle d, const svLogicVecVal *s, int indx1, ...);
 void svPutLogicArrElem1VecVal(const svOpenArrayHandle d, const svLogicVecVal *s, int indx1);
+void svPutLogicArrElem2VecVal(const svOpenArrayHandle d, const svLogicVecVal *s, int indx1, int indx2);
+void svPutLogicArrElem3VecVal(const svOpenArrayHandle d, const svLogicVecVal *s, int indx1, int indx2, int indx3);
 void svGetBitArrElemVecVal(svBitVecVal *d, const svOpenArrayHandle s, int indx1, ...);
 void svGetBitArrElem1VecVal(svBitVecVal *d, const svOpenArrayHandle s, int indx1);
+void svGetBitArrElem2VecVal(svBitVecVal *d, const svOpenArrayHandle s, int indx1, int indx2);
+void svGetBitArrElem3VecVal(svBitVecVal *d, const svOpenArrayHandle s, int indx1, int indx2, int indx3);
 void svGetLogicArrElemVecVal(svLogicVecVal *d, const svOpenArrayHandle s, int indx1, ...);
 void svGetLogicArrElem1VecVal(svLogicVecVal *d, const svOpenArrayHandle s, int indx1);
+void svGetLogicArrElem2VecVal(svLogicVecVal *d, const svOpenArrayHandle s, int indx1, int indx2);
+void svGetLogicArrElem3VecVal(svLogicVecVal *d, const svOpenArrayHandle s, int indx1, int indx2, int indx3);
 svBit svGetBitArrElem(const svOpenArrayHandle s, int indx1, ...);
 svBit svGetBitArrElem1(const svOpenArrayHandle s, int indx1);
+svBit svGetBitArrElem2(const svOpenArrayHandle s, int indx1, int indx2);
+svBit svGetBitArrElem3(const svOpenArrayHandle s, int indx1, int indx2, int indx3);
 svLogic svGetLogicArrElem(const svOpenArrayHandle s, int indx1, ...);
 svLogic svGetLogicArrElem1(const svOpenArrayHandle s, int indx1);
+svLogic svGetLogicArrElem2(const svOpenArrayHandle s, int indx1, int indx2);
+svLogic svGetLogicArrElem3(const svOpenArrayHandle s, int indx1, int indx2, int indx3);
 void svPutBitArrElem(const svOpenArrayHandle d, svBit value, int indx1, ...);
 void svPutBitArrElem1(const svOpenArrayHandle d, svBit value, int indx1);
+void svPutBitArrElem2(const svOpenArrayHandle d, svBit value, int indx1, int indx2);
+void svPutBitArrElem3(const svOpenArrayHandle d, svBit value, int indx1, int indx2, int indx3);
 void svPutLogicArrElem(const svOpenArrayHandle d, svLogic value, int indx1, ...);
 void svPutLogicArrElem1(const svOpenArrayHandle d, svLogic value, int indx1);
+void svPutLogicArrElem2(const svOpenArrayHandle d, svLogic value, int indx1, int indx2);
+void svPutLogicArrElem3(const svOpenArrayHandle d, svLogic value, int indx1, int indx2, int indx3);
 
 /* scopes: the instance of a context import's declaration */
 svScope svGetScope(void);

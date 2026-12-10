@@ -518,7 +518,10 @@ impl<'a> Compiler<'a> {
         // `ref` arguments that are variables or selects of one: the formal names the actual
         // while the body compiles (a reference, IEEE 1800-2017 13.5.2); the others are copied
         // in and out
-        let bound = if f.refs.is_empty() { Vec::new() } else { self.ref_bindings(f, &ports, args, &dflt, sid)? };
+        let mut bound = if f.refs.is_empty() { Vec::new() } else { self.ref_bindings(f, &ports, args, &dflt, sid)? };
+        if let Stmt::Foreign(imp) = &f.body {
+            bound.extend(self.open_bindings(imp, &ports, args, sid)?);
+        }
         let mut saved: Vec<(String, Option<Sym>)> = Vec::new();
         let mut sels = HashMap::new();
         if !f.refs.is_empty() {
@@ -779,6 +782,40 @@ impl<'a> Compiler<'a> {
             };
             if same && layout && self.sig_type(s) == self.sig_type(ps) {
                 out.push((i, pname, RefBind::Var(s)));
+            }
+        }
+        Ok(out)
+    }
+
+    /// The open array formals of import `imp` (IEEE 1800-2017 35.5.6.1) given a whole
+    /// fixed-size unpacked array variable with as many dimensions and elements of the same
+    /// width: the formal names the actual, so C sees its dimensions, bounds and storage (the
+    /// others are copied into the dynamic array formal, bounds [0:n-1]).
+    fn open_bindings(&mut self, imp: &ForeignImport, ports: &[(Dir, u32)], args: &[Expr], sid: usize) -> R<Vec<(usize, String, RefBind)>> {
+        let mut out = Vec::new();
+        for (i, a) in args.iter().enumerate() {
+            let ps = ports[i].1;
+            let pname = self.sig(ps).name.rsplit('.').next().unwrap_or_default().to_string();
+            let Some(p) = imp.ports.iter().find(|p| p.name == pname && p.open > 0) else { continue };
+            if !matches!(a.kind, ExprKind::Ident(_) | ExprKind::Hier(_)) {
+                continue;
+            }
+            let Ok(Some(Base::Sig(s))) = self.resolve_base(a, sid) else { continue };
+            let s = self.redir(s);
+            let x = self.sig(s);
+            if x.depth == 0 || x.sparse || x.kind == SigKind::Wire {
+                continue;
+            }
+            // (the leaf element of the formal's nested dynamic arrays)
+            let Type::Dyn { mut elem, .. } = self.sig_type(ps) else { continue };
+            while elem.nested != NONE {
+                elem = self.sigs.nested[elem.nested as usize].1;
+            }
+            let elem_w = if elem.class == NONE { elem.w } else { 0 };
+            let w = self.sig(s).width;
+            match self.array_dims(a, sid)? {
+                Some((_, _, dims)) if dims.len() as u32 == p.open && w == elem_w => out.push((i, pname, RefBind::Var(s))),
+                _ => {}
             }
         }
         Ok(out)

@@ -664,6 +664,8 @@ pub struct ForeignPort {
     pub ty: std::rc::Rc<DataType>,
     /// with unpacked dimensions
     pub unpacked: bool,
+    /// an open array (35.5.6.1): its number of open unpacked dimensions (`[]`), else 0
+    pub open: u32,
 }
 
 /// An item of a module (also of a generate block or package).

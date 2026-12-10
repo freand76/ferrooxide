@@ -17,6 +17,17 @@ impl<'a> Compiler<'a> {
             let (file, line) = at.rsplit_once(':').map_or((at.as_str(), 0), |(f, l)| (f, l.parse().unwrap_or(0)));
             (std::sync::Arc::new(std::ffi::CString::new(file).unwrap_or_default()), line)
         });
+        // (at the call: what an open array of several dimensions is given, `open_bindings`)
+        for p in f.ports.iter().filter(|p| p.open > 1) {
+            if let Some(Sym::Sig(s)) = self.lookup(&p.name, sid) {
+                if matches!(self.sig_type(s), Type::Dyn { .. }) {
+                    return self.err(format!(
+                        "open array argument '{}' of imported subroutine '{}' has {} unpacked dimensions: it takes a fixed-size unpacked array variable of as many, with elements of its width",
+                        p.name, f.c_name, p.open
+                    ));
+                }
+            }
+        }
         self.line = f.line;
         let what = if f.is_task { "task" } else { "function" };
         let mut args = Vec::new();
@@ -75,19 +86,25 @@ impl<'a> Compiler<'a> {
     /// Formal `p` (variable `s`, in scope `sid`) as C sees it.
     fn dpi_arg_of(&mut self, s: u32, p: &ForeignPort, sid: usize) -> R<DpiArg> {
         let mut info = self.sig(s).clone();
-        // an open array (35.5.6.1): a dynamic array variable, C gets a handle
+        // an open array (35.5.6.1): C gets a handle; the formal is a dynamic array the
+        // actual was copied into, or names the actual, a fixed-size array (`open_bindings`)
         let open = match self.sig_type(s) {
-            Type::Dyn { kind: DynKind::Darray, elem } if elem.nested == NONE && elem.class == NONE => {
+            Type::Dyn { kind: DynKind::Darray, elem } if elem.nested == NONE && elem.class == NONE && p.open <= 1 => {
                 info.width = elem.w;
+                info.signed = elem.signed;
                 true
             }
             Type::Dyn { .. } => {
-                return self.err(format!("an open array argument of an imported subroutine ('{}') has one unpacked dimension of a packed, real, string or chandle type here", p.name));
+                return self.err(format!(
+                    "an open array argument of an imported subroutine ('{}') is given a dynamic array here; it takes one with one unpacked dimension of a packed, real, string or chandle type, or a fixed-size array of as many dimensions as it has",
+                    p.name
+                ));
             }
-            _ => false,
+            _ => p.open > 0,
         };
         // a fixed-size unpacked array: a C array of its elements, the left index first
         // (H.7.5, H.11)
+        let mut bounds = Vec::new();
         let (elems, order) = if info.depth > 0 {
             if info.sparse {
                 return self.err(format!("argument '{}' of an imported subroutine is too large", p.name));
@@ -96,6 +113,23 @@ impl<'a> Compiler<'a> {
             let Some((_, _, dims)) = self.array_dims(&ident, sid)? else {
                 return self.err(format!("an unpacked array argument of an imported subroutine ('{}') is not supported", p.name));
             };
+            if open && dims.len() as u32 != p.open {
+                return self.err(format!("open array argument '{}' of an imported subroutine has {} unpacked dimensions; it is given {}", p.name, p.open, dims.len()));
+            }
+            if open && dims.len() as u32 > rt::dpi::MAX_OPEN_DIMS {
+                return self.err(format!("open array argument '{}' of an imported subroutine has more than {} unpacked dimensions", p.name, rt::dpi::MAX_OPEN_DIMS));
+            }
+            bounds = dims
+                .iter()
+                .map(|&(lo, n, desc)| {
+                    let hi = (lo + n as i64 - 1) as i32;
+                    if desc {
+                        (hi, lo as i32)
+                    } else {
+                        (lo as i32, hi)
+                    }
+                })
+                .collect();
             let mut order = vec![0u32];
             for &(_, n, desc) in &dims {
                 order = order.into_iter().flat_map(|x| (0..n).map(move |k| x * n + if desc { n - 1 - k } else { k })).collect();
@@ -156,7 +190,7 @@ impl<'a> Compiler<'a> {
         // (a struct: a pointer to one, as to an array of one element)
         let elems = if ty == CType::Struct && elems == 0 && !open { 1 } else { elems };
         // (packed vectors, structs and arrays always go by pointer, H.7.5, H.7.6)
-        Ok(DpiArg { slot: info.slot, w: info.width, signed: info.signed, ty, out, inp, elems, order, open, members, size: struct_size })
+        Ok(DpiArg { slot: info.slot, w: info.width, signed: info.signed, ty, out, inp, elems, order, open, dims: bounds, members, size: struct_size })
     }
 
     /// The members of unpacked struct `t` (its value at bit `bit`) as C lays them out from
@@ -238,7 +272,7 @@ impl<'a> Compiler<'a> {
     /// 1800-2017 35.5.4): task or function, and the C type, width, direction and array shape
     /// of the result and each argument.
     fn same_c_signature(&mut self, name: &str, is_task: bool, args: &[DpiArg], ret: Option<&DpiArg>) -> R<()> {
-        let one = |a: &DpiArg| format!("{:?}/{}/{}{}/{}/{}/{}/{}", a.ty, a.w, a.inp as u8, a.out as u8, a.signed as u8, a.elems, a.open as u8, a.size);
+        let one = |a: &DpiArg| format!("{:?}/{}/{}{}/{}/{}/{}/{}", a.ty, a.w, a.inp as u8, a.out as u8, a.signed as u8, if a.open { 0 } else { a.elems }, a.open as u8, a.size);
         let sig = format!("{}({}) -> {}", if is_task { "task" } else { "function" }, args.iter().map(one).collect::<Vec<_>>().join(", "), ret.map_or("void".into(), one));
         let here = self.loc();
         match self.subr.dpi_sigs.get(name) {
@@ -292,7 +326,7 @@ impl<'a> Compiler<'a> {
             for d in f.decls.iter() {
                 let Some(dir) = d.dir else { continue };
                 for n in &d.names {
-                    formals.push(ForeignPort { name: n.name.clone(), dir, ty: d.ty.clone(), unpacked: !n.dims.is_empty() || n.heap.is_some() });
+                    formals.push(ForeignPort { name: n.name.clone(), dir, ty: d.ty.clone(), unpacked: !n.dims.is_empty() || n.heap.is_some(), open: 0 });
                 }
             }
             let mut args = Vec::new();
@@ -304,7 +338,7 @@ impl<'a> Compiler<'a> {
             }
             let ret = match (ret, &f.ret) {
                 (Some(r), Some(ty)) => {
-                    let p = ForeignPort { name: f.name.clone(), dir: Dir::Output, ty: Rc::new(ty.clone()), unpacked: false };
+                    let p = ForeignPort { name: f.name.clone(), dir: Dir::Output, ty: Rc::new(ty.clone()), unpacked: false, open: 0 };
                     let a = self.dpi_arg_of(r, &p, fscope)?;
                     if matches!(a.ty, CType::BitVec | CType::LogicVec) {
                         return self.err(format!("the result of exported function '{}' must be void, byte, shortint, int, longint, real, shortreal, chandle, string or a scalar bit or logic", e.name));

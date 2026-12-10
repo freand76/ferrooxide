@@ -355,7 +355,8 @@ impl Sim {
     /// strings alive); an open array's from its heap array.
     fn dpi_array_in(&mut self, a: &DpiArg, texts: &mut Vec<CString>) -> (Vec<u64>, usize) {
         let (sz, ew) = (a.csize(), 2 * nw(a.w));
-        let words: Vec<u64> = if a.open {
+        let dynamic = a.open && a.dims.is_empty();
+        let words: Vec<u64> = if dynamic {
             self.harr(a.slot).to_vec()
         } else {
             self.mem[a.slot as usize..a.slot as usize + ew * a.elems as usize].to_vec()
@@ -366,7 +367,7 @@ impl Sim {
             // SAFETY: a byte view of the buffer, which outlives it
             let bytes = unsafe { std::slice::from_raw_parts_mut(b.as_mut_ptr() as *mut u8, b.len() * 8) };
             for k in 0..count {
-                let e = if a.open { k } else { Self::dpi_elem(a, k) };
+                let e = if dynamic { k } else { Self::dpi_elem(a, k) };
                 self.dpi_encode(a, &words[e * ew..(e + 1) * ew], &mut bytes[k * sz..(k + 1) * sz], texts);
             }
         }
@@ -381,7 +382,7 @@ impl Sim {
         let mut v = vec![0u64; ew];
         for k in 0..count {
             self.dpi_decode(a, &bytes[k * sz..(k + 1) * sz], &mut v);
-            if a.open {
+            if a.open && a.dims.is_empty() {
                 self.hmut(a.slot)[k * ew..(k + 1) * ew].copy_from_slice(&v);
             } else {
                 let at = a.slot as usize + Self::dpi_elem(a, k) * ew;
@@ -430,7 +431,8 @@ impl Sim {
                 _ if a.open => {
                     let (mut b, n) = self.dpi_array_in(a, &mut texts);
                     let data = b.as_mut_ptr() as *mut u8;
-                    let mut d = Box::new(dpi::OpenArray { data, size: a.csize(), n, ty: a.ty, w: a.w });
+                    let dims = if a.dims.is_empty() { vec![(0, n as i32 - 1)] } else { a.dims.clone() };
+                    let mut d = Box::new(dpi::OpenArray { data, size: a.csize(), n, ty: a.ty, w: a.w, dims });
                     let p = &mut *d as *mut dpi::OpenArray as u64;
                     (Held::Open(b, d), p)
                 }

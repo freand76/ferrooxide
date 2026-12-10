@@ -571,13 +571,23 @@ impl Lower {
         }
         // (an imported subroutine has no static state: it may be called again before it
         // returns, IEEE 1800-2017 35.5.2)
-        let proto = t::Subroutine { lifetime: Some(t::Lifetime::Automatic), body: Some((vec![], vec![])), ..d.proto.clone() };
+        let mut proto = t::Subroutine { lifetime: Some(t::Lifetime::Automatic), body: Some((vec![], vec![])), ..d.proto.clone() };
+        // (an open array of several dimensions, `int a[][]`, names the fixed-size array it is
+        // given: its variable, never used, is a dynamic array of one)
+        let mut open_dims = std::collections::HashMap::new();
+        for p in proto.ports.iter_mut().flatten() {
+            if p.dims.len() > 1 && p.dims.iter().all(|d| matches!(d, t::Dim::Unsized)) {
+                open_dims.insert(p.name.clone(), p.dims.len() as u32);
+                p.dims.truncate(1);
+            }
+        }
         let mut s = self.subroutine_in(&proto, false)?;
         let mut ports = Vec::new();
         for dc in s.decls.iter() {
             let Some(dir) = dc.dir else { continue };
             for n in &dc.names {
-                ports.push(ForeignPort { name: n.name.clone(), dir, ty: dc.ty.clone(), unpacked: !n.dims.is_empty() });
+                let open = if matches!(n.heap, Some(HeapKind::Dynamic)) { open_dims.get(&n.name).copied().unwrap_or(1) } else { 0 };
+                ports.push(ForeignPort { name: n.name.clone(), dir, ty: dc.ty.clone(), unpacked: !n.dims.is_empty(), open });
             }
         }
         // (the result's type as written: the subroutine's is a vector for a chandle)
@@ -586,7 +596,7 @@ impl Lower {
             (_, Some(r)) => Some(std::rc::Rc::new(r.clone())),
             _ => None,
         };
-        let ret = ret.map(|ty| ForeignPort { name: s.name.clone(), dir: Dir::Output, ty, unpacked: false });
+        let ret = ret.map(|ty| ForeignPort { name: s.name.clone(), dir: Dir::Output, ty, unpacked: false, open: 0 });
         // (an open array output has the actual's size, 35.5.6.1: the actual goes in too)
         for dc in s.decls.iter_mut() {
             if dc.dir == Some(Dir::Output) && dc.names.iter().any(|n| n.heap.is_some()) {
