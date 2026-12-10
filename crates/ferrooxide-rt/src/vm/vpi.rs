@@ -321,6 +321,11 @@ impl Sim {
         self.str_at(slot).to_vec()
     }
 
+    /// The handle of string `b` (for a string variable's value).
+    pub(crate) fn vpi_intern(&mut self, b: &[u8]) -> u64 {
+        self.intern(b)
+    }
+
     /// Change `sig` (element `elem` of an array) to the value with planes `planes`: deposit,
     /// force or release (a whole signal only).
     pub(crate) fn vpi_write(&mut self, sig: u32, elem: Option<u32>, planes: &[u64], how: VpiPut) -> Result<(), String> {

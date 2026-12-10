@@ -1896,12 +1896,21 @@ pub unsafe extern "C" fn vpi_put_value(h: *const c_void, v: *const VpiValue, t: 
         error("vpi_put_value: an array has no value");
         return std::ptr::null_mut();
     }
-    if string && how != VpiPut::Release {
-        error("vpi_put_value: writing a string variable is not supported");
-        return std::ptr::null_mut();
-    }
     let planes = if how == VpiPut::Release {
         Vec::new()
+    } else if string {
+        // (a string variable: the handle of the text, vpiStringVal only)
+        // SAFETY: (the caller's)
+        let Some(v) = (unsafe { v.as_ref() }) else { return std::ptr::null_mut() };
+        // SAFETY: (the caller's) a string value holds a NUL-terminated string or null
+        let text = (v.format == STRING).then_some(unsafe { v.value.str }).filter(|p| !p.is_null());
+        let Some(text) = text else {
+            error("vpi_put_value: a string variable takes vpiStringVal");
+            return std::ptr::null_mut();
+        };
+        // SAFETY: (as above)
+        let b = unsafe { CStr::from_ptr(text) }.to_bytes().to_vec();
+        vec![s.vpi_intern(&b), 0]
     } else {
         // SAFETY: (the caller's)
         let Some(v) = (unsafe { v.as_ref() }) else { return std::ptr::null_mut() };

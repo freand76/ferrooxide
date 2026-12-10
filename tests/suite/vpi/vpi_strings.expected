@@ -1,0 +1,7 @@
+top.sin: vpiStringVar = ''
+top.sv: vpiStringVar = 'TESTING_VAR'
+top.sc: vpiStringVar = 'TESTING_CONST'
+error: vpi_put_value: a string variable takes vpiStringVal
+1: sin is 'bytes'
+sin='bytes' sv='MODIFIED' sc='MODIFIED'
+sv='LATER'
