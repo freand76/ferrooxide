@@ -1,0 +1,35 @@
+VCD info: dumpfile o.vcd opened for output.
+$timescale
+	1ns
+$end
+$scope module t $end
+$var reg 1 ! y $end
+$scope module u $end
+$var reg 1 " a $end
+$var reg 1 # s $end
+$upscope $end
+$scope module v $end
+$var reg 1 $ a $end
+$var reg 1 % s $end
+$scope module u2 $end
+$var reg 1 $ b $end
+$var reg 1 & deep $end
+$upscope $end
+$upscope $end
+$upscope $end
+$enddefinitions $end
+$comment Show the parameter values. $end
+$dumpall
+$end
+#0
+$dumpvars
+0"
+1!
+0$
+x#
+x%
+x&
+$end
+#1
+1"
+dumpvars_args.v:34: $finish called at 2 (1ns)

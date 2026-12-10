@@ -482,6 +482,8 @@ pub struct Sim {
     cur_proc: u32,
     /// the VCD file name (`$dumpfile`)
     vcd_path: String,
+    /// what `$dumpvars` named so far (None: not called; empty: everything)
+    dump_items: Option<Vec<DumpItem>>,
     /// the VCD writer once `$dumpvars` ran
     vcd: Option<Vcd>,
     /// VCD dumping is on (`$dumpon` / `$dumpoff`)
@@ -819,6 +821,7 @@ impl Sim {
             rngs,
             cur_proc: 0,
             vcd_path: "dump.vcd".into(),
+            dump_items: None,
             vcd: None,
             dumping: false,
             track: false,

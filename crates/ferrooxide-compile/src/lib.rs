@@ -1326,6 +1326,34 @@ impl<'a> Compiler<'a> {
         Some(out)
     }
 
+    /// What argument `e` of `$dumpvars` names, seen from scope `sid`: a scope (dumped
+    /// `levels` deep) or a variable, by the full name the VCD gives it.
+    pub(crate) fn dump_item(&mut self, e: &Expr, levels: u32, sid: usize) -> R<rt::DumpItem> {
+        let parts: Vec<String> = match &e.kind {
+            ExprKind::Ident(n) => vec![n.clone()],
+            ExprKind::Hier(p) => p.clone(),
+            _ => return self.err("$dumpvars: an argument after the levels names a scope or a variable"),
+        };
+        if let Some(t) = self.hier_scope(&parts, sid) {
+            return Ok(rt::DumpItem::Scope { name: self.scopes[t].name.clone(), levels });
+        }
+        if let Some(crate::expr::Base::Sig(s)) = self.resolve_base(e, sid)? {
+            let s = self.canon(s);
+            let last = format!(".{}", parts[parts.len() - 1]);
+            // (the scope written before the name, where there is one)
+            let within = match parts.len() {
+                1 => None,
+                k => self.hier_scope(&parts[..k - 1], sid).map(|t| format!("{}.", self.scopes[t].name)),
+            };
+            let names: Vec<&String> = self.prog.names.iter().filter(|(n, x)| self.canon(*x) == s && n.ends_with(&last)).map(|(n, _)| n).collect();
+            let pick = names.iter().find(|n| within.as_ref().is_none_or(|w| n.starts_with(w.as_str()))).or(names.first());
+            if let Some(n) = pick {
+                return Ok(rt::DumpItem::Var((*n).clone()));
+            }
+        }
+        self.err(format!("$dumpvars: '{}' is not a scope or a variable", parts.join(".")))
+    }
+
     /// The scope a hierarchical path names, searched from `sid` upwards.
     pub(crate) fn hier_scope(&self, parts: &[String], sid: usize) -> Option<usize> {
         if parts.is_empty() {

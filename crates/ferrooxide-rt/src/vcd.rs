@@ -81,7 +81,8 @@ impl Vcd {
         let mut sig_code: Vec<Option<String>> = vec![None; prog.signals.len()];
         for (name, sig) in &prog.names {
             let info = &prog.signals[*sig as usize];
-            if info.depth > 0 || !keep(name) {
+            // (a string has no VCD type, IEEE 1800-2017 21.7.2)
+            if info.depth > 0 || info.string || !keep(name) {
                 continue;
             }
             let code = match &sig_code[*sig as usize] {

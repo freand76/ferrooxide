@@ -74,7 +74,7 @@ wait machinery must not assume static targets (A3).
    ~15x faster than that again (`dit_test` 2.7 s) but builds 16-40 s before running;
    `notify` (biggest), timing wheel for `Sim::future`, wide ops leaving the JIT, inline multi-driver
    resolution, A3 instance checks. Cycles vary ±4% with layout: compare instructions too.
-7. **Outputs / Verilog-2005 rest**: FST, VCD of arrays, `$dumpvars` arguments, VPI (A4:
+7. **Outputs / Verilog-2005 rest**: FST, VCD of arrays, VPI (A4:
    handle tree, put via force-mask path, callbacks as dynamic waiters, region hooks),
    configurations/libraries, timing checks, SDF.
 8. **Maintenance** (when the code around them changes):
@@ -250,8 +250,10 @@ Verilog / scheduling:
 - Strengths on nets (`%v`, `trireg`), `$countdrivers`, specify paths on inouts and
   conditional paths, timing checks, SDF, force on array elements.
 - `` `line `` only sets `__LINE__`/`__FILE__`.
-- `$dumpvars` scope/level, `$dumplimit`, `$dumpports`, FST, VCD of arrays (VCD not
-  byte-identical to other tools).
+- `$dumplimit`, `$dumpports`, FST, VCD of arrays (VCD not byte-identical to other
+  tools); `$dumpvars` adds what further calls name only in the time step of its first
+  call; variables of subroutines (inlined per call site) appear as variables of the
+  calling scope, once per call site, and not as `$scope task`/`function`.
 - Multi-dim whole-array assignments; array ports of another shape connected to anything
   but a (sub)array of the same element count, inout array ports of another shape, of
   real/string elements; timing control in a whole-array assignment; methods of elements

@@ -2334,7 +2334,19 @@ impl<'a> Compiler<'a> {
                 }
             }
             "$dumpvars" => {
-                self.emit(sys(SysTask::DumpVars));
+                // (IEEE 1800-2017 21.7.1.2: levels, then scopes or variables)
+                let levels = match args.first() {
+                    Some(Some(e)) if args.len() > 1 => match self.const_int(e, sid)? {
+                        n if n >= 0 => n as u32,
+                        _ => return self.err("$dumpvars: the number of levels is negative"),
+                    },
+                    _ => 0,
+                };
+                let mut items = Vec::new();
+                for a in args.iter().skip(1).flatten() {
+                    items.push(self.dump_item(a, levels, sid)?);
+                }
+                self.emit(sys(SysTask::DumpVars(items)));
             }
             "$dumpon" => {
                 self.emit(sys(SysTask::DumpOn(true)));

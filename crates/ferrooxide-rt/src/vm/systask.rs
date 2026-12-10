@@ -117,11 +117,22 @@ impl Sim {
                 return true;
             }
             SysTask::DumpFile(f) => self.vcd_path = f.clone(),
-            SysTask::DumpVars => {
-                // (a trace started from the command line takes precedence)
-                if self.vcd.is_none() {
+            SysTask::DumpVars(items) => {
+                // (a trace started from the command line takes precedence; further calls
+                // in the time step of the first add what they name, later ones nothing)
+                let more = self.vcd.is_some() && self.dump_pending && self.dump_items.as_ref().is_some_and(|v| !v.is_empty());
+                if self.vcd.is_none() || more {
+                    let first = self.vcd.is_none();
+                    let all = self.dump_items.get_or_insert_with(Vec::new);
+                    if items.is_empty() {
+                        all.clear();
+                    } else {
+                        all.extend(items.iter().cloned());
+                    }
+                    let keep = all.clone();
                     let path = self.vcd_path.clone();
-                    if self.trace_start(&path, &|_| true).is_ok() {
+                    let ok = self.trace_start(&path, &|n| keep.is_empty() || keep.iter().any(|i| i.covers(n))).is_ok();
+                    if ok && first {
                         let _ = writeln!(self.out, "VCD info: dumpfile {path} opened for output.");
                         for p in &self.prog.packages {
                             let _ = writeln!(self.out, "VCD warning: $dumpvars: Package ({p}::) is not dumpable with VCD.");

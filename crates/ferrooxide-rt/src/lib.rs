@@ -921,6 +921,34 @@ pub enum FileName {
     },
 }
 
+/// What one argument of `$dumpvars` names (IEEE 1800-2017 21.7.1.2): a scope with the
+/// levels below it to dump, or a variable.
+#[derive(Clone, Debug)]
+pub enum DumpItem {
+    /// a scope: its variables, and those of the scopes `levels - 1` deep below it
+    Scope {
+        /// the scope's full name
+        name: String,
+        /// how many levels of scopes, from this one down (0: all of them)
+        levels: u32,
+    },
+    /// a variable by full name
+    Var(String),
+}
+
+impl DumpItem {
+    /// Whether the variable of full name `n` is dumped for this item.
+    pub fn covers(&self, n: &str) -> bool {
+        match self {
+            DumpItem::Var(v) => n == v,
+            DumpItem::Scope { name, levels } => {
+                let Some(rest) = n.strip_prefix(name.as_str()).and_then(|r| r.strip_prefix('.')) else { return false };
+                *levels == 0 || (rest.matches('.').count() as u32) < *levels
+            }
+        }
+    }
+}
+
 /// A system task (`Instr::Sys`).
 #[derive(Clone, Debug)]
 pub enum SysTask {
@@ -979,8 +1007,9 @@ pub enum SysTask {
     },
     /// `$dumpfile`: the VCD file name
     DumpFile(String),
-    /// `$dumpvars`: start dumping (at the end of the time step)
-    DumpVars,
+    /// `$dumpvars`: start dumping (at the end of the time step) what the arguments name;
+    /// no arguments: everything
+    DumpVars(Vec<DumpItem>),
     /// `$dumpon` (true) / `$dumpoff` (false)
     DumpOn(bool),
     /// $dumpall: a block with every traced value
