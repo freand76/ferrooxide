@@ -180,6 +180,21 @@ pub struct ProcDef {
     pub fused: bool,
 }
 
+/// A port of an instance, for VPI.
+#[derive(Clone, Debug)]
+pub struct PortInfo {
+    /// the instance's hierarchical path
+    pub scope: String,
+    /// the port's name
+    pub name: String,
+    /// its position (from 0)
+    pub index: u32,
+    /// vpiInput (1), vpiOutput (2), vpiInout (3), or 0 when not known
+    pub dir: u8,
+    /// the signal inside the instance (None: an interface or other port without one)
+    pub sig: Option<u32>,
+}
+
 /// A parameter's value, for VPI.
 #[derive(Clone, Debug)]
 pub struct ParamInfo {
@@ -220,6 +235,8 @@ pub struct Program {
     pub vpi_scopes: std::collections::HashMap<String, bool>,
     /// the packages (among `cells`)
     pub vpi_packages: std::collections::HashSet<String>,
+    /// the ports of the instances, in order (VPI)
+    pub vpi_ports: Vec<PortInfo>,
     /// the functions exported to foreign code (`export "DPI-C"`), each instance
     pub dpi_exports: Vec<dpi::DpiExport>,
     /// the order in which the processes start at time 0 (empty: by index)

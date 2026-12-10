@@ -1,0 +1,10 @@
+top.a (ansi):
+  0 vpiPort x dir 1 size 4 = 6; inside top.a.x (vpiNet); in top.a
+  1 vpiPort y dir 2 size 8 = 66; inside top.a.y (vpiReg); in top.a
+  2 vpiPort z dir 3 size 1 = z; inside top.a.z (vpiNet); in top.a
+top.b (old):
+  0 vpiPort p dir 1 size 1 = 1; inside top.b.p (vpiNet); in top.b
+  1 vpiPort q dir 2 size 3 = 7; inside top.b.q (vpiNet); in top.b
+top.a.inner (leaf):
+  0 vpiPort i dir 1 size 2 = 2; inside top.a.inner.i (vpiNet); in top.a.inner
+  1 vpiPort o dir 2 size 1 = 1; inside top.a.inner.o (vpiNet); in top.a.inner

@@ -92,12 +92,13 @@ wait machinery must not assume static targets (A3).
    cbEndOfCompile, cbStart/EndOfSimulation; delayed puts (inertial ones replace the
    object's pending inertial put); int/byte/shortint/longint/bit/time variable types;
    parameters (`Program::params`: by name, `pkg::name`, iterated, vpiLocalParam,
-   vpiConstType), generate blocks, named blocks and packages as scopes, part selects; reasons for events that do not happen here
+   vpiConstType), generate blocks, named blocks and packages as scopes, part selects;
+   ports (`Program::vpi_ports`: in order, direction, index, value, vpiLowConn); reasons for events that do not happen here
    are accepted and never called. UVM's C code works with its VPI-only backend
    (`-DVERILATOR` for `uvm_dpi.cc`): HDL backdoor read, deposit and part selects, command
    line, regular expressions (that backend refuses force and release). Left (A4):
    arguments of system tasks as expressions (vpiOperation without operands),
-   their values only during the call, ports, generate scope arrays (vpiGenScopeArray),
+   their values only during the call, vpiHighConn of ports, generate scope arrays (vpiGenScopeArray),
    array parameters, enum/struct/chandle variable types (vpiReg, chandle vpiLongIntVar),
    vpiReturnEvent and cancelling events, exports
    called from callbacks, cbForce/cbRelease/cbStmt, the changed element's index.

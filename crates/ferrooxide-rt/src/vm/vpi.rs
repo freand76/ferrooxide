@@ -220,6 +220,16 @@ impl Sim {
         self.prog.names.iter().find(|(n, _)| n == name).map(|x| x.1)
     }
 
+    /// Port `k`.
+    pub(crate) fn vpi_port(&self, k: u32) -> &crate::PortInfo {
+        &self.prog.vpi_ports[k as usize]
+    }
+
+    /// The ports of instance `scope`, in order.
+    pub(crate) fn vpi_ports_of(&self, scope: &str) -> Vec<u32> {
+        (0..self.prog.vpi_ports.len() as u32).filter(|&k| self.prog.vpi_ports[k as usize].scope == scope).collect()
+    }
+
     /// Parameter `k`.
     pub(crate) fn vpi_param(&self, k: u32) -> &crate::ParamInfo {
         &self.prog.params[k as usize]

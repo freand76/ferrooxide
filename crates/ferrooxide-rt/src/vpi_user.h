@@ -63,6 +63,8 @@ typedef PLI_UINT32 *vpiHandle;
 #define vpiScope 84
 #define vpiSysTfCall 85
 #define vpiArgument 89
+#define vpiLowConn 104
+#define vpiHighConn 103
 #define vpiInternalScope 92
 #define vpiVariables 100
 
@@ -74,6 +76,8 @@ typedef PLI_UINT32 *vpiHandle;
 #define vpiSize 4
 #define vpiFile 5
 #define vpiLineNo 6
+#define vpiDirection 20
+#define vpiPortIndex 29
 #define vpiConstType 40
 #define vpiLocalParam 70
 #define vpiDecConst 1
@@ -263,6 +267,13 @@ typedef struct t_cb_data {
   PLI_INT32 index;
   PLI_BYTE8 *user_data;
 } s_cb_data, *p_cb_data;
+
+/* vpiDirection */
+#define vpiInput 1
+#define vpiOutput 2
+#define vpiInout 3
+#define vpiMixedIO 4
+#define vpiNoDirection 5
 
 /* vpi_register_systf */
 #define vpiSysTask 1

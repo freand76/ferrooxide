@@ -127,6 +127,14 @@ const VPI_INT_VAR: c_int = 612;
 const VPI_BYTE_VAR: c_int = 614;
 /// `vpiBitVar`
 const VPI_BIT_VAR: c_int = 620;
+/// `vpiPort`
+const VPI_PORT: c_int = 44;
+/// `vpiDirection`
+const VPI_DIRECTION: c_int = 20;
+/// `vpiPortIndex`
+const VPI_PORT_INDEX: c_int = 29;
+/// `vpiLowConn`
+const VPI_LOW_CONN: c_int = 104;
 /// `vpiPackage`
 const VPI_PACKAGE: c_int = 600;
 /// `vpiNamedBegin`
@@ -355,6 +363,8 @@ enum Obj {
     Systf(u32),
     /// a parameter (`Program::params`)
     Param(u32),
+    /// a port (`Program::vpi_ports`)
+    Port(u32),
     /// a registered callback (its key in `CBS`)
     Cb(u32),
 }
@@ -911,6 +921,13 @@ pub unsafe extern "C" fn vpi_handle(ty: c_int, h: *const c_void) -> *mut c_void 
     let name = match o {
         Obj::Scope(n) | Obj::Sig { name: n, .. } | Obj::Word { name: n, .. } | Obj::Bit { name: n, .. } => n.clone(),
         Obj::Param(k) => s.vpi_param(*k).name.clone(),
+        Obj::Port(k) => {
+            let p = s.vpi_port(*k);
+            if ty == VPI_LOW_CONN {
+                return p.sig.map_or(std::ptr::null_mut(), |sig| handle(Obj::Sig { sig, name: format!("{}.{}", p.scope, p.name) }));
+            }
+            format!("{}.{}", p.scope, p.name)
+        }
         _ => return std::ptr::null_mut(),
     };
     match (ty, &*o) {
@@ -1024,6 +1041,12 @@ pub unsafe extern "C" fn vpi_iterate(ty: c_int, h: *const c_void) -> *mut c_void
                 }
             }
         }
+        VPI_PORT => {
+            let Some(sc) = scope else { return std::ptr::null_mut() };
+            for k in s.vpi_ports_of(&sc) {
+                items.push_back(handle(Obj::Port(k)) as *mut Obj);
+            }
+        }
         VPI_PARAMETER => {
             let Some(sc) = scope else { return std::ptr::null_mut() };
             for k in s.vpi_params_in(&sc) {
@@ -1085,6 +1108,21 @@ pub unsafe extern "C" fn vpi_get(prop: c_int, h: *const c_void) -> c_int {
         Obj::Iter(_) => return if prop == VPI_TYPE { VPI_ITERATOR } else { VPI_UNDEFINED },
         Obj::Cb(_) => return if prop == VPI_TYPE { VPI_CALLBACK } else { VPI_UNDEFINED },
         Obj::Systf(_) => return if prop == VPI_TYPE { VPI_USER_SYSTF } else { VPI_UNDEFINED },
+        Obj::Port(k) => {
+            let p = s.vpi_port(*k);
+            let (dir, index, sig) = (p.dir, p.index, p.sig);
+            return match prop {
+                VPI_TYPE => VPI_PORT,
+                VPI_DIRECTION if dir != 0 => dir as c_int,
+                VPI_PORT_INDEX => index as c_int,
+                VPI_SIZE | VPI_SIGNED | VPI_SCALAR | VPI_VECTOR => match sig {
+                    // SAFETY: an object handle made here
+                    Some(sig) => unsafe { vpi_get(prop, &Obj::Sig { sig, name: String::new() } as *const Obj as *const c_void) },
+                    None => VPI_UNDEFINED,
+                },
+                _ => VPI_UNDEFINED,
+            };
+        }
         Obj::Param(k) => {
             let p = s.vpi_param(*k);
             return match prop {
@@ -1197,6 +1235,10 @@ pub unsafe extern "C" fn vpi_get_str(prop: c_int, h: *const c_void) -> *mut c_ch
                 _ => std::ptr::null_mut(),
             };
         }
+        Obj::Port(k) => {
+            let p = s.vpi_port(*k);
+            format!("{}.{}", p.scope, p.name)
+        }
         Obj::Param(k) => {
             // (a package's: `p::name`)
             let n = s.vpi_param(*k).name.clone();
@@ -1247,6 +1289,7 @@ pub unsafe extern "C" fn vpi_get_str(prop: c_int, h: *const c_void) -> *mut c_ch
                 VPI_REG_ARRAY => "vpiRegArray",
                 VPI_ITERATOR => "vpiIterator",
                 VPI_PARAMETER => "vpiParameter",
+                VPI_PORT => "vpiPort",
                 VPI_GEN_SCOPE => "vpiGenScope",
                 VPI_PACKAGE => "vpiPackage",
                 VPI_PART_SELECT => "vpiPartSelect",
@@ -1267,6 +1310,11 @@ fn read(s: &mut Sim, o: &Obj) -> Option<(Vec<u64>, u32, bool, bool, bool)> {
         Obj::Param(k) => {
             let p = s.vpi_param(k);
             return Some((p.planes.clone(), p.width, p.signed, p.real, p.string));
+        }
+        Obj::Port(k) => {
+            let sig = s.vpi_port(k).sig?;
+            let name = s.vpi_info(sig).name.clone();
+            return read(s, &Obj::Sig { sig, name });
         }
         Obj::Arg(c, k) => {
             // SAFETY: a call in the program's code

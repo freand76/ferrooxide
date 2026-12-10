@@ -85,6 +85,33 @@ impl<'a> Compiler<'a> {
         self.prog.start_order = order;
     }
 
+    /// The ports of instance `path` (scope `sid`) of `m`, for VPI.
+    fn record_ports(&mut self, m: &Module, path: &str, sid: usize) {
+        let mut dirs: HashMap<&str, Dir> = HashMap::new();
+        for it in &m.items {
+            if let Item::Decl(d) = it {
+                if let Some(dir) = d.dir {
+                    for dl in &d.names {
+                        dirs.insert(dl.name.as_str(), dir);
+                    }
+                }
+            }
+        }
+        for (k, pn) in m.ports.iter().enumerate() {
+            let sig = match self.scopes[sid].syms.get(pn) {
+                Some(Sym::Sig(s)) => Some(*s),
+                _ => None,
+            };
+            let dir = match dirs.get(pn.as_str()) {
+                Some(Dir::Input) => 1,
+                Some(Dir::Output) => 2,
+                Some(Dir::Inout) => 3,
+                None => 0,
+            };
+            self.prog.vpi_ports.push(rt::PortInfo { scope: path.to_string(), name: pn.clone(), index: k as u32, dir, sig });
+        }
+    }
+
     /// Elaborate an instance of module `m` named `name` under scope `parent`.
     pub(crate) fn instantiate(
         &mut self,
@@ -280,6 +307,7 @@ impl<'a> Compiler<'a> {
         }
         self.elab_items(&m.items, sid, true, &port_conns, parent_scope)?;
         self.check_wild_uses(m, sid)?;
+        self.record_ports(m, &path, sid);
         // nested modules without ports that are not instantiated explicitly: one instance
         // each, named after the module (IEEE 1800-2017 23.4)
         for n in &m.nested {
