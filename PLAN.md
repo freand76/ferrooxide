@@ -36,8 +36,10 @@ wait machinery must not assume static targets (A3).
    step is retried until none is missing; same-tick reads of assigned locals substituted
    at build time, `subst_edge`; `first_match` regions with tokens in the frame; strong
    sequences fail in a `final` process at the end; procedural attempts queued with their
-   captured automatic variables). Left: the items under "Unsupported (known)"; merging
-   identical attempts (unbounded `always` starts one per tick that never ends).
+   captured automatic variables; an assertion whose attempts are all decided at their
+   first tick, `AssertDef::instant`, is evaluated from the leaves without attempts). Left:
+   the items under "Unsupported (known)"; merging identical attempts (unbounded `always`
+   starts one per tick that never ends; none in Ibex, whose attempts end within a tick).
 2. **Known bugs**: none listed. (The check of uncalled subroutines stops quietly past
    `CHECK_BUDGET` instructions per subroutine, so an error deep in a huge uncalled body
    may go unreported.)
@@ -68,11 +70,12 @@ wait machinery must not assume static targets (A3).
    CXXRTL; fixed locally in `/projects/surfer`); MCP over HTTP and history queries; CDSP
    arrays, port directions, diagnostics; interactive watch/conditional breakpoints.
 6. **Performance** (only an instructions check after runtime changes for now): Ibex
-   (`tests/ibex.sh --stats`) runs ~19k clock cycles/s (RV32IMC, ~300 activations a cycle)
-   and ~4k with `SecureIbex` (lockstep, ~1300 activations a cycle; `dit_test` 183 s).
-   Concurrent assertions take most of it: with `-DVERILATOR` (assertions compiled out)
-   `dit_test` simulates in 42 s, `hello_test` in 0.12 s instead of 0.8 s; assertion
-   attempts per tick are the first target. Verilator (5.055, same source and wrapper) is
+   (`tests/ibex.sh --stats`) runs ~35k clock cycles/s (RV32IMC, ~300 activations a cycle)
+   and ~7k with `SecureIbex` (lockstep, ~1300 activations a cycle; `dit_test` 108 s).
+   Concurrent assertions still take most of it: with `-DVERILATOR` (assertions compiled
+   out) `dit_test` simulates in 42 s, `hello_test` in 0.12 s instead of 0.39 s (0.8 s
+   before instant assertions); what is left is their processes (one activation per
+   assertion and tick), leaf evaluation and sampling. Verilator (5.055, same source and wrapper) is
    ~15x faster than that again (`dit_test` 2.7 s) but builds 16-40 s before running;
    `notify` (biggest), timing wheel for `Sim::future`, wide ops leaving the JIT, inline multi-driver
    resolution, A3 instance checks. Cycles vary ±4% with layout: compare instructions too.

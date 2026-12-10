@@ -173,6 +173,16 @@ pub struct AssertDef {
     /// the outcomes are kept, with their attempts' frames, for the action blocks
     /// (`AssertState::next_outcome`)
     pub outcomes: bool,
+    /// every attempt is decided at the tick it starts (`make_instant`): its outcome comes
+    /// from the leaves alone (`instant_outcome`), no attempt runs on
+    pub instant: bool,
+    /// an instant assertion's sequences: per automaton, its matches at the first tick as the
+    /// range of `firsts` holding them, each a range of `lits` (one conjunction a match)
+    pub matches: Vec<(u32, u32)>,
+    /// see `matches`
+    pub firsts: Vec<(u32, u32)>,
+    /// see `matches`
+    pub lits: Vec<Lit>,
 }
 
 impl AssertDef {
@@ -184,6 +194,99 @@ impl AssertDef {
     /// The number of words of a frame that evaluations depend on (the local variables).
     pub fn local_words(&self) -> usize {
         self.locals.last().map_or(0, |p| (p.off + p.words) as usize)
+    }
+
+    /// Mark the assertion `instant` if every attempt is decided at the tick it starts, with
+    /// the tables of its sequences' matches (`matches`).
+    pub fn make_instant(&mut self) {
+        self.instant = self.is_instant();
+        if !self.instant {
+            return;
+        }
+        for a in &self.nfas {
+            let from = self.firsts.len() as u32;
+            for &s in &a.start {
+                for e in a.trans[s as usize].iter().filter(|e| a.accept[e.to as usize]) {
+                    self.firsts.push((self.lits.len() as u32, (self.lits.len() + e.cond.len()) as u32));
+                    self.lits.extend_from_slice(&e.cond);
+                }
+            }
+            self.matches.push((from, self.firsts.len() as u32));
+        }
+    }
+
+    /// Every attempt is decided at the tick it starts: no local variables, match items or
+    /// `first_match` regions; each sequence (an antecedent's of `|->`, not `|=>`) matches or
+    /// fails at its first tick.
+    fn is_instant(&self) -> bool {
+        if !self.locals.is_empty() || self.regions > 0 || !self.calls.is_empty() || self.queued || self.all_matches || self.outcomes {
+            return false;
+        }
+        let one_tick = |n: u32| {
+            let a = &self.nfas[n as usize];
+            a.start.iter().all(|&s| a.trans[s as usize].iter().all(|e| e.acts.is_empty() && a.trans[e.to as usize].is_empty()))
+        };
+        self.props.iter().all(|p| match p {
+            PropDef::Seq { nfa, .. } => one_tick(*nfa),
+            PropDef::Implies { ante, next, .. } => !next && one_tick(*ante),
+            PropDef::Init(acts, _) => acts.is_empty(),
+            PropDef::Not(_) | PropDef::And(..) | PropDef::Or(..) | PropDef::If(..) | PropDef::Abort { .. } => true,
+        })
+    }
+
+    /// The outcome of an attempt of an instant assertion (`make_instant`) at its tick, where
+    /// `leaf` tells which leaves are true: as `Inst::step` would decide it.
+    pub fn instant_outcome(&self, leaf: &dyn Fn(u32) -> bool) -> Outcome {
+        self.instant_prop(self.props.len() as u32 - 1, leaf)
+    }
+
+    /// `instant_outcome` of property `p`.
+    fn instant_prop(&self, p: u32, leaf: &dyn Fn(u32) -> bool) -> Outcome {
+        let matched = |n: u32| {
+            let (a, b) = self.matches[n as usize];
+            self.firsts[a as usize..b as usize].iter().any(|&(x, y)| self.lits[x as usize..y as usize].iter().all(|&(l, pos)| leaf(l) == pos))
+        };
+        match self.props[p as usize] {
+            PropDef::Seq { nfa, .. } => {
+                if matched(nfa) {
+                    Outcome::Pass { vacuous: false }
+                } else {
+                    Outcome::Fail
+                }
+            }
+            PropDef::Not(a) => negate(self.instant_prop(a, leaf)),
+            PropDef::And(a, b) => and_of(Some(self.instant_prop(a, leaf)), Some(self.instant_prop(b, leaf))).unwrap(),
+            PropDef::Or(a, b) => or_of(Some(self.instant_prop(a, leaf)), Some(self.instant_prop(b, leaf))).unwrap(),
+            // (the consequent of a match: its outcome; no match: a vacuous success)
+            PropDef::Implies { ante, cons, .. } => {
+                if matched(ante) {
+                    self.instant_prop(cons, leaf)
+                } else {
+                    Outcome::Pass { vacuous: true }
+                }
+            }
+            PropDef::If(c, a, b) => match if leaf(c) { Some(a) } else { b } {
+                Some(q) => self.instant_prop(q, leaf),
+                None => Outcome::Pass { vacuous: true },
+            },
+            PropDef::Init(_, q) => self.instant_prop(q, leaf),
+            PropDef::Abort { cond, accept, p, .. } => {
+                if leaf(cond) {
+                    Inst::aborted(accept)
+                } else {
+                    self.instant_prop(p, leaf)
+                }
+            }
+        }
+    }
+
+    /// The numbers of passes and of failures outcome `o` of an attempt counts for.
+    pub fn tally(&self, o: Outcome) -> (u32, u32) {
+        match o {
+            Outcome::Pass { vacuous } if !(vacuous && self.cover) => (1, 0),
+            Outcome::Fail if !self.cover => (0, 1),
+            _ => (0, 0),
+        }
     }
 }
 
@@ -824,16 +927,13 @@ impl AssertState {
 
     /// Count outcome `o` of an attempt (and keep it with its frame, with captured values).
     fn count(def: &AssertDef, o: Outcome, pass: &mut u32, fail: &mut u32, outs: Option<(&mut Vec<(bool, Frame)>, &Frame)>) {
-        let ok = match o {
-            Outcome::Pass { vacuous } if !(vacuous && def.cover) => true,
-            Outcome::Fail if !def.cover => false,
-            _ => return,
-        };
-        if ok {
-            *pass += 1;
-        } else {
-            *fail += 1;
+        let (p, x) = def.tally(o);
+        if p + x == 0 {
+            return;
         }
+        *pass += p;
+        *fail += x;
+        let ok = p > 0;
         if let Some((v, f)) = outs {
             v.push((ok, f.clone()));
         }

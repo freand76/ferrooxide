@@ -1514,12 +1514,17 @@ impl Sim {
         if def.queued {
             return self.asserts[id as usize].take_queue();
         }
-        let m = &self.mem;
-        if start == NONE || (m[start as usize] & 1 == 1 && m[start as usize + 1] & 1 == 0) {
+        if self.assert_starts(start) {
             vec![def.init_frame.clone()]
         } else {
             Vec::new()
         }
+    }
+
+    /// An attempt starts at this tick: there is no condition (`start` NONE) or it is 1.
+    fn assert_starts(&self, start: u32) -> bool {
+        let m = &self.mem;
+        start == NONE || (m[start as usize] & 1 == 1 && m[start as usize + 1] & 1 == 0)
     }
 
     /// The evaluation of a frame of assertion `id`: the `n` leaf bits at `leaves` (true:
@@ -1553,6 +1558,22 @@ impl Sim {
     /// A concurrent assertion operation (`Instr::Assert`); true if the process suspends.
     pub(super) fn exec_assert(&mut self, p: u32, op: AssertOp, pc: usize) -> bool {
         match op {
+            AssertOp::Tick { id, leaves, n, start } if self.prog.asserts[id as usize].instant => {
+                // (decided at the tick: from the leaves, without attempts)
+                let r = if self.assert_starts(start) {
+                    let (m, at, words) = (&self.mem, leaves as usize, nw(n));
+                    let leaf = |l: u32| {
+                        let w = l as usize / 64;
+                        l < n && (m[at + w] & !m[at + words + w]) >> (l % 64) & 1 == 1
+                    };
+                    let def = &self.prog.asserts[id as usize];
+                    def.tally(def.instant_outcome(&leaf))
+                } else {
+                    (0, 0)
+                };
+                self.assert_counts(id, r);
+                false
+            }
             AssertOp::Tick { id, leaves, n, start } => {
                 let new = self.assert_start(id, start);
                 let ev = self.assert_eval(id, leaves, n);

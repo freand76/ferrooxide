@@ -515,6 +515,7 @@ impl<'a> Compiler<'a> {
             off += words;
         }
         b.def.calls = b.calls.iter().map(|c| c.1.iter().flatten().copied().collect()).collect();
+        b.def.make_instant();
         self.prog.asserts[id as usize] = std::mem::take(&mut b.def);
         let name = self.scopes[sid].name.clone();
         self.begin_proc(name.clone(), ProcClass::Normal);
