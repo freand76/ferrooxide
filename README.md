@@ -251,6 +251,7 @@ cargo test --release      # own suite, lint test, parser snapshots
 tests/suite.sh [-v] [files|dirs]
 tests/svtests.py          # chipsalliance sv-tests (in ~/projects/sv-tests or $SV_TESTS)
 tests/ibex.sh [options]   # Ibex running its example programs (sv-tests' Ibex, RISC-V GCC)
+tests/ibex.sh --verilator # the same, timed against Verilator on the same source
 ```
 
 `tests/suite/<area>/*.v` is the test suite; `tests/suite.sh` runs every test with the JIT, the
