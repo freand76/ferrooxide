@@ -95,7 +95,11 @@ wait machinery must not assume static targets (A3).
    cbValueChange (compared with the last value seen), cbAfterDelay, cbAtStartOfSimTime
    (absolute time), cbReadWriteSynch, cbReadOnlySynch, cbAtEndOfSimTime, cbNextSimTime,
    cbEndOfCompile, cbStart/EndOfSimulation; delayed puts (inertial ones replace the object's
-   pending inertial put); int/byte/shortint/longint/bit/time/enum/struct/union variable
+   pending inertial put; no delay: the NBA region); x/z put to 2-state variables become 0;
+   string variables put with vpiStringVal; vpiRange and indexing of every unpacked and
+   packed dimension (subarrays, packed arrays of structs as vpiPackedArrayVar); escaped
+   identifiers named as declared; callback handles reused once the callback ends (releasing
+   one does nothing); int/byte/shortint/longint/bit/time/enum/struct/union variable
    types; parameters (`Program::params`: by name, `pkg::name`, iterated, vpiLocalParam,
    vpiConstType), generate blocks, named blocks and packages as scopes, part selects; ports
    (`Program::vpi_ports`: in order, direction, index, value, vpiLowConn); reasons for events
@@ -106,7 +110,10 @@ wait machinery must not assume static targets (A3).
    values only during the call, vpiHighConn of ports, generate scope arrays
    (vpiGenScopeArray), array parameters, chandle variables (vpiLongIntVar), arrays of
    structs or enums (vpiReg), vpiReturnEvent and cancelling events, exports called from
-   callbacks, cbForce/cbRelease/cbStmt, the changed element's index.
+   callbacks, cbForce/cbRelease/cbStmt, the changed element's index, members of unpacked
+   structs (vpiMember; an unpacked struct reads as one packed value), gate and primitive
+   instances (vpiPrimitive). The regression of a test framework that drives designs through
+   VPI passes but for those two.
 8. **Maintenance** (when the code around them changes):
    - compiler pseudo calls: `$__ticks`, `$__str`, `$__strbits`, `$__toreal`, `$__tostring`,
      `$__tag_check`, `$__pattern` (`$__process_*` stay: the `std` package's interface);
