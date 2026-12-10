@@ -395,6 +395,9 @@ pub(crate) struct Hier<'a> {
     pub(crate) inst_arrays: HashMap<(usize, String), (i64, i64)>,
     /// the module (or interface) of each instance scope
     pub(crate) scope_module: HashMap<usize, &'a Module>,
+    /// the items elaborated in each generate scope (several lists where an unnamed block's
+    /// items join its scope)
+    pub(crate) scope_items: HashMap<usize, Vec<&'a [Item]>>,
     /// the top-level instances: name -> scope
     pub(crate) tops: HashMap<String, usize>,
     /// defparam overrides by full parameter path

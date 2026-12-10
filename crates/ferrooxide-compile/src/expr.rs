@@ -1854,6 +1854,18 @@ impl<'a> Compiler<'a> {
                         return Ok(self.const_slot(&Const::from_i64(bw, w, false)));
                     }
                 }
+                // a concatenation: the sum of its elements' (also of names declared after a
+                // parameter whose value asks)
+                if let Some(ExprKind::Concat(v) | ExprKind::Repl(_, v)) = args.first().map(|a| &a.kind) {
+                    let mut n = 0;
+                    for x in v {
+                        n += self.const_int(&Expr::new(ExprKind::SysCall("$bits".into(), vec![x.clone()]), x.line), sid)?;
+                    }
+                    if let Some(ExprKind::Repl(k, _)) = args.first().map(|a| &a.kind) {
+                        n *= self.const_int(k, sid)?;
+                    }
+                    return Ok(self.const_slot(&Const::from_i64(n, w, false)));
+                }
                 // a fixed-size array or a vector (also one declared after a parameter whose
                 // value asks): the bits of all its dimensions
                 let later_m = self.later_members(&args[0], sid);

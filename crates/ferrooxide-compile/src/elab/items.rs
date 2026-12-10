@@ -87,6 +87,9 @@ impl<'a> Compiler<'a> {
         port_conns: &HashMap<String, Option<Expr>>,
         parent_scope: Option<usize>,
     ) -> R<()> {
+        if !module_level {
+            self.hier.scope_items.entry(sid).or_default().push(items);
+        }
         self.scope_defs(items, sid, module_level)?;
         let port_dirs = self.declarations(items, sid, module_level, port_conns, parent_scope)?;
         // (a typedef nothing uses is checked too: its names are defined, IEEE 1800-2017 6.18)

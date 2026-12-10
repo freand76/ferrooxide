@@ -108,15 +108,25 @@ impl<'a> Compiler<'a> {
         Ok(Some((unpacked, nun.saturating_sub(nidx))))
     }
 
-    /// The (unpacked, packed) dimensions of integral variable `name` declared in the module
-    /// of scope `sid`, from its declaration.
+    /// The (unpacked, packed) dimensions of integral variable `name` declared in generate
+    /// scope `sid`, an enclosing one or the module, from its declaration.
     #[allow(clippy::type_complexity)]
     fn later_decl_dims(&mut self, name: &str, sid: usize) -> R<Option<(Dims, Dims)>> {
-        let Some(m) = self.hier.scope_module.get(&sid).copied() else { return Ok(None) };
-        let found = m.items.iter().find_map(|it| match it {
-            Item::Decl(d) => d.names.iter().find(|n| n.name == name).map(|n| (d, n)),
-            _ => None,
-        });
+        let mut found = None;
+        let mut s = Some(sid);
+        while let Some(x) = s {
+            let module = self.hier.scope_module.get(&x).map(|m| &m.items[..]);
+            let lists = self.hier.scope_items.get(&x).into_iter().flatten().copied();
+            found = module.into_iter().chain(lists).flat_map(|its| its.iter()).find_map(|it| match it {
+                Item::Decl(d) => d.names.iter().find(|n| n.name == name).map(|n| (d, n)),
+                _ => None,
+            });
+            // (not past the module)
+            if found.is_some() || self.hier.scope_module.contains_key(&x) {
+                break;
+            }
+            s = self.scopes[x].parent;
+        }
         let Some((d, dl)) = found else { return Ok(None) };
         let t = self.decl_ty(d, sid)?;
         let full = self.full_declarator(&t, dl)?;
