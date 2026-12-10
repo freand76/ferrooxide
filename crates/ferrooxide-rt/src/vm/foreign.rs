@@ -4,7 +4,9 @@
 use super::*;
 use crate::dpi::{self, CType, DpiArg, DpiCall, SvLogicVecVal};
 use std::cell::Cell;
+use std::sync::atomic::{AtomicU8, Ordering};
 use std::sync::mpsc::{Receiver, Sender};
+use std::sync::Arc;
 use std::ffi::{c_int, CString};
 
 thread_local! {
@@ -14,6 +16,31 @@ thread_local! {
     /// On the thread of an imported task's foreign code (`dpi_task_call`): where its calls
     /// of exports go, and where their results come from.
     static HELPER: std::cell::RefCell<Option<(Sender<Req>, Receiver<u64>)>> = const { std::cell::RefCell::new(None) };
+    /// On the thread of an imported task's foreign code: its disabled state (35.9).
+    static DISABLED: std::cell::RefCell<Option<Arc<AtomicU8>>> = const { std::cell::RefCell::new(None) };
+}
+
+/// The disabled state of an imported task (IEEE 1800-2017 35.9): not disabled.
+const RUNNING: u8 = 0;
+/// Disabled, not yet acknowledged.
+const DISABLED_NOW: u8 = 1;
+/// Disabled and acknowledged (`svAckDisabledState`).
+const ACKNOWLEDGED: u8 = 2;
+
+/// Whether the imported task running on this thread was disabled (35.9).
+#[no_mangle]
+pub extern "C" fn svIsDisabledState() -> c_int {
+    DISABLED.with(|d| d.borrow().as_ref().is_some_and(|s| s.load(Ordering::SeqCst) != RUNNING)) as c_int
+}
+
+/// The imported task running on this thread knows it was disabled (35.9).
+#[no_mangle]
+pub extern "C" fn svAckDisabledState() {
+    DISABLED.with(|d| {
+        if let Some(s) = d.borrow().as_ref() {
+            let _ = s.compare_exchange(DISABLED_NOW, ACKNOWLEDGED, Ordering::SeqCst, Ordering::SeqCst);
+        }
+    });
 }
 
 /// A request of foreign code running on its own thread to the simulator.
@@ -52,6 +79,10 @@ pub(super) struct ForeignTask {
     export: Option<ExportRun>,
     /// the context scope of the foreign code (`svSetScope` may change it)
     scope: usize,
+    /// its disabled state (35.9)
+    state: Arc<AtomicU8>,
+    /// the import's C name
+    name: String,
 }
 
 /// The entry of every exported function (the shim `dpi::export_shim` defines them): export
@@ -374,10 +405,12 @@ impl Sim {
         // SAFETY: the compiler gave the function's address and arguments as its import
         // declares them (IEEE 1800-2017 H.7); the pointers point into `held`, alive here
         let outer = dpi::enter_scope(c.scope);
+        let outer_caller = dpi::enter_caller(c.caller.clone());
         let active = ACTIVE.with(|x| x.replace((self as *mut Sim, p)));
         let r = unsafe { dpi::call_raw(c.addr, &ints, &floats, float_ret) };
         ACTIVE.with(|x| x.set(active));
         dpi::enter_scope(outer);
+        dpi::enter_caller(outer_caller);
         dpi::flush_c();
         self.dpi_finish(c, &mut held, texts, r, active.0.is_null());
         // (an export ended the simulation)
@@ -535,8 +568,11 @@ impl Sim {
                 let (req_tx, req_rx) = std::sync::mpsc::channel::<Req>();
                 let (res_tx, res_rx) = std::sync::mpsc::channel::<u64>();
                 let addr = c.addr;
+                let state = Arc::new(AtomicU8::new(RUNNING));
+                let st = state.clone();
                 let spawned = std::thread::Builder::new().name("dpi task".into()).stack_size(64 << 20).spawn(move || {
                     HELPER.with(|h| *h.borrow_mut() = Some((req_tx.clone(), res_rx)));
+                    DISABLED.with(|d| *d.borrow_mut() = Some(st));
                     // SAFETY: as in `dpi_call`; the pointers point into the call's storage,
                     // which the simulator keeps until the call ends
                     let r = unsafe { dpi::call_raw(addr, &ints, &floats, float_ret) };
@@ -548,10 +584,11 @@ impl Sim {
                     self.finished = true;
                     return true;
                 }
-                Box::new(ForeignTask { gen, at, held, texts, req: req_rx, res: res_tx, export: None, scope: c.scope })
+                Box::new(ForeignTask { gen, at, held, texts, req: req_rx, res: res_tx, export: None, scope: c.scope, state, name: c.name.clone() })
             }
         };
         let outer = dpi::enter_scope(t.scope);
+        let outer_caller = dpi::enter_caller(c.caller.clone());
         loop {
             // a waiting exported task first, else the next request of the foreign code
             let r = match t.export.take() {
@@ -563,12 +600,14 @@ impl Sim {
                     }
                     Ok(Req::Done(r)) => {
                         dpi::enter_scope(outer);
+                        dpi::enter_caller(outer_caller.clone());
                         let ForeignTask { mut held, texts, .. } = *t;
                         self.dpi_finish(c, &mut held, texts, r, true);
                         return false;
                     }
                     Err(_) => {
                         dpi::enter_scope(outer);
+                        dpi::enter_caller(outer_caller.clone());
                         return false;
                     }
                 },
@@ -578,6 +617,7 @@ impl Sim {
                     if self.finished {
                         // (the simulation ends: the foreign code is not resumed)
                         dpi::enter_scope(outer);
+                        dpi::enter_caller(outer_caller.clone());
                         std::mem::forget(t);
                         return true;
                     }
@@ -587,11 +627,46 @@ impl Sim {
                 Err(run) => {
                     t.export = Some(run);
                     t.scope = dpi::enter_scope(outer);
+                    dpi::enter_caller(outer_caller.clone());
+                        dpi::enter_caller(outer_caller.clone());
                     self.dpi_tasks.insert(p, t);
                     return true;
                 }
             }
         }
+    }
+
+    /// Process `p` is disabled or killed: the foreign code of an imported task it waits in
+    /// sees the exported task it waits in return 1 and the disabled state (IEEE 1800-2017
+    /// 35.9), and runs to its end, which must acknowledge the state.
+    pub(super) fn dpi_disable(&mut self, p: u32) {
+        let Some(t) = self.dpi_tasks.remove(&p) else { return };
+        if t.gen != self.procs[p as usize].gen {
+            std::mem::forget(t);
+            return;
+        }
+        let ForeignTask { req, res, state, name, held, texts, .. } = *t;
+        state.store(DISABLED_NOW, Ordering::SeqCst);
+        let mut reply = res.send(1).is_ok();
+        while reply {
+            match req.recv() {
+                Ok(Req::Export(id, ..)) => {
+                    let e = dpi::export_name(id as usize).unwrap_or_default();
+                    let _ = writeln!(self.out, "ERROR: imported task {name} calls exported subroutine {e} in the disabled state (IEEE 1800-2017 35.9)");
+                    reply = res.send(1).is_ok();
+                }
+                Ok(Req::Done(r)) => {
+                    if state.load(Ordering::SeqCst) != ACKNOWLEDGED || r != 1 {
+                        let _ = writeln!(self.out, "ERROR: imported task {name} was disabled and did not call svAckDisabledState and return 1 (IEEE 1800-2017 35.9)");
+                    }
+                    break;
+                }
+                Err(_) => break,
+            }
+        }
+        let _ = self.out.flush();
+        // (the arguments' storage outlives the foreign code)
+        drop((held, texts));
     }
 
     /// A call from foreign code of the exported subroutine `name` (in the scope the running

@@ -575,6 +575,8 @@ pub(crate) struct Subr<'a> {
     pub(crate) unit_no_refs: HashSet<(usize, String)>,
     /// `export "DPI-C"` items and the scopes they are in (compiled at the end, `dpi_exports`)
     pub(crate) dpi_exports: Vec<(usize, &'a ferrooxide_front::ast::ForeignExport)>,
+    /// the C signature of each DPI-C name seen so far and where (35.5.4: one per name)
+    pub(crate) dpi_sigs: HashMap<String, (String, String)>,
     /// the result types of functions by declaring scope (`Compiler::ret_ty`)
     pub(crate) ret_tys: HashMap<(*const SubroutineDecl, usize), Option<std::rc::Rc<crate::resolve::DeclTy>>>,
     /// no shared subroutines are made (compiling code that is dropped again)

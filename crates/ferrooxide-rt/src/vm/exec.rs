@@ -264,6 +264,9 @@ impl Sim {
                 }
                 let mut stopped = false;
                 for q in killed {
+                    if !self.dpi_tasks.is_empty() {
+                        self.dpi_disable(q);
+                    }
                     // (as at its end: the parent's join counts it, awaiters continue)
                     self.proc_end(q, 4);
                     self.proc_done(q);
@@ -442,6 +445,9 @@ impl Sim {
                         if self.proc_handles {
                             self.proc_end(c, 4);
                         }
+                        if !self.dpi_tasks.is_empty() {
+                            self.dpi_disable(c);
+                        }
                         let ch = &mut self.procs[c as usize];
                         ch.done = true;
                         ch.wait = NONE;
@@ -473,6 +479,9 @@ impl Sim {
                     if self.proc_handles {
                         self.proc_end(c, 4);
                     }
+                    if !self.dpi_tasks.is_empty() {
+                        self.dpi_disable(c);
+                    }
                     let ch = &mut self.procs[c as usize];
                     ch.done = true;
                     ch.wait = NONE;
@@ -496,6 +505,10 @@ impl Sim {
             }
             let pr = &mut self.procs[q as usize];
             let inside = pr.pc > blk.start && pr.pc <= blk.end && !(pr.class == ProcClass::Spawned && pr.done);
+            if inside && !self.dpi_tasks.is_empty() {
+                self.dpi_disable(q);
+            }
+            let pr = &mut self.procs[q as usize];
             if inside {
                 pr.pc = blk.end;
                 pr.wait = NONE;

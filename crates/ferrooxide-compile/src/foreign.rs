@@ -11,6 +11,12 @@ impl<'a> Compiler<'a> {
     /// The body of an imported subroutine (in its scope `sid`): the call of its C function,
     /// or, without one in the loaded libraries, a fatal error when it runs.
     pub(crate) fn foreign_call(&mut self, f: &ForeignImport, sid: usize) -> R<()> {
+        // (the call's place: where the subroutine is inlined)
+        let caller = f.context.then(|| {
+            let at = self.loc();
+            let (file, line) = at.rsplit_once(':').map_or((at.as_str(), 0), |(f, l)| (f, l.parse().unwrap_or(0)));
+            (std::sync::Arc::new(std::ffi::CString::new(file).unwrap_or_default()), line)
+        });
         self.line = f.line;
         let what = if f.is_task { "task" } else { "function" };
         let mut args = Vec::new();
@@ -40,12 +46,13 @@ impl<'a> Compiler<'a> {
                 rt::dpi::FLOAT_REGS
             ));
         }
+        self.same_c_signature(&f.c_name, f.is_task, &args, ret.as_ref())?;
         match rt::dpi::lookup(&f.c_name) {
             Some(addr) => {
                 // (the context: the instance the import is declared in, 35.5.3)
                 let decl = self.scopes[sid].parent.unwrap_or(sid);
                 let scope = rt::dpi::scope_id(&self.scopes[decl].name);
-                self.emit(Instr::Sys(Box::new(rt::SysTask::Dpi(DpiCall { name: f.c_name.clone(), addr, args, ret, scope, is_task: f.is_task }))));
+                self.emit(Instr::Sys(Box::new(rt::SysTask::Dpi(DpiCall { name: f.c_name.clone(), addr, args, ret, scope, is_task: f.is_task, caller }))));
                 Ok(())
             }
             None => {
@@ -227,6 +234,26 @@ impl<'a> Compiler<'a> {
         Ok(((at - byte).next_multiple_of(align), align))
     }
 
+    /// Every import and export of C name `name` has this signature as C sees it (IEEE
+    /// 1800-2017 35.5.4): task or function, and the C type, width, direction and array shape
+    /// of the result and each argument.
+    fn same_c_signature(&mut self, name: &str, is_task: bool, args: &[DpiArg], ret: Option<&DpiArg>) -> R<()> {
+        let one = |a: &DpiArg| format!("{:?}/{}/{}{}/{}/{}/{}/{}", a.ty, a.w, a.inp as u8, a.out as u8, a.signed as u8, a.elems, a.open as u8, a.size);
+        let sig = format!("{}({}) -> {}", if is_task { "task" } else { "function" }, args.iter().map(one).collect::<Vec<_>>().join(", "), ret.map_or("void".into(), one));
+        let here = self.loc();
+        match self.subr.dpi_sigs.get(name) {
+            Some((s, at)) if *s != sig => {
+                let at = at.clone();
+                self.err(format!("DPI-C name '{name}' is declared with another signature at {at} (IEEE 1800-2017 35.5.4)"))
+            }
+            Some(_) => Ok(()),
+            None => {
+                self.subr.dpi_sigs.insert(name.to_string(), (sig, here));
+                Ok(())
+            }
+        }
+    }
+
     /// The subroutines exported to foreign code (35.7): each a shared subroutine C calls
     /// through `rt::dpi` (`Program::dpi_exports`), one per instance of its scope.
     pub(crate) fn dpi_exports(&mut self) -> R<()> {
@@ -298,6 +325,7 @@ impl<'a> Compiler<'a> {
             if floats > rt::dpi::FLOAT_REGS || args.len() - floats > rt::dpi::INT_REGS {
                 return self.err(format!("exported function '{}' has more arguments than are supported", e.name));
             }
+            self.same_c_signature(&e.c_name, e.is_task, &args, ret.as_ref())?;
             let scope = rt::dpi::scope_id(&self.scopes[sid].name);
             self.prog.dpi_exports.push(DpiExport { c_name: e.c_name.clone(), scope, unit, args, ret, dsts, is_task: e.is_task });
         }

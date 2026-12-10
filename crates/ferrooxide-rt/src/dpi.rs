@@ -229,6 +229,8 @@ pub struct DpiCall {
     pub scope: usize,
     /// an imported task
     pub is_task: bool,
+    /// a context import: the file and line of the call (`svGetCallerInfo`)
+    pub caller: Option<(std::sync::Arc<CString>, c_int)>,
 }
 
 /// A function of the design foreign code can call (35.7): one instance of it.
@@ -908,10 +910,33 @@ pub extern "C" fn svGetUserData(s: *const c_void, key: *const c_void) -> *mut c_
     (s as usize).checked_sub(1).and_then(|i| g.0.get(i)).and_then(|x| x.data.get(&(key as usize))).map_or(std::ptr::null_mut(), |&d| d as *mut c_void)
 }
 
-/// The file and line of the call of a context import: not kept, 0 (H.9.4).
+/// The file and line of the running call of a context import (`svGetCallerInfo`).
+static CALLER: std::sync::Mutex<Option<(std::sync::Arc<CString>, c_int)>> = std::sync::Mutex::new(None);
+
+/// Make `c` the caller of the running call; the previous one.
+pub fn enter_caller(c: Option<(std::sync::Arc<CString>, c_int)>) -> Option<(std::sync::Arc<CString>, c_int)> {
+    std::mem::replace(&mut *CALLER.lock().unwrap(), c)
+}
+
+/// The file and line of the call of the running context import: 1, or 0 outside one
+/// (IEEE 1800-2017 35.5.3, H.9.4).
+///
+/// # Safety
+/// `file` and `line` must be null or valid for a write.
 #[no_mangle]
-pub extern "C" fn svGetCallerInfo(_file: *mut *const c_char, _line: *mut c_int) -> c_int {
-    0
+pub unsafe extern "C" fn svGetCallerInfo(file: *mut *const c_char, line: *mut c_int) -> c_int {
+    let g = CALLER.lock().unwrap();
+    let Some((f, l)) = g.as_ref() else { return 0 };
+    // SAFETY: (the caller's); the name lives as long as the program's calls
+    unsafe {
+        if !file.is_null() {
+            *file = f.as_ptr();
+        }
+        if !line.is_null() {
+            *line = *l;
+        }
+    }
+    1
 }
 
 /// The addresses of the `svdpi.h` functions: referenced so the linker keeps them in the
@@ -961,6 +986,8 @@ pub fn exports() -> Vec<*const c_void> {
         svPutUserData as *const c_void,
         svGetUserData as *const c_void,
         svGetCallerInfo as *const c_void,
+        crate::vm::svIsDisabledState as *const c_void,
+        crate::vm::svAckDisabledState as *const c_void,
         crate::vm::fx_dpi_export as *const c_void,
     ]
 }

@@ -96,17 +96,14 @@ wait machinery must not assume static targets (A3).
     `crates/ferrooxide/src/foreign.rs`; tests `subr/dpi_*.v`, `tests/dpi`). Left:
     - UVM's C code (`uvm_dpi.cc`): needs VPI handle lookup (item 7) for the HDL backdoor;
       until then UVM keeps `-DUVM_NO_DPI`;
-    - an imported task waiting in an export from a class method; a process killed or
-      disabled while its import waits (no `svIsDisabledState`, 35.9); C thread-local
-      storage differs between imported task calls;
+    - an imported task waiting in an export from a class method; C thread-local storage
+      differs between imported task calls;
     - unpacked array arguments of exports; struct members that are arrays, unions, class
-      handles or multi-dimensional packed vectors; export prototypes not checked against
-      an import of the same C name; `svGetCallerInfo` gives 0;
+      handles or multi-dimensional packed vectors;
     - open arrays: bounds [0:n-1], one unpacked dimension, no open packed dimension;
       variadic `svGetArrElemPtr` .. `svPutLogicArrElem` read one index (not Apple
       AArch64); `svGetArrElemPtr2`/`3` and friends missing;
-    - more than 16 integer or 8 real arguments; enum arguments as their base type; an
-      import and an export of one C name with different signatures (35.5.4).
+    - more than 16 integer or 8 real arguments; enum arguments as their base type.
 
 ## Testing pitfalls
 - Fork branches start last to first (trigger another branch after `#0`); `join_any` leaves

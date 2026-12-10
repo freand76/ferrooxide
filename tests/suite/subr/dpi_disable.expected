@@ -1,0 +1,12 @@
+forked: waited, now 10 (state 0)
+forked: waited, now 20 (state 0)
+forked: disabled (state 1) after 2 waits
+25: after disable fork
+block: waited, now 35 (state 0)
+block: disabled (state 1) after 1 waits
+40: after disable blk
+killed: waited, now 50 (state 0)
+killed: disabled (state 1) after 1 waits
+52: after kill
+ERROR: imported task c_rude was disabled and did not call svAckDisabledState and return 1 (IEEE 1800-2017 35.9)
+58: done

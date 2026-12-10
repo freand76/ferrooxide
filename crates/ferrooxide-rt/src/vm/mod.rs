@@ -16,7 +16,7 @@ mod heap;
 mod systask;
 mod dist;
 mod foreign;
-pub use foreign::fx_dpi_export;
+pub use foreign::{fx_dpi_export, svAckDisabledState, svIsDisabledState};
 mod sparse;
 
 pub(crate) use sched::comb_graph;
