@@ -52,6 +52,16 @@ impl Foreign {
         for m in modules {
             find_exports(&m.items, &typedefs, &mut exports);
         }
+        // the variadic VPI functions (C), for the libraries that call them; without a C
+        // compiler, libraries that do not load
+        {
+            let dir = std::env::temp_dir().join(format!("ferrooxide-vpi-{}", std::process::id()));
+            let r = build_vpi_shim(&dir).and_then(|lib| ferrooxide_rt::dpi::load(&lib.to_string_lossy()));
+            let _ = std::fs::remove_dir_all(&dir);
+            if let (Err(e), false) = (r, self.sources.is_empty()) {
+                return Err(e);
+            }
+        }
         if !exports.is_empty() {
             let dir = std::env::temp_dir().join(format!("ferrooxide-dpi-exports-{}", std::process::id()));
             let r = build_shim(&dir, &exports).and_then(|lib| ferrooxide_rt::dpi::load(&lib.to_string_lossy()));
@@ -82,7 +92,7 @@ impl Foreign {
     /// Compile the sources into `dir/dpi.so` (with `svdpi.h` there to include).
     fn build(&self, dir: &Path) -> Result<PathBuf, String> {
         std::fs::create_dir_all(dir).map_err(|e| format!("cannot create '{}': {e}", dir.display()))?;
-        std::fs::write(dir.join("svdpi.h"), ferrooxide_rt::dpi::SVDPI_H).map_err(|e| format!("cannot write svdpi.h: {e}"))?;
+        write_headers(dir)?;
         let cpp = |p: &PathBuf| !p.extension().is_some_and(|e| e == "c");
         let cc = std::env::var("CC").unwrap_or_else(|_| "cc".into());
         let cxx = std::env::var("CXX").unwrap_or_else(|_| "c++".into());
@@ -156,6 +166,26 @@ fn find_exports(items: &[Item], typedefs: &HashMap<&str, &DataType>, out: &mut V
             _ => {}
         }
     }
+}
+
+/// `svdpi.h`, `vpi_user.h` and `sv_vpi_user.h` into `dir`, for foreign code to include.
+fn write_headers(dir: &Path) -> Result<(), String> {
+    for (n, t) in [("svdpi.h", ferrooxide_rt::dpi::SVDPI_H), ("vpi_user.h", ferrooxide_rt::vpi::VPI_USER_H), ("sv_vpi_user.h", ferrooxide_rt::vpi::SV_VPI_USER_H)] {
+        std::fs::write(dir.join(n), t).map_err(|e| format!("cannot write {n}: {e}"))?;
+    }
+    Ok(())
+}
+
+/// Compile the variadic VPI functions (`vpi::VPI_SHIM_C`) into `dir/vpi.so`.
+fn build_vpi_shim(dir: &Path) -> Result<PathBuf, String> {
+    std::fs::create_dir_all(dir).map_err(|e| format!("cannot create '{}': {e}", dir.display()))?;
+    write_headers(dir)?;
+    let src = dir.join("vpi_shim.c");
+    std::fs::write(&src, ferrooxide_rt::vpi::VPI_SHIM_C).map_err(|e| format!("cannot write the VPI shim: {e}"))?;
+    let lib = dir.join("vpi.so");
+    let cc = std::env::var("CC").unwrap_or_else(|_| "cc".into());
+    run(Command::new(&cc).args(["-shared", "-fPIC", "-O1", "-I"]).arg(dir).arg("-o").arg(&lib).arg(&src), &cc)?;
+    Ok(lib)
 }
 
 /// Compile the C shim defining the exported functions (`dpi::export_shim`) into

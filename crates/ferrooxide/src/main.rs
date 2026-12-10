@@ -208,6 +208,7 @@ fn main() -> ExitCode {
     }
     // (the functions of svdpi.h stay in the program for the libraries to call)
     std::hint::black_box(ferrooxide_rt::dpi::exports());
+    std::hint::black_box(ferrooxide_rt::vpi::exports());
     if max_time.is_some() && (mcp_mode || interactive || cdsp_addr.is_some()) {
         eprintln!("ferrooxide: warning: --max-time is ignored with -i, --cdsp and --mcp (run to a time there)");
     }
@@ -331,8 +332,9 @@ fn main() -> ExitCode {
     let precision = prog.precision;
     let nmod = modules.len();
     let mem_mb = prog.mem.len() as f64 * 8.0 / (1024.0 * 1024.0);
-    if interactive {
-        // any signal may be forced from the command line: stores take the masked path
+    if interactive || ferrooxide_rt::dpi::uses_vpi_put() {
+        // any signal may be forced from the command line or foreign code (VPI): stores
+        // take the masked path
         for s in prog.signals.iter_mut() {
             if s.depth == 0 {
                 s.forced = true;

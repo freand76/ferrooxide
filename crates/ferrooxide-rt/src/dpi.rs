@@ -117,7 +117,19 @@ pub fn load(path: &str) -> Result<(), String> {
         return Err(format!("cannot load '{path}': {msg}"));
     }
     LOADED.fetch_add(1, Ordering::Relaxed);
+    // (a library that names vpi_put_value may force any signal)
+    if std::fs::read(path).is_ok_and(|b| b.windows(13).any(|w| w == b"vpi_put_value")) {
+        VPI_PUT.store(true, Ordering::Relaxed);
+    }
     Ok(())
+}
+
+/// A loaded library calls `vpi_put_value`.
+static VPI_PUT: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// Whether a loaded library calls `vpi_put_value` (every signal may then be forced).
+pub fn uses_vpi_put() -> bool {
+    VPI_PUT.load(Ordering::Relaxed)
 }
 
 /// Some foreign library is loaded.

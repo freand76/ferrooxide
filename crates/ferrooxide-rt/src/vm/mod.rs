@@ -16,6 +16,8 @@ mod heap;
 mod systask;
 mod dist;
 mod foreign;
+mod vpi;
+pub(crate) use vpi::{vpi_sim, VpiPut};
 pub use foreign::{fx_dpi_export, svAckDisabledState, svIsDisabledState};
 mod sparse;
 

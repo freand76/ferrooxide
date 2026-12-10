@@ -1,0 +1,35 @@
+top.a (a, vpiReg, size 8, signed 0): b00111100 h3c d60 i60
+top.s (s, vpiReg, size 6, signed 1): b111011 h3b d-5 i-5
+top.u.q (q, vpiReg, size 4, signed 0): b1101 hd d13 i13
+top.w (w, vpiNet, size 4, signed 0): b1100 hc d12 i12
+top.mem[2] (mem[2], vpiReg, size 8, signed 0): b00010010 h12 d18 i18
+top.a[3] (a[3], vpiRegBit, size 1, signed 0): b1 h1 d1 i1
+top.mem[1][0] (mem[1][0], vpiRegBit, size 1, signed 0): b1 h1 d1 i1
+top.nope: not found
+top.mem[9]: not found
+module top.u of sub, top 1; q in top.u
+array: type vpiRegArray size 4; element 3 via index: top.mem[3]
+type 36: w
+type 48: a s big txt
+type 25: count k
+type 47: r
+type 616: str
+type 116: mem
+top module top
+big: 0000000f/00000000 deadbeef/00000000 012300ff/0000ffff
+txt as string: ok
+str: a string
+r: 2.5
+r as its own type: format 7
+time 1, precision -9
+top.mem[3][3:0]: not found
+error level 3: vpi_put_value: an array has no value
+error level 3: vpi_put_value: a delayed write is not supported
+then: 0
+a=5b mem1=1x mem3=0000z1z0 w=b big=03XXXX222211111111 r=-0.125 s=-3 txt= Hi
+forced w=7
+still w=7
+released w=2
+watch at 6: count 1
+watch at 7: count 2
+watch at 8: count 3

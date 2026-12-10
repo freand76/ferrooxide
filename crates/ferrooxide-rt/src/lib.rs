@@ -16,6 +16,7 @@ pub mod history;
 pub mod jit;
 pub mod ops;
 pub mod vcd;
+pub mod vpi;
 pub mod vm;
 
 pub use vm::{RunState, Sim};

@@ -398,6 +398,15 @@ impl Sim {
     /// true if the process suspends inside it: an imported task whose foreign code called an
     /// exported task that waits (35.6); running the instruction again continues the call.
     pub(super) fn dpi_call(&mut self, p: u32, c: &DpiCall, pc: usize) -> bool {
+        // (VPI calls of the foreign code reach this simulator)
+        let outer = super::vpi::vpi_enter(self as *mut Sim);
+        let r = self.dpi_call_in(p, c, pc);
+        super::vpi::vpi_enter(outer);
+        r
+    }
+
+    /// (see `dpi_call`)
+    fn dpi_call_in(&mut self, p: u32, c: &DpiCall, pc: usize) -> bool {
         // (an imported task, outside shared subroutines, of a design exporting tasks: its
         // foreign code runs on a thread of its own, which can wait for the simulation)
         if c.is_task && self.prog.dpi_exports.iter().any(|e| e.is_task) {
@@ -679,6 +688,13 @@ impl Sim {
     /// sees the exported task it waits in return 1 and the disabled state (IEEE 1800-2017
     /// 35.9), and runs to its end, which must acknowledge the state.
     pub(super) fn dpi_disable(&mut self, p: u32) {
+        let outer = super::vpi::vpi_enter(self as *mut Sim);
+        self.dpi_disable_in(p);
+        super::vpi::vpi_enter(outer);
+    }
+
+    /// (see `dpi_disable`)
+    fn dpi_disable_in(&mut self, p: u32) {
         let Some(mut t) = self.dpi_tasks.remove(&p) else { return };
         self.dpi_drop_inner(&mut t);
         if t.gen != self.procs[p as usize].gen {

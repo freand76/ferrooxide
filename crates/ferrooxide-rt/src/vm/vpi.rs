@@ -1,0 +1,141 @@
+//! The simulator's side of VPI (IEEE 1800-2017 clauses 36-38, `crate::vpi`): objects by
+//! name, their values read and written.
+
+use super::*;
+use std::sync::atomic::{AtomicPtr, Ordering};
+
+/// The simulator foreign code runs in (null: none): set while a DPI-C call runs, on the
+/// simulator's thread, and kept while an imported task's thread runs (the simulator then
+/// waits for it).
+static VPI_SIM: AtomicPtr<Sim> = AtomicPtr::new(std::ptr::null_mut());
+
+/// Make `s` the simulator VPI calls reach; the previous one.
+pub(super) fn vpi_enter(s: *mut Sim) -> *mut Sim {
+    VPI_SIM.swap(s, Ordering::SeqCst)
+}
+
+/// The simulator VPI calls reach, if foreign code runs in one.
+///
+/// # Safety
+/// Only while the foreign code it runs makes the call: the simulator touches nothing of its
+/// own until the call returns (`dpi_call`, `dpi_task_call`).
+pub(crate) unsafe fn vpi_sim<'x>() -> Option<&'x mut Sim> {
+    let p = VPI_SIM.load(Ordering::SeqCst);
+    // SAFETY: (the caller's)
+    (!p.is_null()).then(|| unsafe { &mut *p })
+}
+
+/// How `vpi_write` changes a value.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum VpiPut {
+    /// as a blocking assignment would (vpiNoDelay)
+    Deposit,
+    /// force until released (vpiForceFlag)
+    Force,
+    /// release a force (vpiReleaseFlag)
+    Release,
+}
+
+impl Sim {
+    /// The signal named `name` (full hierarchical name).
+    pub(crate) fn vpi_signal(&self, name: &str) -> Option<u32> {
+        self.prog.names.iter().find(|(n, _)| n == name).map(|x| x.1)
+    }
+
+    /// Whether `name` is an instance (or a top module).
+    pub(crate) fn vpi_is_scope(&self, name: &str) -> bool {
+        self.prog.cells.contains_key(name)
+    }
+
+    /// The module of instance `name`.
+    pub(crate) fn vpi_module_of(&self, name: &str) -> Option<&str> {
+        self.prog.cells.get(name).map(|s| s.as_str())
+    }
+
+    /// The instances and top modules.
+    pub(crate) fn vpi_scopes(&self) -> Vec<String> {
+        let mut v: Vec<String> = self.prog.cells.keys().cloned().collect();
+        v.sort();
+        v
+    }
+
+    /// The names and signals of all nets and variables (one name per signal: its own).
+    pub(crate) fn vpi_names(&self) -> &[(String, u32)] {
+        &self.prog.names
+    }
+
+    /// A signal's declaration.
+    pub(crate) fn vpi_info(&self, sig: u32) -> &SignalInfo {
+        &self.prog.signals[sig as usize]
+    }
+
+    /// The memory element of index `index` of array `sig` (None outside it, or for a
+    /// signal that is no array).
+    pub(crate) fn vpi_elem(&self, sig: u32, index: i64) -> Option<u32> {
+        let info = &self.prog.signals[sig as usize];
+        let e = index - info.arr_lo;
+        (info.depth > 0 && e >= 0 && e < info.depth as i64).then_some(e as u32)
+    }
+
+    /// The value and unknown planes of `sig` (element `elem` of an array).
+    pub(crate) fn vpi_read(&mut self, sig: u32, elem: Option<u32>) -> Vec<u64> {
+        let r = self.sigs[sig as usize];
+        let n = 2 * nw(r.width);
+        match elem {
+            Some(e) if self.is_sparse(sig) => self.sparse_elem(sig, e)[..n].to_vec(),
+            Some(e) => {
+                let s = r.slot as usize + e as usize * n;
+                self.mem[s..s + n].to_vec()
+            }
+            None => self.mem[r.slot as usize..r.slot as usize + n].to_vec(),
+        }
+    }
+
+    /// The text of string variable `sig`.
+    pub(crate) fn vpi_read_str(&mut self, sig: u32) -> Vec<u8> {
+        let slot = self.sigs[sig as usize].slot;
+        self.str_at(slot).to_vec()
+    }
+
+    /// Change `sig` (element `elem` of an array) to the value with planes `planes`: deposit,
+    /// force or release (a whole signal only).
+    pub(crate) fn vpi_write(&mut self, sig: u32, elem: Option<u32>, planes: &[u64], how: VpiPut) -> Result<(), String> {
+        let w = self.sigs[sig as usize].width;
+        match (how, elem) {
+            (VpiPut::Deposit, None) => self.apply(sig, Res::Whole, planes, w),
+            (VpiPut::Deposit, Some(e)) => self.apply(sig, Res::Elem(e), planes, w),
+            (VpiPut::Force, None) => {
+                if !self.prog.signals[sig as usize].forced {
+                    return Err("it cannot be forced (load foreign code that calls vpi_put_value)".into());
+                }
+                // (the value goes through the scratch words, which a process running a
+                // DPI-C call may still need: kept)
+                let n = 2 * nw(w);
+                let saved = self.mem[..n].to_vec();
+                self.mem[..n].copy_from_slice(&planes[..n]);
+                self.store(&Target::Whole { sig }, 0, StoreMode::Force);
+                self.mem[..n].copy_from_slice(&saved);
+            }
+            (VpiPut::Release, None) => self.release(sig),
+            _ => return Err("an element of an array cannot be forced or released".into()),
+        }
+        Ok(())
+    }
+
+    /// The simulation time in ticks of the precision, and the precision (a power of 10 of
+    /// seconds).
+    pub(crate) fn vpi_time(&self) -> (u64, i32) {
+        (self.time, self.prog.precision)
+    }
+
+    /// Text from foreign code to the simulation's output (`vpi_printf`).
+    pub(crate) fn vpi_print(&mut self, text: &[u8]) {
+        let _ = self.out.write_all(text);
+        let _ = self.out.flush();
+    }
+
+    /// `vpi_control(vpiFinish)` / `vpiStop`: the simulation ends when the call returns.
+    pub(crate) fn vpi_finish(&mut self) {
+        self.finished = true;
+    }
+}

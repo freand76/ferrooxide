@@ -74,9 +74,16 @@ wait machinery must not assume static targets (A3).
    ~15x faster than that again (`dit_test` 2.7 s) but builds 16-40 s before running;
    `notify` (biggest), timing wheel for `Sim::future`, wide ops leaving the JIT, inline multi-driver
    resolution, A3 instance checks. Cycles vary ±4% with layout: compare instructions too.
-7. **Outputs / Verilog-2005 rest**: FST, VCD of arrays, VPI (A4:
-   handle tree, put via force-mask path, callbacks as dynamic waiters, region hooks),
-   configurations/libraries, timing checks, SDF.
+7. **Outputs / Verilog-2005 rest**: FST, VCD of arrays, VPI, configurations/libraries,
+   timing checks, SDF. VPI so far (`rt/vpi.rs`, `vm/vpi.rs`, headers and the variadic
+   functions in C, `vpi_user.h`, `vpi_shim.c`; tests `vpi/`): from foreign code in DPI-C
+   calls, objects by name and index (signals, array elements, bits, instances), the
+   instance tree and the nets and variables of a scope, properties, values in every
+   format, deposit, force and release (a library naming `vpi_put_value` makes every
+   signal forceable), time, errors, `vpi_printf`, `vpi_control(vpiFinish)`. Left (A4):
+   callbacks (as dynamic waiters, region hooks), `vlog_startup_routines` and `-m`,
+   `vpi_register_systf`, delayed puts, part selects, parameters, ports, nets of
+   generate scopes, SystemVerilog variable types (all variables are vpiReg).
 8. **Maintenance** (when the code around them changes):
    - compiler pseudo calls: `$__ticks`, `$__str`, `$__strbits`, `$__toreal`, `$__tostring`,
      `$__tag_check`, `$__pattern` (`$__process_*` stay: the `std` package's interface);
@@ -256,6 +263,6 @@ Verilog / scheduling:
 - Multi-dim whole-array assignments; array ports of another shape connected to anything
   but a (sub)array of the same element count, inout array ports of another shape, of
   real/string elements; timing control in a whole-array assignment; methods of elements
-  of packed arrays of enums (`v[2].name()`); VPI; configurations and libraries.
+  of packed arrays of enums (`v[2].name()`); configurations and libraries.
 - Recursion copies frames (slow when deep). Inout port expressions; port expressions add a
   delta step. Interactive/MCP `force` of an aliased net forces the source.
