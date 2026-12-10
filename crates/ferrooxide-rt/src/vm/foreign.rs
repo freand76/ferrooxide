@@ -83,6 +83,9 @@ pub(super) struct ForeignTask {
     state: Arc<AtomicU8>,
     /// the import's C name
     name: String,
+    /// made in a shared subroutine: the suspended calls of the exported task it waits in
+    /// (`Sim::unit_susp`'s entry), kept apart from the subroutine's own
+    inner: Option<(u32, u32, Vec<UAct>)>,
 }
 
 /// The entry of every exported function (the shim `dpi::export_shim` defines them): export
@@ -397,7 +400,7 @@ impl Sim {
     pub(super) fn dpi_call(&mut self, p: u32, c: &DpiCall, pc: usize) -> bool {
         // (an imported task, outside shared subroutines, of a design exporting tasks: its
         // foreign code runs on a thread of its own, which can wait for the simulation)
-        if c.is_task && self.prog.dpi_exports.iter().any(|e| e.is_task) && self.unit_chain.is_empty() {
+        if c.is_task && self.prog.dpi_exports.iter().any(|e| e.is_task) {
             return self.dpi_task_call(p, c, pc);
         }
         let (mut held, texts, ints, floats) = self.dpi_prepare(c);
@@ -561,7 +564,8 @@ impl Sim {
             stale => {
                 // (a call its process abandoned, killed or disabled while it waited: its
                 // thread stays blocked, the foreign code is never resumed)
-                if let Some(t) = stale {
+                if let Some(mut t) = stale {
+                    self.dpi_drop_inner(&mut t);
                     std::mem::forget(t);
                 }
                 let (held, texts, ints, floats) = self.dpi_prepare(c);
@@ -586,11 +590,16 @@ impl Sim {
                     self.finished = true;
                     return true;
                 }
-                Box::new(ForeignTask { gen, at, held, texts, req: req_rx, res: res_tx, export: None, scope: c.scope, state, name: c.name.clone() })
+                Box::new(ForeignTask { gen, at, held, texts, req: req_rx, res: res_tx, export: None, scope: c.scope, state, name: c.name.clone(), inner: None })
             }
         };
         let outer = dpi::enter_scope(t.scope);
         let outer_caller = dpi::enter_caller(c.caller.clone());
+        // (the calls of shared subroutines this call is made in, set aside while exports run)
+        let outer_chain = std::mem::take(&mut self.unit_chain);
+        if let Some(x) = t.inner.take() {
+            self.unit_susp.insert(p, x);
+        }
         loop {
             // a waiting exported task first, else the next request of the foreign code
             let r = match t.export.take() {
@@ -603,6 +612,7 @@ impl Sim {
                     Ok(Req::Done(r)) => {
                         dpi::enter_scope(outer);
                         dpi::enter_caller(outer_caller.clone());
+                        self.dpi_restore_chain(outer_chain);
                         let ForeignTask { mut held, texts, .. } = *t;
                         self.dpi_finish(c, &mut held, texts, r, true);
                         return false;
@@ -610,6 +620,7 @@ impl Sim {
                     Err(_) => {
                         dpi::enter_scope(outer);
                         dpi::enter_caller(outer_caller.clone());
+                        self.dpi_restore_chain(outer_chain);
                         return false;
                     }
                 },
@@ -621,6 +632,7 @@ impl Sim {
                         dpi::enter_scope(outer);
                         dpi::enter_caller(outer_caller.clone());
                         std::mem::forget(t);
+                        self.dpi_restore_chain(outer_chain);
                         return true;
                     }
                     let _ = self.out.flush();
@@ -630,11 +642,36 @@ impl Sim {
                     t.export = Some(run);
                     t.scope = dpi::enter_scope(outer);
                     dpi::enter_caller(outer_caller.clone());
-                        dpi::enter_caller(outer_caller.clone());
+                    // (called in a shared subroutine: the export's calls wait with the task,
+                    // the subroutine's continue at this call when the process resumes)
+                    if !outer_chain.is_empty() {
+                        t.inner = self.unit_susp.remove(&p);
+                    }
                     self.dpi_tasks.insert(p, t);
+                    self.dpi_restore_chain(outer_chain);
                     return true;
                 }
             }
+        }
+    }
+
+    /// The calls of exported subroutines imported task `t` waits in, made in a shared
+    /// subroutine: ended (the task is abandoned).
+    fn dpi_drop_inner(&mut self, t: &mut ForeignTask) {
+        if let Some((_, _, chain)) = t.inner.take() {
+            for c in chain {
+                self.unit_end(c.unit, c.act);
+            }
+        }
+    }
+
+    /// Back to the calls of shared subroutines `chain` an imported task was called in (empty:
+    /// none), their frame in memory.
+    fn dpi_restore_chain(&mut self, chain: Vec<UAct>) {
+        if let Some(top) = chain.last() {
+            let (u, act) = (top.unit, top.act);
+            self.unit_chain = chain;
+            self.unit_resident(u, act);
         }
     }
 
@@ -642,7 +679,8 @@ impl Sim {
     /// sees the exported task it waits in return 1 and the disabled state (IEEE 1800-2017
     /// 35.9), and runs to its end, which must acknowledge the state.
     pub(super) fn dpi_disable(&mut self, p: u32) {
-        let Some(t) = self.dpi_tasks.remove(&p) else { return };
+        let Some(mut t) = self.dpi_tasks.remove(&p) else { return };
+        self.dpi_drop_inner(&mut t);
         if t.gen != self.procs[p as usize].gen {
             std::mem::forget(t);
             return;
@@ -687,7 +725,7 @@ impl Sim {
             Ok(v) => v,
             Err(_) => {
                 // (it waited: only a task imported outside shared subroutines can, 35.6)
-                let _ = writeln!(self.out, "ERROR: exported {name} waited while called from foreign code that cannot wait (an imported function, or a task called in a class method)");
+                let _ = writeln!(self.out, "ERROR: exported {name} waited while called from foreign code that cannot wait (an imported function)");
                 self.finished = true;
                 self.fatal = true;
                 0

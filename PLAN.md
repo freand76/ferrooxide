@@ -96,8 +96,7 @@ wait machinery must not assume static targets (A3).
     `crates/ferrooxide/src/foreign.rs`; tests `subr/dpi_*.v`, `tests/dpi`). Left:
     - UVM's C code (`uvm_dpi.cc`): needs VPI handle lookup (item 7) for the HDL backdoor;
       until then UVM keeps `-DUVM_NO_DPI`;
-    - an imported task waiting in an export from a class method; C thread-local storage
-      differs between imported task calls;
+    - C thread-local storage differs between imported task calls;
     - open array arguments of exports; struct members that are unions, class handles,
       dynamic arrays or arrays of unpacked structs; unpacked struct members that are arrays
       of real, string or class handles (not only for DPI);

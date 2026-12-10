@@ -268,7 +268,12 @@ impl Sim {
 
 /// Per shared subroutine: whether it can suspend (it waits, or calls one that can).
 pub(super) fn unit_waits(prog: &Program) -> Vec<bool> {
-    let mut w: Vec<bool> = prog.units.iter().map(|u| u.code.iter().any(|i| matches!(i, Instr::Wait { .. } | Instr::Delay { .. } | Instr::Proc { .. }))).collect();
+    // (an imported task may wait in an exported task it calls)
+    let mut w: Vec<bool> = prog
+        .units
+        .iter()
+        .map(|u| u.code.iter().any(|i| matches!(i, Instr::Wait { .. } | Instr::Delay { .. } | Instr::Proc { .. }) || matches!(i, Instr::Sys(t) if matches!(&**t, crate::SysTask::Dpi(c) if c.is_task))))
+        .collect();
     loop {
         let mut changed = false;
         for (k, u) in prog.units.iter().enumerate() {
