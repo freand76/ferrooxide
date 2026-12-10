@@ -6,6 +6,8 @@
 
 pub mod assert;
 pub mod dpi;
+#[cfg(feature = "jit")]
+mod dpi_tramp;
 pub mod fast;
 pub mod fmt;
 pub mod fuse;

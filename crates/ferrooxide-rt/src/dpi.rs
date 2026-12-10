@@ -1,7 +1,9 @@
 //! DPI-C (IEEE 1800-2017 clause 35, annex H): loading foreign libraries, finding imported
 //! functions, calling them, and the `svdpi.h` functions they may call back.
 //!
-//! A call passes up to `INT_REGS` integer-class arguments (integers, pointers) and up to
+//! A call of an import goes through a trampoline compiled for its C prototype (`call`),
+//! which passes any number of arguments. Without the JIT, and for calls of exports, a call
+//! passes up to `INT_REGS` integer-class arguments (integers, pointers) and up to
 //! `FLOAT_REGS` floating-point ones through one entry type that takes the most of both: on
 //! x86-64 System V and AArch64 the two classes travel in separate registers (the integer
 //! arguments past the registers on the stack in order, one 8-byte slot each), so a callee
@@ -16,6 +18,88 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 pub const INT_REGS: usize = 16;
 /// The floating-point arguments a call can pass (registers only).
 pub const FLOAT_REGS: usize = 8;
+
+/// Imports take any number of arguments (`call`); else `INT_REGS` and `FLOAT_REGS`.
+pub const ANY_ARGS: bool = cfg!(feature = "jit");
+
+/// How C receives one argument.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum Pass {
+    /// an integer or a pointer, 64 bits
+    Int,
+    /// a `double`
+    Double,
+    /// a `float` (from the low 32 bits of its value, `float_bits`)
+    Float,
+}
+
+/// How C returns the result.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum RetPass {
+    /// an integer, a pointer, or nothing (bits)
+    Int,
+    /// a `double`
+    Double,
+    /// a `float`
+    Float,
+}
+
+impl DpiCall {
+    /// How C receives each argument, in order, and returns the result.
+    pub fn passes(&self) -> (Vec<Pass>, RetPass) {
+        let args = self
+            .args
+            .iter()
+            .map(|a| match a.ty {
+                _ if a.out || a.elems > 0 || a.open => Pass::Int,
+                CType::Real => Pass::Double,
+                CType::ShortReal => Pass::Float,
+                _ => Pass::Int,
+            })
+            .collect();
+        let ret = match self.ret.as_ref().map(|r| r.ty) {
+            Some(CType::Real) => RetPass::Double,
+            Some(CType::ShortReal) => RetPass::Float,
+            _ => RetPass::Int,
+        };
+        (args, ret)
+    }
+
+    /// The trampoline for this call's C prototype (`call`; 0: the fixed entry instead).
+    pub fn tramp(&self) -> usize {
+        *self.tramp.get_or_init(|| {
+            #[cfg(feature = "jit")]
+            {
+                let (args, ret) = self.passes();
+                match crate::dpi_tramp::tramp(&args, ret) {
+                    Ok(t) => return t as usize,
+                    Err(e) => eprintln!("ferrooxide: cannot compile the call of imported {}: {e}", self.name),
+                }
+            }
+            0
+        })
+    }
+}
+
+/// Call the imported function at `addr` through trampoline `tramp` (`DpiCall::tramp`; 0:
+/// the fixed entry, `float_ret` for a floating-point result) with integer-class arguments
+/// `i` and floating-point ones `f` (in order); the result as raw bits (a `float`'s in the
+/// low 32).
+///
+/// # Safety
+/// As `call_raw`; `tramp` as `DpiCall::tramp` gave it for this function.
+pub unsafe fn call(addr: usize, tramp: usize, i: &[u64], f: &[f64], float_ret: bool) -> u64 {
+    if tramp != 0 {
+        #[cfg(feature = "jit")]
+        {
+            // SAFETY: (the caller's): a trampoline reading as many values as there are
+            let t = unsafe { std::mem::transmute::<usize, crate::dpi_tramp::Tramp>(tramp) };
+            return unsafe { t(addr, i.as_ptr(), f.as_ptr()) };
+        }
+    }
+    // SAFETY: (the caller's)
+    unsafe { call_raw(addr, i, f, float_ret) }
+}
 
 /// The number of foreign libraries loaded (`load`).
 static LOADED: AtomicUsize = AtomicUsize::new(0);
@@ -231,6 +315,8 @@ pub struct DpiCall {
     pub is_task: bool,
     /// a context import: the file and line of the call (`svGetCallerInfo`)
     pub caller: Option<(std::sync::Arc<CString>, c_int)>,
+    /// the trampoline calling it (`call`; 0: none, once built)
+    pub tramp: std::sync::OnceLock<usize>,
 }
 
 /// A function of the design foreign code can call (35.7): one instance of it.

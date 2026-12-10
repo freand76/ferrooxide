@@ -38,7 +38,7 @@ impl<'a> Compiler<'a> {
             None => None,
         };
         let floats = args.iter().filter(|a| matches!(a.ty, CType::Real | CType::ShortReal) && !a.out && a.elems == 0 && !a.open).count();
-        if floats > rt::dpi::FLOAT_REGS || args.len() - floats > rt::dpi::INT_REGS {
+        if !rt::dpi::ANY_ARGS && (floats > rt::dpi::FLOAT_REGS || args.len() - floats > rt::dpi::INT_REGS) {
             return self.err(format!(
                 "imported {what} '{}' has more arguments than are supported ({} integer or pointer, {} real)",
                 f.c_name,
@@ -52,7 +52,7 @@ impl<'a> Compiler<'a> {
                 // (the context: the instance the import is declared in, 35.5.3)
                 let decl = self.scopes[sid].parent.unwrap_or(sid);
                 let scope = rt::dpi::scope_id(&self.scopes[decl].name);
-                self.emit(Instr::Sys(Box::new(rt::SysTask::Dpi(DpiCall { name: f.c_name.clone(), addr, args, ret, scope, is_task: f.is_task, caller }))));
+                self.emit(Instr::Sys(Box::new(rt::SysTask::Dpi(DpiCall { name: f.c_name.clone(), addr, args, ret, scope, is_task: f.is_task, caller, tramp: Default::default() }))));
                 Ok(())
             }
             None => {

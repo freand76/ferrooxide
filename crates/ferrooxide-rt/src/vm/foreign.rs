@@ -401,13 +401,13 @@ impl Sim {
         }
         let (mut held, texts, ints, floats) = self.dpi_prepare(c);
         let _ = self.out.flush();
-        let float_ret = matches!(c.ret.as_ref().map(|r| r.ty), Some(CType::Real | CType::ShortReal));
+        let (tramp, float_ret) = (c.tramp(), matches!(c.ret.as_ref().map(|r| r.ty), Some(CType::Real | CType::ShortReal)));
         // SAFETY: the compiler gave the function's address and arguments as its import
         // declares them (IEEE 1800-2017 H.7); the pointers point into `held`, alive here
         let outer = dpi::enter_scope(c.scope);
         let outer_caller = dpi::enter_caller(c.caller.clone());
         let active = ACTIVE.with(|x| x.replace((self as *mut Sim, p)));
-        let r = unsafe { dpi::call_raw(c.addr, &ints, &floats, float_ret) };
+        let r = unsafe { dpi::call(c.addr, tramp, &ints, &floats, float_ret) };
         ACTIVE.with(|x| x.set(active));
         dpi::enter_scope(outer);
         dpi::enter_caller(outer_caller);
@@ -564,7 +564,7 @@ impl Sim {
                 }
                 let (held, texts, ints, floats) = self.dpi_prepare(c);
                 let _ = self.out.flush();
-                let float_ret = matches!(c.ret.as_ref().map(|r| r.ty), Some(CType::Real | CType::ShortReal));
+                let (tramp, float_ret) = (c.tramp(), matches!(c.ret.as_ref().map(|r| r.ty), Some(CType::Real | CType::ShortReal)));
                 let (req_tx, req_rx) = std::sync::mpsc::channel::<Req>();
                 let (res_tx, res_rx) = std::sync::mpsc::channel::<u64>();
                 let addr = c.addr;
@@ -575,7 +575,7 @@ impl Sim {
                     DISABLED.with(|d| *d.borrow_mut() = Some(st));
                     // SAFETY: as in `dpi_call`; the pointers point into the call's storage,
                     // which the simulator keeps until the call ends
-                    let r = unsafe { dpi::call_raw(addr, &ints, &floats, float_ret) };
+                    let r = unsafe { dpi::call(addr, tramp, &ints, &floats, float_ret) };
                     dpi::flush_c();
                     let _ = req_tx.send(Req::Done(r));
                 });

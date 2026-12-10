@@ -103,7 +103,8 @@ wait machinery must not assume static targets (A3).
     - open arrays: bounds [0:n-1], one unpacked dimension, no open packed dimension;
       variadic `svGetArrElemPtr` .. `svPutLogicArrElem` read one index (not Apple
       AArch64); `svGetArrElemPtr2`/`3` and friends missing;
-    - more than 16 integer or 8 real arguments; enum arguments as their base type.
+    - exports (and imports in a build without the JIT) take at most 16 integer or 8 real
+      arguments; enum arguments as their base type.
 
 ## Testing pitfalls
 - Fork branches start last to first (trigger another branch after `#0`); `join_any` leaves
