@@ -250,6 +250,10 @@ pub struct Program {
     /// the results of functions: variables of the function's scope, not of its instance's
     /// (VPI)
     pub vpi_results: std::collections::HashSet<u32>,
+    /// the 2-state variables (bit, int, ...): x and z written to them become 0 (VPI)
+    pub vpi_two_state: std::collections::HashSet<u32>,
+    /// the vectors of one bit (`logic [0:0]`), which are no scalars (VPI)
+    pub vpi_vectors: std::collections::HashSet<u32>,
     /// the functions exported to foreign code (`export "DPI-C"`), each instance
     pub dpi_exports: Vec<dpi::DpiExport>,
     /// the order in which the processes start at time 0 (empty: by index)

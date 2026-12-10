@@ -1447,8 +1447,8 @@ pub unsafe extern "C" fn vpi_get(prop: c_int, h: *const c_void) -> c_int {
         VPI_SIZE if array => i.depth as c_int,
         VPI_SIZE => i.width as c_int,
         VPI_SIGNED => i.signed as c_int,
-        VPI_SCALAR => (!array && i.width == 1) as c_int,
-        VPI_VECTOR => (!array && i.width > 1 && !i.real && !i.string) as c_int,
+        VPI_SCALAR => (!array && i.width == 1 && !s.vpi_vector1(sig)) as c_int,
+        VPI_VECTOR => (!array && (i.width > 1 || s.vpi_vector1(sig)) && !i.real && !i.string) as c_int,
         VPI_ARRAY => array as c_int,
         _ => VPI_UNDEFINED,
     }
@@ -1912,8 +1912,8 @@ pub unsafe extern "C" fn vpi_put_value(h: *const c_void, v: *const VpiValue, t: 
             return std::ptr::null_mut();
         }
     };
-    // (a delay: ticks, and whether it is inertial)
-    let mut delay = (0u64, false);
+    // (a delay: ticks, and whether it is inertial; None: none)
+    let mut delay = None;
     let how = match flags & !RETURN_EVENT {
         RELEASE => VpiPut::Release,
         FORCE => VpiPut::Force,
@@ -1924,7 +1924,7 @@ pub unsafe extern "C" fn vpi_put_value(h: *const c_void, v: *const VpiValue, t: 
                 error("vpi_put_value: a delayed write needs a time");
                 return std::ptr::null_mut();
             };
-            delay = (ticks(t), flags & !RETURN_EVENT == INERTIAL);
+            delay = Some((ticks(t), flags & !RETURN_EVENT == INERTIAL));
             VpiPut::Deposit
         }
         f => {
@@ -1938,7 +1938,7 @@ pub unsafe extern "C" fn vpi_put_value(h: *const c_void, v: *const VpiValue, t: 
         error("vpi_put_value: an array has no value");
         return std::ptr::null_mut();
     }
-    let planes = if how == VpiPut::Release {
+    let mut planes = if how == VpiPut::Release {
         Vec::new()
     } else if string {
         // (a string variable: the handle of the text, vpiStringVal only)
@@ -1965,10 +1965,19 @@ pub unsafe extern "C" fn vpi_put_value(h: *const c_void, v: *const VpiValue, t: 
             }
         }
     };
-    if delay.0 > 0 {
-        // (IEEE 1800-2017 38.34: the value is written when the delay has passed; an inertial
-        // write first cancels the object's pending ones)
-        s.vpi_write_later(sig, elem, pos, &planes, delay.0, delay.1);
+    // (a 2-state variable: x and z become 0)
+    if s.vpi_two_state(sig) && !string {
+        let n = planes.len() / 2;
+        let (a, b) = planes.split_at_mut(n);
+        for (a, b) in a.iter_mut().zip(b) {
+            *a &= !*b;
+            *b = 0;
+        }
+    }
+    if let Some((d, inertial)) = delay {
+        // (IEEE 1800-2017 38.34: the value is written when the delay has passed, a scheduled
+        // event even for none; an inertial write first cancels the object's pending ones)
+        s.vpi_write_later(sig, elem, pos, &planes, d, inertial);
         return std::ptr::null_mut();
     }
     // a bit or part select: the whole value with those bits changed

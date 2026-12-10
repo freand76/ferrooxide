@@ -308,6 +308,16 @@ impl Sim {
         self.prog.vpi_escaped.get(&sig).map(|s| s.as_str())
     }
 
+    /// Whether `sig` is a vector of one bit (declared with a range).
+    pub(crate) fn vpi_vector1(&self, sig: u32) -> bool {
+        self.prog.vpi_vectors.contains(&sig)
+    }
+
+    /// Whether `sig` is a 2-state variable.
+    pub(crate) fn vpi_two_state(&self, sig: u32) -> bool {
+        self.prog.vpi_two_state.contains(&sig)
+    }
+
     /// The names and signals of all nets and variables (one name per signal: its own; not
     /// the results of functions).
     pub(crate) fn vpi_names(&self) -> Vec<(String, u32)> {
@@ -387,8 +397,9 @@ impl Sim {
         Ok(())
     }
 
-    /// Write `planes` to `sig` (element `elem`, bits `pos`: lowest, count) `delay` ticks from now; an
-    /// inertial write replaces the pending inertial write of the same place.
+    /// Write `planes` to `sig` (element `elem`, bits `pos`: lowest, count) `delay` ticks from now
+    /// (none: in this time step's NBA region); an inertial write replaces the pending inertial
+    /// write of the same place.
     pub(crate) fn vpi_write_later(&mut self, sig: u32, elem: Option<u32>, pos: Option<(u32, u32)>, planes: &[u64], delay: u64, inertial: bool) {
         let w = self.sigs[sig as usize].width;
         let (res, sw) = match (elem, pos) {
@@ -399,7 +410,14 @@ impl Sim {
         };
         let val: Box<[u64]> = planes.into();
         let at = self.time + delay;
-        if inertial {
+        if delay == 0 {
+            if inertial {
+                self.inertial.remove(&(sig, elem.unwrap_or(u32::MAX), pos.map_or(0, |p| p.0)));
+            }
+            let off = self.nba_vals.len() as u32;
+            self.nba_vals.extend_from_slice(&val);
+            self.push_generic(super::Nba { sig, res, off, sw });
+        } else if inertial {
             let key = (sig, elem.unwrap_or(u32::MAX), pos.map_or(0, |p| p.0));
             self.inertial_seq = self.inertial_seq.wrapping_add(1);
             let gen = self.inertial_seq;

@@ -1,0 +1,5 @@
+b4 = 0101
+top.one: size 1 scalar 0 vector 1
+top.sc: size 1 scalar 1 vector 0
+top.l4: size 4 scalar 0 vector 1
+b4=0101 i=2 l4=x1z1

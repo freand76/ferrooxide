@@ -917,6 +917,7 @@ pub fn compile_dialect(
             c.prog.vpi_dims.insert(sg, d);
         }
     }
+    c.prog.vpi_two_state = c.sigs.two_state.clone();
     // (VPI: the results of functions)
     c.prog.vpi_results = c.subr.func_inst.values().filter_map(|f| f.ret).collect();
     // (VPI: the nets and variables named by escaped identifiers that are no simple ones)
