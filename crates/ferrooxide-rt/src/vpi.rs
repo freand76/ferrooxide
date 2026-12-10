@@ -3,7 +3,7 @@
 //! writes values (deposit, force, release). The variadic functions (`vpi_printf`,
 //! `vpi_control`) are C (`VPI_SHIM_C`) calling `fx_vpi_write` and `fx_vpi_control`.
 
-use crate::vm::{vpi_sim, Sim, VpiPut};
+use crate::vm::{vpi_sim, Sim, VpiPut, VpiWhen};
 use crate::SigKind;
 use std::cell::RefCell;
 use std::collections::VecDeque;
@@ -13,6 +13,9 @@ use std::ffi::{c_char, c_double, c_int, c_uint, c_void, CStr, CString};
 pub const VPI_USER_H: &str = include_str!("vpi_user.h");
 /// `sv_vpi_user.h`: the SystemVerilog additions (in `vpi_user.h` here).
 pub const SV_VPI_USER_H: &str = "#include \"vpi_user.h\"\n";
+/// `veriuser.h`: of the old TF routines (IEEE 1364-2001 clause 25, gone from later
+/// standards) only those ending the simulation, which libraries still call.
+pub const VERIUSER_H: &str = "#ifndef VERIUSER_H\n#define VERIUSER_H\n#ifdef __cplusplus\nextern \"C\" {\n#endif\nint tf_dofinish(void);\nint tf_dostop(void);\n#ifdef __cplusplus\n}\n#endif\n#endif\n";
 /// The variadic VPI functions, compiled with foreign code.
 pub const VPI_SHIM_C: &str = include_str!("vpi_shim.c");
 
@@ -21,6 +24,36 @@ pub const VPI_SHIM_C: &str = include_str!("vpi_shim.c");
 const VPI_INTEGER_VAR: c_int = 25;
 /// `vpiIterator`
 const VPI_ITERATOR: c_int = 27;
+/// `vpiConstant`
+const VPI_CONSTANT: c_int = 7;
+/// `vpiCallback`
+const VPI_CALLBACK: c_int = 107;
+/// `vpiLeftRange`
+const VPI_LEFT_RANGE: c_int = 79;
+/// `vpiRightRange`
+const VPI_RIGHT_RANGE: c_int = 83;
+/// `vpiSuppressTime`
+const SUPPRESS_TIME: c_int = 3;
+/// `cbValueChange`
+const CB_VALUE_CHANGE: c_int = 1;
+/// `cbAtStartOfSimTime`
+const CB_AT_START_OF_SIM_TIME: c_int = 5;
+/// `cbReadWriteSynch`
+const CB_READ_WRITE_SYNCH: c_int = 6;
+/// `cbReadOnlySynch`
+const CB_READ_ONLY_SYNCH: c_int = 7;
+/// `cbNextSimTime`
+const CB_NEXT_SIM_TIME: c_int = 8;
+/// `cbAfterDelay`
+const CB_AFTER_DELAY: c_int = 9;
+/// `cbEndOfCompile`
+const CB_END_OF_COMPILE: c_int = 10;
+/// `cbStartOfSimulation`
+const CB_START_OF_SIMULATION: c_int = 11;
+/// `cbEndOfSimulation`
+const CB_END_OF_SIMULATION: c_int = 12;
+/// `cbAtEndOfSimTime`
+const CB_AT_END_OF_SIM_TIME: c_int = 31;
 /// `vpiMemory`
 const VPI_MEMORY: c_int = 29;
 /// `vpiModule`
@@ -247,6 +280,63 @@ enum Obj {
     },
     /// the objects `vpi_scan` gives
     Iter(VecDeque<*mut Obj>),
+    /// an integer constant (a bound of a declared range)
+    Const(i64),
+    /// a registered callback (its key in `CBS`)
+    Cb(u32),
+}
+
+/// `s_cb_data`: a callback's reason, routine, object and what it is given.
+#[repr(C)]
+pub struct CbData {
+    /// cbValueChange, cbAfterDelay, ...
+    pub reason: c_int,
+    /// the routine
+    pub cb_rtn: Option<unsafe extern "C" fn(*mut CbData) -> c_int>,
+    /// the object (cbValueChange)
+    pub obj: *mut c_void,
+    /// the delay (when registered), the time and its format (when called)
+    pub time: *mut VpiTime,
+    /// the value format (when registered), the new value (when called)
+    pub value: *mut VpiValue,
+    /// (the index of a changed array element: not given)
+    pub index: c_int,
+    /// the user's data, given back
+    pub user_data: *mut c_char,
+}
+
+/// A registered callback.
+struct Cb {
+    /// its reason (cbValueChange, ...)
+    reason: c_int,
+    /// the routine
+    rtn: unsafe extern "C" fn(*mut CbData) -> c_int,
+    /// its own handle of the object the routine gets (null: none)
+    obj: *mut c_void,
+    /// the time format the routine gets (vpiSuppressTime: none)
+    time: c_int,
+    /// the value format the routine gets (vpiSuppressVal: none)
+    format: c_int,
+    /// the user's data
+    user_data: *mut c_char,
+    /// cbValueChange: the object's value when last seen
+    last: Vec<u64>,
+}
+
+/// The registered callbacks, by key, and the next key.
+struct Cbs(std::collections::HashMap<u32, Cb>, u32);
+
+// SAFETY: the pointers are foreign code's, used only on the thread that runs it while the
+// simulator waits (as all of VPI)
+unsafe impl Send for Cbs {}
+
+/// The registered callbacks.
+static CBS: std::sync::Mutex<Option<Cbs>> = std::sync::Mutex::new(None);
+
+/// `f` on the registered callbacks.
+fn cbs<R>(f: impl FnOnce(&mut Cbs) -> R) -> R {
+    let mut g = CBS.lock().unwrap_or_else(|e| e.into_inner());
+    f(g.get_or_insert_with(|| Cbs(Default::default(), 1)))
 }
 
 /// A new handle for `o`.
@@ -308,7 +398,7 @@ fn sim<'x>() -> Option<&'x mut Sim> {
     // SAFETY: VPI is called by foreign code the simulator runs (`vpi_sim`)
     let s = unsafe { vpi_sim() };
     if s.is_none() {
-        error("VPI is available only inside a DPI-C call (ferrooxide)");
+        error("VPI is available only to foreign code the simulator runs (DPI-C calls, callbacks, startup routines)");
     }
     s
 }
@@ -410,9 +500,16 @@ pub unsafe extern "C" fn vpi_handle(ty: c_int, h: *const c_void) -> *mut c_void 
     let Some(o) = (unsafe { obj(h) }) else { return std::ptr::null_mut() };
     let name = match o {
         Obj::Scope(n) | Obj::Sig { name: n, .. } | Obj::Word { name: n, .. } | Obj::Bit { name: n, .. } => n.clone(),
-        Obj::Iter(_) => return std::ptr::null_mut(),
+        _ => return std::ptr::null_mut(),
     };
     match (ty, &*o) {
+        (VPI_LEFT_RANGE | VPI_RIGHT_RANGE, Obj::Sig { sig, .. } | Obj::Word { sig, .. }) => {
+            let i = s.vpi_info(*sig);
+            if i.real || i.string || i.event || (i.depth > 0 && matches!(o, Obj::Sig { .. })) {
+                return std::ptr::null_mut();
+            }
+            handle(Obj::Const(if ty == VPI_LEFT_RANGE { i.msb } else { i.lsb }))
+        }
         (VPI_PARENT, Obj::Word { sig, .. } | Obj::Bit { sig, elem: None, .. }) => {
             let base = name.rsplit_once('[').map_or(name.as_str(), |x| x.0);
             handle(Obj::Sig { sig: *sig, name: base.to_string() })
@@ -543,6 +640,15 @@ pub unsafe extern "C" fn vpi_get(prop: c_int, h: *const c_void) -> c_int {
             }
         }
         Obj::Iter(_) => return if prop == VPI_TYPE { VPI_ITERATOR } else { VPI_UNDEFINED },
+        Obj::Cb(_) => return if prop == VPI_TYPE { VPI_CALLBACK } else { VPI_UNDEFINED },
+        Obj::Const(_) => {
+            return match prop {
+                VPI_TYPE => VPI_CONSTANT,
+                VPI_SIZE => 32,
+                VPI_SIGNED => 1,
+                _ => VPI_UNDEFINED,
+            }
+        }
         Obj::Bit { sig, .. } => {
             let net = s.vpi_info(*sig).kind == SigKind::Wire;
             return match prop {
@@ -591,7 +697,7 @@ pub unsafe extern "C" fn vpi_get_str(prop: c_int, h: *const c_void) -> *mut c_ch
     let Some(o) = (unsafe { obj(h) }) else { return std::ptr::null_mut() };
     let name = match o {
         Obj::Scope(n) | Obj::Sig { name: n, .. } | Obj::Word { name: n, .. } | Obj::Bit { name: n, .. } => n.clone(),
-        Obj::Iter(_) => return std::ptr::null_mut(),
+        _ => return std::ptr::null_mut(),
     };
     match prop {
         VPI_NAME => text(leaf(&name).as_bytes()),
@@ -628,6 +734,7 @@ pub unsafe extern "C" fn vpi_get_str(prop: c_int, h: *const c_void) -> *mut c_ch
 /// whether it is a real or a string.
 fn read(s: &mut Sim, o: &Obj) -> Option<(Vec<u64>, u32, bool, bool, bool)> {
     let (sig, elem, pos) = match *o {
+        Obj::Const(v) => return Some((vec![v as u32 as u64, 0], 32, true, false, false)),
         Obj::Sig { sig, .. } => (sig, None, None),
         Obj::Word { sig, elem, .. } => (sig, Some(elem), None),
         Obj::Bit { sig, elem, pos, .. } => (sig, elem, Some(pos)),
@@ -1136,6 +1243,241 @@ pub extern "C" fn fx_vpi_control(op: c_int, _arg: c_int) -> c_int {
     }
 }
 
+/// What object `o` reads (signal, element, bit), for a copy of it.
+fn same_obj(o: &Obj) -> Option<Obj> {
+    Some(match o {
+        Obj::Sig { sig, name } => Obj::Sig { sig: *sig, name: name.clone() },
+        Obj::Word { sig, elem, name } => Obj::Word { sig: *sig, elem: *elem, name: name.clone() },
+        Obj::Bit { sig, elem, pos, name } => Obj::Bit { sig: *sig, elem: *elem, pos: *pos, name: name.clone() },
+        _ => return None,
+    })
+}
+
+/// The ticks of time `t` (a delay or an absolute time).
+fn ticks(t: &VpiTime) -> u64 {
+    match t.ty {
+        SCALED_REAL_TIME => t.real.max(0.0).round() as u64,
+        _ => ((t.high as u64) << 32) | t.low as u64,
+    }
+}
+
+/// Register callback `d` (IEEE 1800-2017 38.36): value changes of an object; a delay,
+/// or a region of a time step; the start and end of the simulation. Reasons for events this
+/// simulator does not have (save, restart, reset, interactive mode) are registered and never
+/// called.
+///
+/// # Safety
+/// `d` must be a valid `s_cb_data`, its pointers valid for its reason.
+#[no_mangle]
+pub unsafe extern "C" fn vpi_register_cb(d: *const CbData) -> *mut c_void {
+    clear_error();
+    let Some(s) = sim() else { return std::ptr::null_mut() };
+    // SAFETY: (the caller's)
+    let Some(d) = (unsafe { d.as_ref() }) else { return std::ptr::null_mut() };
+    let Some(rtn) = d.cb_rtn else {
+        error("vpi_register_cb: no routine");
+        return std::ptr::null_mut();
+    };
+    // SAFETY: (the caller's)
+    let (time, value) = unsafe { (d.time.as_ref(), d.value.as_ref()) };
+    let mut cb = Cb {
+        reason: d.reason,
+        rtn,
+        obj: std::ptr::null_mut(),
+        time: time.map_or(SUPPRESS_TIME, |t| t.ty),
+        format: value.map_or(SUPPRESS, |v| v.format),
+        user_data: d.user_data,
+        last: Vec::new(),
+    };
+    let when = match d.reason {
+        CB_VALUE_CHANGE => {
+            // SAFETY: (the caller's)
+            let Some(o) = (unsafe { obj(d.obj) }).and_then(|o| same_obj(o)) else {
+                error("vpi_register_cb: cbValueChange needs a net, variable, element or bit");
+                return std::ptr::null_mut();
+            };
+            let Some((p, ..)) = read(s, &o) else {
+                error("vpi_register_cb: cbValueChange needs an object with a value");
+                return std::ptr::null_mut();
+            };
+            cb.last = p;
+            let sig = match o {
+                Obj::Sig { sig, .. } | Obj::Word { sig, .. } | Obj::Bit { sig, .. } => sig,
+                _ => unreachable!(),
+            };
+            cb.obj = handle(o);
+            Some((VpiWhen::Change(sig), 0))
+        }
+        CB_AFTER_DELAY | CB_READ_WRITE_SYNCH | CB_READ_ONLY_SYNCH | CB_AT_START_OF_SIM_TIME | CB_AT_END_OF_SIM_TIME => {
+            let Some(t) = time else {
+                error("vpi_register_cb: this reason needs a time");
+                return std::ptr::null_mut();
+            };
+            let now = s.vpi_time().0;
+            let at = match d.reason {
+                // (an absolute time; a past one: now)
+                CB_AT_START_OF_SIM_TIME | CB_AT_END_OF_SIM_TIME => ticks(t).max(now),
+                _ => now + ticks(t),
+            };
+            let w = match d.reason {
+                CB_READ_WRITE_SYNCH => VpiWhen::ReadWrite,
+                CB_READ_ONLY_SYNCH | CB_AT_END_OF_SIM_TIME => VpiWhen::ReadOnly,
+                CB_AT_START_OF_SIM_TIME if at > now => VpiWhen::Start,
+                _ => VpiWhen::Now,
+            };
+            Some((w, at - now))
+        }
+        CB_NEXT_SIM_TIME => Some((VpiWhen::NextTime, 0)),
+        CB_END_OF_COMPILE | CB_START_OF_SIMULATION => Some((VpiWhen::StartOfSim, 0)),
+        CB_END_OF_SIMULATION => Some((VpiWhen::EndOfSim, 0)),
+        // (events that do not happen here)
+        14..=24 => None,
+        r => {
+            error(format!("vpi_register_cb: reason {r} is not supported"));
+            return std::ptr::null_mut();
+        }
+    };
+    let key = cbs(|c| {
+        let k = c.1;
+        c.1 += 1;
+        c.0.insert(k, cb);
+        k
+    });
+    if let Some((w, delay)) = when {
+        s.vpi_schedule(key, w, delay);
+    }
+    handle(Obj::Cb(key))
+}
+
+/// Remove callback `h` and free its handle.
+///
+/// # Safety
+/// `h` must be a handle `vpi_register_cb` gave, not used again.
+#[no_mangle]
+pub unsafe extern "C" fn vpi_remove_cb(h: *mut c_void) -> c_int {
+    clear_error();
+    // SAFETY: (the caller's)
+    let Some(Obj::Cb(k)) = (unsafe { obj(h) }).map(|o| match o {
+        Obj::Cb(k) => Obj::Cb(*k),
+        _ => Obj::Const(0),
+    }) else {
+        error("vpi_remove_cb: not a callback");
+        return 0;
+    };
+    let cb = cbs(|c| c.0.remove(&k));
+    // SAFETY: called by foreign code the simulator runs
+    if let Some(s) = unsafe { vpi_sim() } {
+        s.vpi_unschedule(k);
+    }
+    if let Some(cb) = &cb {
+        // SAFETY: its own handle
+        unsafe { vpi_release_handle(cb.obj) };
+    }
+    // SAFETY: (the caller's)
+    unsafe { vpi_release_handle(h) };
+    cb.is_some() as c_int
+}
+
+/// The registration of callback `h` into `d` (its time and value pointers: null).
+///
+/// # Safety
+/// `h` must be a callback handle, `d` a valid `s_cb_data`.
+#[no_mangle]
+pub unsafe extern "C" fn vpi_get_cb_info(h: *const c_void, d: *mut CbData) {
+    clear_error();
+    // SAFETY: (the caller's)
+    let (Some(Obj::Cb(k)), Some(d)) = (unsafe { obj(h) }, unsafe { d.as_mut() }) else { return };
+    cbs(|c| {
+        if let Some(cb) = c.0.get(k) {
+            d.reason = cb.reason;
+            d.cb_rtn = Some(cb.rtn);
+            d.obj = cb.obj;
+            d.time = std::ptr::null_mut();
+            d.value = std::ptr::null_mut();
+            d.index = 0;
+            d.user_data = cb.user_data;
+        }
+    });
+}
+
+/// Call callback `key` (the simulator's `vpi_fire`); a value-change callback only if its
+/// object's value differs from the last one seen. Returns whether it stays registered.
+pub(crate) fn fire(key: u32) -> bool {
+    // SAFETY: the simulator calls this with itself entered (`Sim::vpi_fire`)
+    let Some(s) = (unsafe { vpi_sim() }) else { return false };
+    let Some((reason, rtn, objp, tfmt, vfmt, user, last)) =
+        cbs(|c| c.0.get(&key).map(|cb| (cb.reason, cb.rtn, cb.obj, cb.time, cb.format, cb.user_data, cb.last.clone())))
+    else {
+        return false;
+    };
+    let keep = reason == CB_VALUE_CHANGE;
+    if keep {
+        // SAFETY: its own handle
+        let Some(o) = (unsafe { obj(objp) }) else { return false };
+        let Some((p, ..)) = read(s, o) else { return true };
+        if p == last {
+            return true;
+        }
+        cbs(|c| {
+            if let Some(cb) = c.0.get_mut(&key) {
+                cb.last = p;
+            }
+        });
+    }
+    let (now, _) = s.vpi_time();
+    let mut t = VpiTime { ty: tfmt, high: (now >> 32) as c_uint, low: now as c_uint, real: now as f64 };
+    let mut v = VpiValue { format: vfmt, value: VpiValueU { integer: 0 } };
+    if keep && vfmt != SUPPRESS {
+        // SAFETY: its own handle, a valid value
+        unsafe { vpi_get_value(objp, &mut v) };
+    }
+    let mut d = CbData {
+        reason,
+        cb_rtn: Some(rtn),
+        obj: objp,
+        time: if tfmt == SUPPRESS_TIME { std::ptr::null_mut() } else { &mut t },
+        value: if keep && vfmt != SUPPRESS { &mut v } else { std::ptr::null_mut() },
+        index: 0,
+        user_data: user,
+    };
+    clear_error();
+    // SAFETY: the routine foreign code registered for this
+    unsafe { rtn(&mut d) };
+    if !keep {
+        // (called once; its handle stays the user's to release)
+        cbs(|c| c.0.remove(&key));
+    }
+    keep && cbs(|c| c.0.contains_key(&key))
+}
+
+/// Run the `vlog_startup_routines` of the loaded libraries (IEEE 1800-2017 36.9.1).
+pub(crate) fn startup() {
+    for a in crate::dpi::lookup_each("vlog_startup_routines") {
+        let mut p = a as *const Option<unsafe extern "C" fn()>;
+        // SAFETY: the null-terminated array of routines the standard defines
+        unsafe {
+            while let Some(f) = *p {
+                f();
+                p = p.add(1);
+            }
+        }
+    }
+}
+
+/// `tf_dofinish` (`veriuser.h`): as `vpi_control(vpiFinish)`.
+#[no_mangle]
+pub extern "C" fn tf_dofinish() -> c_int {
+    fx_vpi_control(FINISH, 1);
+    0
+}
+
+/// `tf_dostop`: as `vpi_control(vpiStop)`.
+#[no_mangle]
+pub extern "C" fn tf_dostop() -> c_int {
+    fx_vpi_control(STOP, 1);
+    0
+}
+
 /// The addresses of the VPI functions: referenced so the linker keeps them in the program,
 /// where the libraries it loads find them.
 pub fn exports() -> Vec<*const c_void> {
@@ -1160,5 +1502,10 @@ pub fn exports() -> Vec<*const c_void> {
         vpi_mcd_flush as *const c_void,
         fx_vpi_write as *const c_void,
         fx_vpi_control as *const c_void,
+        tf_dofinish as *const c_void,
+        tf_dostop as *const c_void,
+        vpi_register_cb as *const c_void,
+        vpi_remove_cb as *const c_void,
+        vpi_get_cb_info as *const c_void,
     ]
 }

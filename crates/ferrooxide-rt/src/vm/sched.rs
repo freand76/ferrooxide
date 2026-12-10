@@ -89,6 +89,13 @@ impl Sim {
             // "immediately", which decides the common `data = x; clk = 1;` testbench race in
             // the expected way, and at time 0 every combinational process reaches its first
             // wait before initial blocks change its inputs.
+            if self.vpi_pending {
+                // (VPI callbacks of value changes and delays: between active processes)
+                self.vpi_run_pending();
+                if self.finished {
+                    return;
+                }
+            }
             let front = self.active.front().map(|a| a.1).unwrap_or(u64::MAX);
             if self.comb_seq < front {
                 if self.settle() {
@@ -145,7 +152,24 @@ impl Sim {
                 }
                 continue;
             }
+            if !self.vpi.rw.is_empty() {
+                // (cbReadWriteSynch: when the regions that write are empty; they may run again)
+                let ks = std::mem::take(&mut self.vpi.rw);
+                self.vpi_fire(ks);
+                if self.finished {
+                    return;
+                }
+                continue;
+            }
             break;
+        }
+        if !self.vpi.ro.is_empty() {
+            // (cbReadOnlySynch: the values at the end of the time step)
+            let ks = std::mem::take(&mut self.vpi.ro);
+            self.vpi_fire(ks);
+            if self.finished {
+                return;
+            }
         }
         if !self.prog.samples.is_empty() {
             self.sample();
@@ -405,6 +429,9 @@ impl Sim {
         }
         if r.parent != NONE {
             self.notify(r.parent, 0);
+        }
+        if self.vpi_on {
+            self.vpi_changed(sig);
         }
         if self.track && sig < self.nreal && !self.is_dirty[sig as usize] {
             self.is_dirty[sig as usize] = true;

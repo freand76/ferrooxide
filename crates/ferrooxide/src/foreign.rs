@@ -170,7 +170,7 @@ fn find_exports(items: &[Item], typedefs: &HashMap<&str, &DataType>, out: &mut V
 
 /// `svdpi.h`, `vpi_user.h` and `sv_vpi_user.h` into `dir`, for foreign code to include.
 fn write_headers(dir: &Path) -> Result<(), String> {
-    for (n, t) in [("svdpi.h", ferrooxide_rt::dpi::SVDPI_H), ("vpi_user.h", ferrooxide_rt::vpi::VPI_USER_H), ("sv_vpi_user.h", ferrooxide_rt::vpi::SV_VPI_USER_H)] {
+    for (n, t) in [("svdpi.h", ferrooxide_rt::dpi::SVDPI_H), ("vpi_user.h", ferrooxide_rt::vpi::VPI_USER_H), ("sv_vpi_user.h", ferrooxide_rt::vpi::SV_VPI_USER_H), ("veriuser.h", ferrooxide_rt::vpi::VERIUSER_H)] {
         std::fs::write(dir.join(n), t).map_err(|e| format!("cannot write {n}: {e}"))?;
     }
     Ok(())

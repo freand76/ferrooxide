@@ -17,7 +17,7 @@ mod systask;
 mod dist;
 mod foreign;
 mod vpi;
-pub(crate) use vpi::{vpi_sim, VpiPut};
+pub(crate) use vpi::{vpi_sim, VpiPut, VpiWhen};
 pub use foreign::{fx_dpi_export, svAckDisabledState, svIsDisabledState};
 mod sparse;
 
@@ -205,6 +205,8 @@ enum Fut {
         /// the value
         val: Box<[u64]>,
     },
+    /// a VPI callback (key) due at this time, in the region of its kind
+    Vpi(u32, VpiWhen),
     /// a delayed continuous-assignment update, valid while its generation is current
     Inertial {
         /// the target: (signal, element (u32::MAX: none), lsb)
@@ -492,6 +494,12 @@ pub struct Sim {
     dumping: bool,
     /// signal changes are collected in `dirty` (dumping or recording history)
     track: bool,
+    /// a VPI value-change callback watches some signal (`vpi`)
+    vpi_on: bool,
+    /// VPI callbacks wait to run in the active region (`vpi.changed`, `vpi.now`)
+    vpi_pending: bool,
+    /// the VPI callbacks the simulator calls
+    vpi: vpi::VpiHooks,
     /// value history for the debug server
     history: Option<History>,
     /// all values are recorded at the end of the current time step
@@ -827,6 +835,9 @@ impl Sim {
             vcd: None,
             dumping: false,
             track: false,
+            vpi_on: false,
+            vpi_pending: false,
+            vpi: Default::default(),
             history: None,
             history_pending: false,
             dirty: Vec::new(),
@@ -882,6 +893,14 @@ impl Sim {
                 self.comb_wake();
             }
         }
+        // VPI: the libraries' startup routines, then cbEndOfCompile / cbStartOfSimulation
+        if crate::dpi::any_loaded() {
+            let outer = vpi::vpi_enter(self as *mut Sim);
+            crate::vpi::startup();
+            vpi::vpi_enter(outer);
+            let ks = std::mem::take(&mut self.vpi.start_of_sim);
+            self.vpi_fire(ks);
+        }
         let order: Vec<u32> =
             if self.prog.start_order.is_empty() { (0..self.nprocs).collect() } else { self.prog.start_order.clone() };
         for i in order {
@@ -925,6 +944,14 @@ impl Sim {
             }
             let (t, evs) = self.future.pop_first().unwrap();
             self.time = t;
+            if !self.vpi.next.is_empty() {
+                // (cbNextSimTime: before the events of the new time)
+                let ks = std::mem::take(&mut self.vpi.next);
+                self.vpi_fire(ks);
+                if self.finished {
+                    return RunState::Finished;
+                }
+            }
             // (the readers of sampled copies that changed: their values are this step's)
             for (s, old) in std::mem::take(&mut self.sample_changed) {
                 self.notify(s, old);
@@ -941,6 +968,7 @@ impl Sim {
                         self.nba_vals.extend_from_slice(&val);
                         self.push_generic(Nba { sig, res, off, sw });
                     }
+                    Fut::Vpi(k, w) => self.vpi_schedule(k, w, 0),
                     Fut::Inertial { key, gen, sig, res, sw, val } => {
                         if self.inertial.get(&key).is_some_and(|p| p.gen == gen) {
                             self.inertial.remove(&key);
@@ -959,6 +987,10 @@ impl Sim {
 
     /// Run the final blocks and flush the outputs.
     pub fn finish(&mut self) {
+        if !self.vpi.end_of_sim.is_empty() {
+            let ks = std::mem::take(&mut self.vpi.end_of_sim);
+            self.vpi_fire(ks);
+        }
         if let (Some(v), true) = (&mut self.vcd, self.dumping) {
             v.end(self.time);
         }

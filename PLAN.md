@@ -80,10 +80,19 @@ wait machinery must not assume static targets (A3).
    calls, objects by name and index (signals, array elements, bits, instances), the
    instance tree and the nets and variables of a scope, properties, values in every
    format, deposit, force and release (a library naming `vpi_put_value` makes every
-   signal forceable), time, errors, `vpi_printf`, `vpi_control(vpiFinish)`. Left (A4):
-   callbacks (as dynamic waiters, region hooks), `vlog_startup_routines` and `-m`,
-   `vpi_register_systf`, delayed puts, part selects, parameters, ports, nets of
-   generate scopes, SystemVerilog variable types (all variables are vpiReg).
+   signal forceable), time, errors, `vpi_printf`, `vpi_control(vpiFinish)`, declared
+   ranges (vpiLeftRange/vpiRightRange), `tf_dofinish` (`veriuser.h`);
+   `vlog_startup_routines` of every loaded library; callbacks (`Sim::vpi`, called
+   between active processes, after the writing regions, at the end of the time step):
+   cbValueChange (compared with the last value seen), cbAfterDelay, cbAtStartOfSimTime
+   (absolute time), cbReadWriteSynch, cbReadOnlySynch, cbAtEndOfSimTime, cbNextSimTime,
+   cbEndOfCompile, cbStart/EndOfSimulation; reasons for events that do not happen here
+   are accepted and never called. UVM's C code works with its VPI-only backend
+   (`-DVERILATOR` for `uvm_dpi.cc`): HDL backdoor read, deposit and part selects, command
+   line, regular expressions (that backend refuses force and release). Left (A4):
+   `vpi_register_systf`, delayed puts, part-select objects, parameters, ports, nets of
+   generate scopes, SystemVerilog variable types (all variables are vpiReg), exports
+   called from callbacks, cbForce/cbRelease/cbStmt, the changed element's index.
 8. **Maintenance** (when the code around them changes):
    - compiler pseudo calls: `$__ticks`, `$__str`, `$__strbits`, `$__toreal`, `$__tostring`,
      `$__tag_check`, `$__pattern` (`$__process_*` stay: the `std` package's interface);
@@ -101,8 +110,8 @@ wait machinery must not assume static targets (A3).
 10. **DPI-C** (clause 35, annexes H and I): levels 1 and 2 done (`lower/items.rs`
     `dpi_import`, compiler `foreign.rs`, `rt/dpi.rs`, `vm/foreign.rs`, CLI
     `crates/ferrooxide/src/foreign.rs`; tests `subr/dpi_*.v`, `tests/dpi`). Left:
-    - UVM's C code (`uvm_dpi.cc`): needs VPI handle lookup (item 7) for the HDL backdoor;
-      until then UVM keeps `-DUVM_NO_DPI`;
+    - UVM's C code (`uvm_dpi.cc`): works with `-DVERILATOR` (item 7); the sv-tests runner
+      still passes `-DUVM_NO_DPI`;
     - C thread-local storage differs between imported task calls;
     - open array arguments of exports; struct members that are unions, class handles,
       dynamic arrays or arrays of unpacked structs; unpacked struct members that are arrays

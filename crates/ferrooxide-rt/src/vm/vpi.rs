@@ -36,7 +36,124 @@ pub(crate) enum VpiPut {
     Release,
 }
 
+/// When the simulator calls a VPI callback (`crate::vpi::vpi_register_cb`).
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub(crate) enum VpiWhen {
+    /// when this signal changes (cbValueChange; the callback compares the value)
+    Change(u32),
+    /// in the active region (cbAfterDelay)
+    Now,
+    /// before the events of its time (cbAtStartOfSimTime)
+    Start,
+    /// once the regions that write are empty (cbReadWriteSynch)
+    ReadWrite,
+    /// at the end of the time step (cbReadOnlySynch)
+    ReadOnly,
+    /// when the time next moves (cbNextSimTime)
+    NextTime,
+    /// before the processes start (cbEndOfCompile, cbStartOfSimulation)
+    StartOfSim,
+    /// at the end (cbEndOfSimulation)
+    EndOfSim,
+}
+
+/// The VPI callbacks the simulator calls, by key, per kind.
+#[derive(Default)]
+pub(crate) struct VpiHooks {
+    /// value-change callbacks per signal
+    watch: HashMap<u32, Vec<u32>>,
+    /// value-change callbacks whose signal changed (each once)
+    changed: Vec<u32>,
+    /// callbacks for the active region
+    now: Vec<u32>,
+    /// cbReadWriteSynch callbacks of this time step
+    pub(super) rw: Vec<u32>,
+    /// cbReadOnlySynch callbacks of this time step
+    pub(super) ro: Vec<u32>,
+    /// cbNextSimTime callbacks
+    pub(super) next: Vec<u32>,
+    /// cbStartOfSimulation callbacks
+    pub(super) start_of_sim: Vec<u32>,
+    /// cbEndOfSimulation callbacks
+    pub(super) end_of_sim: Vec<u32>,
+}
+
 impl Sim {
+    /// Call callback `key` at `w`, `delay` ticks from now (a time-step region only).
+    pub(crate) fn vpi_schedule(&mut self, key: u32, w: VpiWhen, delay: u64) {
+        if delay > 0 {
+            self.future.entry(self.time + delay).or_default().push(Fut::Vpi(key, w));
+            return;
+        }
+        let h = &mut self.vpi;
+        match w {
+            VpiWhen::Change(sig) => {
+                h.watch.entry(sig).or_default().push(key);
+                self.vpi_on = true;
+            }
+            VpiWhen::Now | VpiWhen::Start => {
+                h.now.push(key);
+                self.vpi_pending = true;
+            }
+            VpiWhen::ReadWrite => h.rw.push(key),
+            VpiWhen::ReadOnly => h.ro.push(key),
+            VpiWhen::NextTime => h.next.push(key),
+            VpiWhen::StartOfSim => h.start_of_sim.push(key),
+            VpiWhen::EndOfSim => h.end_of_sim.push(key),
+        }
+    }
+
+    /// Callback `key` is removed: no longer called (a delayed one is dropped when due).
+    pub(crate) fn vpi_unschedule(&mut self, key: u32) {
+        let h = &mut self.vpi;
+        for l in [&mut h.changed, &mut h.now, &mut h.rw, &mut h.ro, &mut h.next, &mut h.start_of_sim, &mut h.end_of_sim] {
+            l.retain(|&k| k != key);
+        }
+        h.watch.retain(|_, l| {
+            l.retain(|&k| k != key);
+            !l.is_empty()
+        });
+        self.vpi_on = !h.watch.is_empty();
+    }
+
+    /// Signal `sig` changed: its value-change callbacks are due.
+    #[cold]
+    pub(super) fn vpi_changed(&mut self, sig: u32) {
+        let Some(l) = self.vpi.watch.get(&sig) else { return };
+        for &k in l {
+            if !self.vpi.changed.contains(&k) {
+                self.vpi.changed.push(k);
+            }
+        }
+        self.vpi_pending = true;
+    }
+
+    /// Call the callbacks due in the active region.
+    pub(super) fn vpi_run_pending(&mut self) {
+        while self.vpi_pending && !self.finished {
+            self.vpi_pending = false;
+            let mut ks = std::mem::take(&mut self.vpi.changed);
+            ks.append(&mut self.vpi.now);
+            self.vpi_fire(ks);
+        }
+    }
+
+    /// Call callbacks `ks`, in order; a value-change callback that stays registered keeps
+    /// its watch.
+    pub(super) fn vpi_fire(&mut self, ks: Vec<u32>) {
+        let outer = vpi_enter(self as *mut Sim);
+        for k in ks {
+            let keep = crate::vpi::fire(k);
+            if !keep && self.vpi.watch.values().any(|l| l.contains(&k)) {
+                self.vpi_unschedule(k);
+            }
+            if self.finished {
+                break;
+            }
+        }
+        vpi_enter(outer);
+    }
+
     /// The signal named `name` (full hierarchical name).
     pub(crate) fn vpi_signal(&self, name: &str) -> Option<u32> {
         self.prog.names.iter().find(|(n, _)| n == name).map(|x| x.1)

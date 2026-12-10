@@ -117,11 +117,29 @@ pub fn load(path: &str) -> Result<(), String> {
         return Err(format!("cannot load '{path}': {msg}"));
     }
     LOADED.fetch_add(1, Ordering::Relaxed);
+    HANDLES.lock().unwrap_or_else(|e| e.into_inner()).push(h as usize);
     // (a library that names vpi_put_value may force any signal)
     if std::fs::read(path).is_ok_and(|b| b.windows(13).any(|w| w == b"vpi_put_value")) {
         VPI_PUT.store(true, Ordering::Relaxed);
     }
     Ok(())
+}
+
+/// The handles of the loaded libraries.
+static HANDLES: std::sync::Mutex<Vec<usize>> = std::sync::Mutex::new(Vec::new());
+
+/// The addresses of symbol `name` in each loaded library that has one (once each).
+pub fn lookup_each(name: &str) -> Vec<usize> {
+    let Ok(c) = CString::new(name) else { return Vec::new() };
+    let mut out = Vec::new();
+    for &h in HANDLES.lock().unwrap_or_else(|e| e.into_inner()).iter() {
+        // SAFETY: dlsym on a handle dlopen gave, with a NUL-terminated name
+        let p = unsafe { libc::dlsym(h as *mut c_void, c.as_ptr()) } as usize;
+        if p != 0 && !out.contains(&p) {
+            out.push(p);
+        }
+    }
+    out
 }
 
 /// A loaded library calls `vpi_put_value`.

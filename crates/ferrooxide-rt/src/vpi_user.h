@@ -44,12 +44,15 @@ typedef PLI_UINT32 *vpiHandle;
 #define vpiTask 59
 #define vpiTimeVar 63
 #define vpiVarSelect 68
+#define vpiBitSelect 106
 #define vpiCallback 107
 #define vpiNetArray 114
 #define vpiRegArray 116
 
 /* relations */
+#define vpiLeftRange 79
 #define vpiParent 81
+#define vpiRightRange 83
 #define vpiScope 84
 #define vpiInternalScope 92
 #define vpiVariables 100
@@ -143,6 +146,24 @@ typedef PLI_UINT32 *vpiHandle;
 #define cbStartOfSimulation 11
 #define cbEndOfSimulation 12
 #define cbError 13
+#define cbTchkViolation 14
+#define cbStartOfSave 15
+#define cbEndOfSave 16
+#define cbStartOfRestart 17
+#define cbEndOfRestart 18
+#define cbStartOfReset 19
+#define cbEndOfReset 20
+#define cbEnterInteractive 21
+#define cbExitInteractive 22
+#define cbInteractiveScopeChange 23
+#define cbUnresolvedSystf 24
+#define cbAssign 25
+#define cbDeassign 26
+#define cbDisable 27
+#define cbPLIError 28
+#define cbSignal 29
+#define cbNBASynch 30
+#define cbAtEndOfSimTime 31
 
 /* SystemVerilog object types (sv_vpi_user.h) */
 #define vpiPackage 600
@@ -181,9 +202,12 @@ typedef struct t_vpi_delay {
   PLI_INT32 pulsere_flag;
 } s_vpi_delay, *p_vpi_delay;
 
+#ifndef VPI_VECVAL
+#define VPI_VECVAL
 typedef struct t_vpi_vecval {
   PLI_UINT32 aval, bval;
 } s_vpi_vecval, *p_vpi_vecval;
+#endif
 
 typedef struct t_vpi_strengthval {
   PLI_INT32 logic;
@@ -236,6 +260,9 @@ typedef struct t_vpi_error_info {
 #define vpiPLI 2
 #define vpiRun 3
 
+vpiHandle vpi_register_cb(p_cb_data cb_data_p);
+PLI_INT32 vpi_remove_cb(vpiHandle cb_obj);
+void vpi_get_cb_info(vpiHandle object, p_cb_data cb_data_p);
 vpiHandle vpi_handle_by_name(PLI_BYTE8 *name, vpiHandle scope);
 vpiHandle vpi_handle_by_index(vpiHandle object, PLI_INT32 indx);
 vpiHandle vpi_handle(PLI_INT32 type, vpiHandle refHandle);

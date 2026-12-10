@@ -1,0 +1,16 @@
+start of simulation
+v is [3:-2]
+@10 next time
+@10 change top.count = 1 (count)
+@10 change top.mem[2] = 5a (element)
+@20 change top.count = 2 (count)
+removing the count callback: 1
+@20 change top.v[1] = 1 (bit)
+@25 after delay (25)
+@25 read-write: count 2; d := 100
+@25 read-only: d 100 q 101 (same step)
+@32 start of time: count 3
+@40 change top.v[1] = 0 (bit)
+@40 read-only: d 100 q 101 (40)
+@50 d=100 q=101
+end of simulation: count 4, 5 changes
