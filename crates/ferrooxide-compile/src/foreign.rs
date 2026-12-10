@@ -212,7 +212,7 @@ impl<'a> Compiler<'a> {
         let (mut at, mut align) = (byte, 1u32);
         for (k, (mname, ft)) in f.fields.iter().enumerate() {
             let w = ft.width() as u32;
-            let bad = |c: &mut Self, why: &str| c.err(format!("argument '{name}' of an imported subroutine: member '{mname}' {why} is not supported"));
+            let bad = |c: &mut Self, why: &str| c.err(format!("argument '{name}' of a DPI-C subroutine: member '{mname}' {why} is not supported"));
             if ft.class.is_some() || ft.dyn_arr.is_some() {
                 return bad(self, "of a class or dynamic array type");
             }
@@ -228,41 +228,59 @@ impl<'a> Compiler<'a> {
                 align = align.max(a);
                 continue;
             }
-            let ty = match ft.leaf {
-                Leaf::Real if ft.short_real => CType::ShortReal,
+            // an unpacked array member: its elements, the left index first (in the highest
+            // bits)
+            let (et, n) = match &ft.unpacked_elem {
+                Some(e) => {
+                    if e.fields.as_ref().is_some_and(|x| !x.packed) {
+                        return bad(self, "(an array of unpacked structs)");
+                    }
+                    // (a scalar element got a [0:0] dimension in the array)
+                    let inner = if e.fields.is_none() && e.dims.is_empty() { 1 } else { e.dims.len() };
+                    let n: i64 = ft.dims[..ft.dims.len() - inner].iter().map(|&(l, r)| (l - r).abs() + 1).product();
+                    (&**e, n as u32)
+                }
+                None => (ft, 1),
+            };
+            let ew = w / n;
+            let ty = match et.leaf {
+                Leaf::Real if et.short_real => CType::ShortReal,
                 Leaf::Real => CType::Real,
                 Leaf::Str => CType::Str,
-                Leaf::Bits if ft.fields.is_some() => {
-                    if ft.two_state {
+                Leaf::Bits if et.fields.is_some() => {
+                    if et.two_state {
                         CType::BitVec
                     } else {
                         CType::LogicVec
                     }
                 }
-                Leaf::Bits if ft.dims.len() > 1 => return bad(self, "(an array or several packed dimensions)"),
-                Leaf::Bits if ft.int_kind && ft.two_state && ft.dims.len() == 1 => match w {
+                Leaf::Bits if et.int_kind && et.two_state && et.dims.len() == 1 => match ew {
                     8 => CType::Byte,
                     16 => CType::Short,
                     32 => CType::Int,
                     _ => CType::Long,
                 },
-                Leaf::Bits if w == 1 && ft.dims.is_empty() => {
-                    if ft.two_state {
+                Leaf::Bits if ew == 1 && et.dims.is_empty() => {
+                    if et.two_state {
                         CType::Bit
                     } else {
                         CType::Logic
                     }
                 }
-                Leaf::Bits if ft.two_state => CType::BitVec,
+                // (a packed array: one vector, H.7.6)
+                Leaf::Bits if et.two_state => CType::BitVec,
                 Leaf::Bits => CType::LogicVec,
             };
             let a = match ty {
                 CType::BitVec | CType::LogicVec => 4,
-                _ => ty.size(w) as u32,
+                _ => ty.size(ew) as u32,
             };
-            let start = at.next_multiple_of(a);
-            out.push(DpiMember { ty, w, bit: offs[k], byte: start });
-            at = start + ty.size(w) as u32;
+            let mut start = at.next_multiple_of(a);
+            for e in 0..n {
+                out.push(DpiMember { ty, w: ew, bit: offs[k] + (n - 1 - e) * ew, byte: start });
+                start += ty.size(ew) as u32;
+            }
+            at = start;
             align = align.max(a);
         }
         Ok(((at - byte).next_multiple_of(align), align))

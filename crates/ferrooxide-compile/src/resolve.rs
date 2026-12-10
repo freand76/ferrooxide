@@ -287,12 +287,14 @@ impl<'a> Compiler<'a> {
                         // an array member of an unpacked struct: a packed array of its
                         // elements
                         let mut outer = self.eval_dims(&m.dims, sid)?;
+                        let elem = Rc::new(p.clone());
                         p.int_kind = false;
                         if p.fields.is_none() && p.dims.is_empty() {
                             p.dims.push((0, 0));
                         }
                         outer.append(&mut p.dims);
                         p.dims = outer;
+                        p.unpacked_elem = Some(elem);
                     }
                     fields.push((m.name.clone(), p));
                 }
