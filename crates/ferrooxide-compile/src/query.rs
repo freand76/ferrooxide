@@ -8,7 +8,7 @@ use crate::*;
 
 /// The packed dimensions of a value of layout `p`: a struct is one more dimension of its
 /// whole width (IEEE 1800-2017 7.2.1).
-fn packed_dims(p: &Packed) -> Dims {
+pub(crate) fn packed_dims(p: &Packed) -> Dims {
     let mut d = p.dims.clone();
     if p.fields.is_some() {
         d.push((p.leaf_width() - 1, 0));
@@ -161,7 +161,7 @@ impl<'a> Compiler<'a> {
     }
 
     /// The fixed-size unpacked dimensions of signal `s`, (left, right) each.
-    fn sig_unpacked(&self, s: u32) -> Dims {
+    pub(crate) fn sig_unpacked(&self, s: u32) -> Dims {
         let info = self.sig(s);
         match self.sigs.md_dims.get(&s) {
             Some(d) => d.iter().map(|&d| left_right(d)).collect(),

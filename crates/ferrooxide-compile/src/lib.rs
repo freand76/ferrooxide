@@ -673,6 +673,9 @@ pub(crate) struct Sigs {
     pub(crate) md_dims: HashMap<u32, Vec<UnpackedDim>>,
     /// vectors with several packed dimensions (stored [W-1:0]): per dimension (left, right)
     pub(crate) packed_dims: HashMap<u32, Vec<(i64, i64)>>,
+    /// packed arrays of structs or unions (VPI): their packed dimensions, the element's
+    /// bits last
+    pub(crate) vpi_struct_dims: HashMap<u32, Vec<(i64, i64)>>,
     /// arrays declared with a descending range (`mem [N:0]`), for the $readmem warning
     pub(crate) desc_arrays: std::collections::HashSet<u32>,
     /// some named event exists (`.triggered` needs the rewrite in `md_norm`)
@@ -907,6 +910,14 @@ pub fn compile_dialect(
             }
         }
     }
+    // (VPI: the unpacked dimensions of the arrays)
+    for sg in 0..c.prog.signals.len() as u32 {
+        if c.prog.signals[sg as usize].depth > 0 {
+            let d = c.sig_unpacked(sg);
+            c.prog.vpi_dims.insert(sg, d);
+        }
+    }
+    c.prog.vpi_packed = c.sigs.packed_dims.iter().chain(&c.sigs.vpi_struct_dims).map(|(&s, d)| (s, d.clone())).collect();
     if let Some(e) = c.sigs.mem_error.take() {
         return Err(e);
     }

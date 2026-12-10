@@ -52,6 +52,7 @@ typedef PLI_UINT32 *vpiHandle;
 #define vpiBitSelect 106
 #define vpiCallback 107
 #define vpiNetArray 114
+#define vpiRange 115
 #define vpiRegArray 116
 #define vpiGenScopeArray 133
 #define vpiGenScope 134
@@ -214,6 +215,7 @@ typedef PLI_UINT32 *vpiHandle;
 #define vpiClassObj 621
 #define vpiChandleVar 622
 #define vpiPackedArrayVar 623
+#define vpiPacked 630
 #define vpiLogicVar vpiReg
 #define vpiArrayVar vpiRegArray
 #define vpiArrayNet vpiNetArray

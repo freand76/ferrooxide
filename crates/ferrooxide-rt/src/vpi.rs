@@ -137,6 +137,14 @@ const VPI_PORT_INDEX: c_int = 29;
 const VPI_LOW_CONN: c_int = 104;
 /// `vpiInstance` (IEEE 1800-2017 37.10: modules, interfaces, programs, packages)
 const VPI_INSTANCE: c_int = 745;
+/// `vpiMemoryWord`
+const VPI_MEMORY_WORD: c_int = 30;
+/// `vpiPacked`
+const VPI_PACKED: c_int = 630;
+/// `vpiPackedArrayVar`
+const VPI_PACKED_ARRAY_VAR: c_int = 623;
+/// `vpiRange`
+const VPI_RANGE: c_int = 115;
 /// `vpiPackage`
 const VPI_PACKAGE: c_int = 600;
 /// `vpiNamedBegin`
@@ -356,9 +364,25 @@ enum Obj {
         pos: u32,
         /// the number of bits (1: a bit)
         w: u32,
+        /// the number of packed dimensions it selects in (0: a bit or a part select); fewer
+        /// than the vector has: a packed subarray (`v[1]` of `logic [1:0][3:0] v`)
+        dim: u32,
         /// the name it was found by (`v[3]`)
         name: String,
     },
+    /// a subarray of a multi-dimensional array (`a[1]` of `a[0:1][0:3]`)
+    Sub {
+        /// the array
+        sig: u32,
+        /// its first element in memory
+        first: u32,
+        /// the number of the array's dimensions its name indexes
+        dim: u32,
+        /// the name it was found by (`a[1]`)
+        name: String,
+    },
+    /// an unpacked dimension of an array (vpiRange): its left and right bounds
+    Range(i64, i64),
     /// the objects `vpi_scan` gives
     Iter(VecDeque<*mut Obj>),
     /// an integer constant (a bound of a declared range)
@@ -839,24 +863,107 @@ fn find(s: &mut Sim, name: &str) -> Option<Obj> {
     }
     let index: i64 = ix.trim().parse().ok()?;
     match find(s, base)? {
-        Obj::Sig { sig, .. } if s.vpi_info(sig).depth > 0 => s.vpi_elem(sig, index).map(|elem| Obj::Word { sig, elem, name: name.to_string() }),
+        Obj::Sig { sig, .. } if s.vpi_info(sig).depth > 0 => index_into(s, sig, 0, 0, index, name),
+        Obj::Sub { sig, first, dim, .. } => index_into(s, sig, first, dim, index, name),
+        Obj::Sig { sig, .. } if s.vpi_packed(sig).len() > 1 => packed_into(s, sig, None, 0, s.vpi_info(sig).width, 0, index, name),
+        Obj::Word { sig, elem, .. } if s.vpi_packed(sig).len() > 1 => packed_into(s, sig, Some(elem), 0, s.vpi_info(sig).width, 0, index, name),
+        Obj::Bit { sig, elem, pos, w, dim, .. } if dim > 0 && (dim as usize) < s.vpi_packed(sig).len() => packed_into(s, sig, elem, pos, w, dim, index, name),
         Obj::Sig { sig, .. } => bit(s, sig, None, index, name),
         Obj::Word { sig, elem, .. } => bit(s, sig, Some(elem), index, name),
         _ => None,
     }
 }
 
+/// Element or subarray `index` (as declared) of the subarray of array `sig` whose first
+/// element is `first` and whose name indexes its first `dim` dimensions.
+fn index_into(s: &Sim, sig: u32, first: u32, dim: u32, index: i64, name: &str) -> Option<Obj> {
+    let d = s.vpi_dims(sig);
+    let &(l, r) = d.get(dim as usize)?;
+    if index < l.min(r) || index > l.max(r) {
+        return None;
+    }
+    let stride: u64 = d[dim as usize + 1..].iter().map(|&(l, r)| l.abs_diff(r) + 1).product();
+    let at = first + ((index - l.min(r)) as u64 * stride) as u32;
+    Some(if dim as usize + 1 == d.len() {
+        Obj::Word { sig, elem: at, name: name.to_string() }
+    } else {
+        Obj::Sub { sig, first: at, dim: dim + 1, name: name.to_string() }
+    })
+}
+
+/// Element `index` (as declared) of packed dimension `dim` of the bits `pos`.. (`w` of
+/// them) of vector `sig` (element `elem` of an array) that select in its first `dim`
+/// packed dimensions: a packed subarray, or a bit in the last dimension.
+#[allow(clippy::too_many_arguments)]
+fn packed_into(s: &Sim, sig: u32, elem: Option<u32>, pos: u32, w: u32, dim: u32, index: i64, name: &str) -> Option<Obj> {
+    let d = s.vpi_packed(sig);
+    let &(l, r) = d.get(dim as usize)?;
+    if index < l.min(r) || index > l.max(r) {
+        return None;
+    }
+    // (the element at the right bound holds the lowest bits)
+    let ew = w / (l.abs_diff(r) as u32 + 1);
+    Some(Obj::Bit { sig, elem, pos: pos + index.abs_diff(r) as u32 * ew, w: ew, dim: dim + 1, name: name.to_string() })
+}
+
+/// The packed dimensions a select or vector still has: from dimension `dim` on (a packed
+/// subarray's), or all of a vector's; those of a packed array of structs or unions end
+/// before the element's bits.
+fn packed_left(s: &Sim, o: &Obj) -> Vec<(i64, i64)> {
+    let (sig, from) = match *o {
+        Obj::Bit { sig, dim, .. } if dim > 0 => (sig, dim as usize),
+        Obj::Sig { sig, .. } if s.vpi_info(sig).depth == 0 => (sig, 0),
+        Obj::Word { sig, .. } => (sig, 0),
+        _ => return Vec::new(),
+    };
+    let mut d = s.vpi_packed(sig);
+    if struct_type(s, sig).is_some() {
+        d.pop();
+    }
+    d.into_iter().skip(from).collect()
+}
+
+/// vpiStructVar or vpiUnionVar for a variable of (a packed array of) packed structs or
+/// unions.
+fn struct_type(s: &Sim, sig: u32) -> Option<c_int> {
+    let t = s.vpi_info(sig).vpi_type as c_int;
+    matches!(t, VPI_STRUCT_VAR | VPI_UNION_VAR).then_some(t)
+}
+
+/// Signal `sig` is an array (not an element of one, `elem`).
+fn i_array(s: &Sim, sig: u32, elem: bool) -> bool {
+    s.vpi_info(sig).depth > 0 && !elem
+}
+
+/// The VPI type of vector `sig` (or of its packed subarray that selects in its first `dim`
+/// packed dimensions) when it is a packed array of structs or unions (vpiPackedArrayVar),
+/// or one of their elements.
+fn packed_struct_type(s: &Sim, sig: u32, dim: usize) -> Option<c_int> {
+    let t = struct_type(s, sig)?;
+    let n = s.vpi_packed(sig).len();
+    match () {
+        _ if n > 1 && dim + 1 < n => Some(VPI_PACKED_ARRAY_VAR),
+        _ if dim + 1 == n => Some(t),
+        _ => None,
+    }
+}
+
+/// The ranges of the dimensions of array `sig` from dimension `dim` on.
+fn ranges(s: &Sim, sig: u32, dim: u32) -> Vec<(i64, i64)> {
+    s.vpi_dims(sig).into_iter().skip(dim as usize).collect()
+}
+
 /// Bit `index` (as declared) of vector `sig` (element `elem` of an array).
 fn bit(s: &Sim, sig: u32, elem: Option<u32>, index: i64, name: &str) -> Option<Obj> {
     let i = s.vpi_info(sig);
     let pos = if i.msb >= i.lsb { index - i.lsb } else { i.lsb - index };
-    (pos >= 0 && pos < i.width as i64 && !i.real && !i.string).then(|| Obj::Bit { sig, elem, pos: pos as u32, w: 1, name: name.to_string() })
+    (pos >= 0 && pos < i.width as i64 && !i.real && !i.string).then(|| Obj::Bit { sig, elem, pos: pos as u32, w: 1, dim: 0, name: name.to_string() })
 }
 
 /// Part select `[a:b]` (indices as declared, either order) of vector `sig` (element `elem`).
 fn part(s: &Sim, sig: u32, elem: Option<u32>, a: i64, b: i64, name: &str) -> Option<Obj> {
     let (Obj::Bit { pos: pa, .. }, Obj::Bit { pos: pb, .. }) = (bit(s, sig, elem, a, name)?, bit(s, sig, elem, b, name)?) else { return None };
-    Some(Obj::Bit { sig, elem, pos: pa.min(pb), w: pa.abs_diff(pb) + 1, name: name.to_string() })
+    Some(Obj::Bit { sig, elem, pos: pa.min(pb), w: pa.abs_diff(pb) + 1, dim: 0, name: name.to_string() })
 }
 
 /// The object named `name`, in scope `scope` or from the top.
@@ -893,7 +1000,7 @@ pub unsafe extern "C" fn vpi_handle_by_index(h: *const c_void, index: c_int) -> 
     let Some(s) = sim() else { return std::ptr::null_mut() };
     // SAFETY: (the caller's)
     let name = match unsafe { obj(h) } {
-        Some(Obj::Sig { name, .. } | Obj::Word { name, .. }) => format!("{name}[{index}]"),
+        Some(Obj::Sig { name, .. } | Obj::Word { name, .. } | Obj::Sub { name, .. } | Obj::Bit { name, .. }) => format!("{name}[{index}]"),
         _ => return std::ptr::null_mut(),
     };
     find(s, &name).map_or(std::ptr::null_mut(), handle)
@@ -926,8 +1033,21 @@ pub unsafe extern "C" fn vpi_handle(ty: c_int, h: *const c_void) -> *mut c_void 
             }
         };
     }
+    // (the bounds of an unpacked dimension: of a range, or the first of an array's)
+    let bounds = match o {
+        Obj::Range(l, r) => Some((*l, *r)),
+        Obj::Sub { sig, dim, .. } => ranges(s, *sig, *dim).first().copied(),
+        Obj::Sig { sig, .. } if s.vpi_info(*sig).depth > 0 => ranges(s, *sig, 0).first().copied(),
+        // (a packed subarray, or a vector of several packed dimensions: the first)
+        Obj::Bit { dim, .. } if *dim > 0 => packed_left(s, o).first().copied(),
+        Obj::Sig { sig, .. } | Obj::Word { sig, .. } if s.vpi_packed(*sig).len() > 1 => packed_left(s, o).first().copied(),
+        _ => None,
+    };
+    if let (VPI_LEFT_RANGE | VPI_RIGHT_RANGE, Some((l, r))) = (ty, bounds) {
+        return handle(Obj::Const(if ty == VPI_LEFT_RANGE { l } else { r }));
+    }
     let name = match o {
-        Obj::Scope(n) | Obj::Sig { name: n, .. } | Obj::Word { name: n, .. } | Obj::Bit { name: n, .. } => n.clone(),
+        Obj::Scope(n) | Obj::Sig { name: n, .. } | Obj::Word { name: n, .. } | Obj::Bit { name: n, .. } | Obj::Sub { name: n, .. } => n.clone(),
         Obj::Param(k) => s.vpi_param(*k).name.clone(),
         Obj::Port(k) => {
             let p = s.vpi_port(*k);
@@ -946,13 +1066,10 @@ pub unsafe extern "C" fn vpi_handle(ty: c_int, h: *const c_void) -> *mut c_void 
             }
             handle(Obj::Const(if ty == VPI_LEFT_RANGE { i.msb } else { i.lsb }))
         }
-        (VPI_PARENT, Obj::Word { sig, .. } | Obj::Bit { sig, elem: None, .. }) => {
+        // (an element, subarray or select: what its name selects in)
+        (VPI_PARENT, Obj::Word { .. } | Obj::Bit { .. } | Obj::Sub { .. }) => {
             let base = name.rsplit_once('[').map_or(name.as_str(), |x| x.0);
-            handle(Obj::Sig { sig: *sig, name: base.to_string() })
-        }
-        (VPI_PARENT, Obj::Bit { sig, elem: Some(elem), .. }) => {
-            let base = name.rsplit_once('[').map_or(name.as_str(), |x| x.0);
-            handle(Obj::Word { sig: *sig, elem: *elem, name: base.to_string() })
+            find(s, base).map_or(std::ptr::null_mut(), handle)
         }
         (VPI_MODULE, _) => {
             // (the module instance around it, through generate and named blocks)
@@ -1019,6 +1136,46 @@ pub unsafe extern "C" fn vpi_iterate(ty: c_int, h: *const c_void) -> *mut c_void
                 .collect();
             return handle(Obj::Iter(items));
         }
+        // the unpacked dimensions of an array or subarray
+        Some(Obj::Sig { sig, .. }) if ty == VPI_RANGE && s.vpi_info(*sig).depth > 0 => {
+            return iter(ranges(s, *sig, 0).into_iter().map(|(l, r)| Obj::Range(l, r)).collect());
+        }
+        Some(Obj::Sub { sig, dim, .. }) if ty == VPI_RANGE => return iter(ranges(s, *sig, *dim).into_iter().map(|(l, r)| Obj::Range(l, r)).collect()),
+        // the packed dimensions of a vector or packed subarray
+        Some(o @ (Obj::Sig { .. } | Obj::Word { .. } | Obj::Bit { .. })) if ty == VPI_RANGE => {
+            let vector = match o {
+                Obj::Sig { sig, .. } | Obj::Word { sig, .. } => {
+                    let i = s.vpi_info(*sig);
+                    !i.real && !i.string && !i.event
+                }
+                _ => true,
+            };
+            return if vector { iter(packed_left(s, o).into_iter().map(|(l, r)| Obj::Range(l, r)).collect()) } else { std::ptr::null_mut() };
+        }
+        // the elements of an array or subarray, each dimension from left to right
+        Some(o @ (Obj::Sig { .. } | Obj::Sub { .. })) if matches!(ty, VPI_REG | VPI_NET | VPI_MEMORY_WORD | VPI_VARIABLES) => {
+            let start = match o {
+                Obj::Sig { sig, name } if s.vpi_info(*sig).depth > 0 => Obj::Sub { sig: *sig, first: 0, dim: 0, name: name.clone() },
+                Obj::Sub { sig, first, dim, name } => Obj::Sub { sig: *sig, first: *first, dim: *dim, name: name.clone() },
+                _ => return std::ptr::null_mut(),
+            };
+            let mut items = Vec::new();
+            let mut todo = vec![start];
+            while let Some(o) = todo.pop() {
+                let Obj::Sub { sig, first, dim, name } = o else {
+                    items.push(o);
+                    continue;
+                };
+                let (l, r) = ranges(s, sig, dim)[0];
+                let step = if l <= r { 1 } else { -1 };
+                // (pushed last to first: taken first to last)
+                for k in (0..=l.abs_diff(r) as i64).rev() {
+                    let i = l + k * step;
+                    todo.extend(index_into(s, sig, first, dim, i, &format!("{name}[{i}]")));
+                }
+            }
+            return iter(items);
+        }
         Some(_) => {
             error(format!("vpi_iterate: {ty} of this object is not supported"));
             return std::ptr::null_mut();
@@ -1077,6 +1234,14 @@ pub unsafe extern "C" fn vpi_iterate(ty: c_int, h: *const c_void) -> *mut c_void
         return std::ptr::null_mut();
     }
     handle(Obj::Iter(items))
+}
+
+/// An iterator over `items` (null when there are none).
+fn iter(items: Vec<Obj>) -> *mut c_void {
+    if items.is_empty() {
+        return std::ptr::null_mut();
+    }
+    handle(Obj::Iter(items.into_iter().map(|o| handle(o) as *mut Obj).collect()))
 }
 
 /// The next object of iterator `h`; at the end null, and the iterator is freed.
@@ -1190,9 +1355,15 @@ pub unsafe extern "C" fn vpi_get(prop: c_int, h: *const c_void) -> c_int {
                 _ => VPI_UNDEFINED,
             }
         }
-        Obj::Bit { sig, w, .. } => {
+        Obj::Bit { sig, w, dim, .. } => {
             let net = s.vpi_info(*sig).kind == SigKind::Wire;
+            // (a packed subarray is a vector)
+            let sub = *dim > 0 && (*dim as usize) < s.vpi_packed(*sig).len();
+            let st = if *dim > 0 { packed_struct_type(s, *sig, *dim as usize) } else { None };
             return match prop {
+                VPI_TYPE if st.is_some() => st.unwrap_or_default(),
+                VPI_PACKED if st.is_some() => 1,
+                VPI_TYPE if sub => if net { VPI_NET } else { VPI_REG },
                 VPI_TYPE if *w > 1 => VPI_PART_SELECT,
                 VPI_TYPE => if net { VPI_NET_BIT } else { VPI_REG_BIT },
                 VPI_SIZE => *w as c_int,
@@ -1202,12 +1373,33 @@ pub unsafe extern "C" fn vpi_get(prop: c_int, h: *const c_void) -> c_int {
                 _ => VPI_UNDEFINED,
             };
         }
+        Obj::Range(l, r) => {
+            return match prop {
+                VPI_TYPE => VPI_RANGE,
+                VPI_SIZE => (l.abs_diff(*r) + 1) as c_int,
+                _ => VPI_UNDEFINED,
+            }
+        }
+        Obj::Sub { sig, dim, .. } => {
+            let i = s.vpi_info(*sig);
+            return match prop {
+                VPI_TYPE => sig_type(s, *sig, false),
+                VPI_SIZE => ranges(s, *sig, *dim).iter().map(|&(l, r)| l.abs_diff(r) + 1).product::<u64>() as c_int,
+                VPI_SIGNED => i.signed as c_int,
+                VPI_ARRAY => 1,
+                VPI_SCALAR | VPI_VECTOR => 0,
+                _ => VPI_UNDEFINED,
+            };
+        }
         Obj::Sig { sig, .. } => (*sig, false),
         Obj::Word { sig, .. } => (*sig, true),
     };
+    let st = if i_array(s, sig, elem) { None } else { packed_struct_type(s, sig, 0) };
     let i = s.vpi_info(sig);
     let array = i.depth > 0 && !elem;
     match prop {
+        VPI_TYPE if st.is_some() => st.unwrap_or_default(),
+        VPI_PACKED if st.is_some() || i.vpi_type as c_int == VPI_ENUM_VAR => 1,
         VPI_TYPE => sig_type(s, sig, elem),
         VPI_SIZE if array => i.depth as c_int,
         VPI_SIZE => i.width as c_int,
@@ -1240,7 +1432,8 @@ pub unsafe extern "C" fn vpi_get_str(prop: c_int, h: *const c_void) -> *mut c_ch
     // SAFETY: (the caller's)
     let Some(o) = (unsafe { obj(h) }) else { return std::ptr::null_mut() };
     let name = match o {
-        Obj::Scope(n) | Obj::Sig { name: n, .. } | Obj::Word { name: n, .. } | Obj::Bit { name: n, .. } => n.clone(),
+        Obj::Scope(n) | Obj::Sig { name: n, .. } | Obj::Word { name: n, .. } | Obj::Bit { name: n, .. } | Obj::Sub { name: n, .. } => n.clone(),
+        Obj::Range(..) if prop == VPI_TYPE => return text(b"vpiRange"),
         Obj::Call(c) => {
             // SAFETY: a call in the program's code
             let c = unsafe { &**c };
@@ -1307,6 +1500,7 @@ pub unsafe extern "C" fn vpi_get_str(prop: c_int, h: *const c_void) -> *mut c_ch
                 VPI_PORT => "vpiPort",
                 VPI_ENUM_VAR => "vpiEnumVar",
                 VPI_STRUCT_VAR => "vpiStructVar",
+                VPI_PACKED_ARRAY_VAR => "vpiPackedArrayVar",
                 VPI_UNION_VAR => "vpiUnionVar",
                 VPI_GEN_SCOPE => "vpiGenScope",
                 VPI_PACKAGE => "vpiPackage",
@@ -1819,6 +2013,7 @@ pub unsafe extern "C" fn vpi_compare_objects(a: *const c_void, b: *const c_void)
         (Some(Obj::Scope(x)), Some(Obj::Scope(y))) => x == y,
         (Some(Obj::Sig { sig: x, .. }), Some(Obj::Sig { sig: y, .. })) => x == y,
         (Some(Obj::Word { sig: x, elem: e, .. }), Some(Obj::Word { sig: y, elem: f, .. })) => x == y && e == f,
+        (Some(Obj::Sub { sig: x, first: e, dim: d, .. }), Some(Obj::Sub { sig: y, first: f, dim: g, .. })) => x == y && e == f && d == g,
         (Some(Obj::Bit { sig: x, elem: e, pos: p, w: a, .. }), Some(Obj::Bit { sig: y, elem: f, pos: q, w: b, .. })) => x == y && e == f && p == q && a == b,
         _ => a == b,
     };
@@ -1920,7 +2115,8 @@ fn same_obj(o: &Obj) -> Option<Obj> {
     Some(match o {
         Obj::Sig { sig, name } => Obj::Sig { sig: *sig, name: name.clone() },
         Obj::Word { sig, elem, name } => Obj::Word { sig: *sig, elem: *elem, name: name.clone() },
-        Obj::Bit { sig, elem, pos, w, name } => Obj::Bit { sig: *sig, elem: *elem, pos: *pos, w: *w, name: name.clone() },
+        Obj::Sub { sig, first, dim, name } => Obj::Sub { sig: *sig, first: *first, dim: *dim, name: name.clone() },
+        Obj::Bit { sig, elem, pos, w, dim, name } => Obj::Bit { sig: *sig, elem: *elem, pos: *pos, w: *w, dim: *dim, name: name.clone() },
         _ => return None,
     })
 }

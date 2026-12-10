@@ -412,6 +412,11 @@ impl<'a> Compiler<'a> {
         }
         let s = self.new_signal(full, width, signed, depth, msb, lsb, arr_lo, kind);
         self.prog.signals[s as usize].vpi_type = sv_var_type(mg.kind, mg.ty.as_ref().map(|t| &t.r.packed));
+        // (VPI: a packed array of structs or unions keeps its dimensions, the element's
+        // bits last)
+        if let Some(p) = mg.ty.as_ref().map(|t| &t.r.packed).filter(|p| p.fields.is_some() && !p.dims.is_empty()) {
+            self.sigs.vpi_struct_dims.insert(s, crate::query::packed_dims(p));
+        }
         if depth > 0 {
             // (its array methods and assignments with queues take the paths of those)
             self.sigs.has_dyn = true;
@@ -641,6 +646,11 @@ impl<'a> Compiler<'a> {
         }
         let s = self.new_signal(full, width, signed, depth, msb, lsb, arr_lo, kind);
         self.prog.signals[s as usize].vpi_type = sv_var_type(mg.kind, mg.ty.as_ref().map(|t| &t.r.packed));
+        // (VPI: a packed array of structs or unions keeps its dimensions, the element's
+        // bits last)
+        if let Some(p) = mg.ty.as_ref().map(|t| &t.r.packed).filter(|p| p.fields.is_some() && !p.dims.is_empty()) {
+            self.sigs.vpi_struct_dims.insert(s, crate::query::packed_dims(p));
+        }
         if desc {
             self.sigs.desc_arrays.insert(s);
         }

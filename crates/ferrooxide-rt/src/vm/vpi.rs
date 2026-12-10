@@ -278,17 +278,27 @@ impl Sim {
         &self.prog.names
     }
 
+    /// The unpacked dimensions of array `sig`, (left, right) each, outermost first (none
+    /// for a signal that is no array).
+    pub(crate) fn vpi_dims(&self, sig: u32) -> Vec<(i64, i64)> {
+        let i = &self.prog.signals[sig as usize];
+        match self.prog.vpi_dims.get(&sig) {
+            Some(d) => d.clone(),
+            None if i.depth > 0 => vec![(i.arr_lo, i.arr_lo + i.depth as i64 - 1)],
+            None => Vec::new(),
+        }
+    }
+
+    /// The packed dimensions of vector `sig` (of an element of an array), (left, right)
+    /// each, outermost first.
+    pub(crate) fn vpi_packed(&self, sig: u32) -> Vec<(i64, i64)> {
+        let i = &self.prog.signals[sig as usize];
+        self.prog.vpi_packed.get(&sig).cloned().unwrap_or_else(|| vec![(i.msb, i.lsb)])
+    }
+
     /// A signal's declaration.
     pub(crate) fn vpi_info(&self, sig: u32) -> &SignalInfo {
         &self.prog.signals[sig as usize]
-    }
-
-    /// The memory element of index `index` of array `sig` (None outside it, or for a
-    /// signal that is no array).
-    pub(crate) fn vpi_elem(&self, sig: u32, index: i64) -> Option<u32> {
-        let info = &self.prog.signals[sig as usize];
-        let e = index - info.arr_lo;
-        (info.depth > 0 && e >= 0 && e < info.depth as i64).then_some(e as u32)
     }
 
     /// The value and unknown planes of `sig` (element `elem` of an array).

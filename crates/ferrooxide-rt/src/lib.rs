@@ -237,6 +237,13 @@ pub struct Program {
     pub vpi_packages: std::collections::HashSet<String>,
     /// the ports of the instances, in order (VPI)
     pub vpi_ports: Vec<PortInfo>,
+    /// the unpacked dimensions of each array signal as declared, (left, right) each,
+    /// outermost first (VPI); its elements are stored with the last dimension varying
+    /// fastest, each dimension from its lowest index
+    pub vpi_dims: std::collections::HashMap<u32, Vec<(i64, i64)>>,
+    /// the packed dimensions of each vector that has several, (left, right) each,
+    /// outermost first (VPI); its bits are stored as one vector [W-1:0]
+    pub vpi_packed: std::collections::HashMap<u32, Vec<(i64, i64)>>,
     /// the functions exported to foreign code (`export "DPI-C"`), each instance
     pub dpi_exports: Vec<dpi::DpiExport>,
     /// the order in which the processes start at time 0 (empty: by index)

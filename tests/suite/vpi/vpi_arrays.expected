@@ -1,0 +1,18 @@
+top.down: vpiRegArray size 4 [7:4] ranges [7:4]
+top.up: vpiRegArray size 4 [4:7] ranges [4:7]
+top.two: vpiRegArray size 8 [0:1] ranges [0:1] [31:28]
+top.nets: vpiNetArray size 6 [2:0] ranges [2:0] [1:0]
+top.two[1]: vpiRegArray size 4 [31:28] ranges [31:28]
+  elements of up: up[4]=20 up[5]=21 up[6]=22 up[7]=23
+  elements of two: two[0][31]=31 two[0][30]=30 two[0][29]=29 two[0][28]=28 two[1][31]=47 two[1][30]=46 two[1][29]=45 two[1][28]=44
+  elements of two[1]: two[1][31]=47 two[1][30]=46 two[1][29]=45 two[1][28]=44
+top.two[1][29] = 45, by name same, parent top.two[1], its parent top.two
+out of range: none none none
+top.p3: vpiReg size 24 [1:0] ranges [1:0] [2:0] [3:0]
+top.p3[1]: vpiReg size 12 [2:0] ranges [2:0] [3:0]
+top.pm[5]: vpiReg size 9 [0:2] ranges [0:2] [1:-1]
+top.p3[1][2]: vpiReg size 4 = 0001; p3[0][0][3] vpiRegBit 1
+top.ps: vpiPackedArrayVar size 48 [1:0] ranges [1:0] [2:0]
+top.ps[0][1]: vpiStructVar size 8 packed 1 = 89
+two[1][29]=99 down[5]=55
+p3=123456 pm[4]=xxx101xxx
