@@ -112,8 +112,8 @@ display. Some of the features above stop short of the full standard; the full li
 ferrooxide runner runs them: `tests/svtests.py`). Of the 14 left, 4 are CVA6 configurations
 whose file lists lack their configuration package, the rest need what the standard forbids or
 files that do not match. The [Ibex](https://github.com/lowRISC/ibex) RISC-V
-core's simple system (`ibex_simple_system`, about 150 Ibex and OpenTitan files), which
-sv-tests also runs, elaborates.
+core's simple system (`ibex_simple_system`, about 150 Ibex and OpenTitan files) runs its
+example programs, with the core's assertions checked (`tests/ibex.sh`).
 
 ## Usage
 
@@ -250,6 +250,7 @@ Debugging: `FX_TRACE=<time>` prints every process activation from that time on,
 cargo test --release      # own suite, lint test, parser snapshots
 tests/suite.sh [-v] [files|dirs]
 tests/svtests.py          # chipsalliance sv-tests (in ~/projects/sv-tests or $SV_TESTS)
+tests/ibex.sh [options]   # Ibex running its example programs (sv-tests' Ibex, RISC-V GCC)
 ```
 
 `tests/suite/<area>/*.v` is the test suite; `tests/suite.sh` runs every test with the JIT, the

@@ -5,7 +5,7 @@
   complete outside UVM. 14 left, all apparently unwinnable (need what the standard
   forbids, or files missing or not matching; 4 CVA6 configurations, since the sv-tests
   update of 2026-12-09, lack `cva6_config_pkg` in their file lists). Ibex
-  `ibex_simple_system` elaborates (`sv-tests/out/ibex-ferrooxide-repro.sh`).
+  `ibex_simple_system` runs its four example programs (`tests/ibex.sh`).
 - Speed vs Icarus (cycles, `speed` profile): cpuish 13x, mixed 19x, real design 10-13x.
 - Debug: `-i`, `--mcp` (JSON-RPC stdio), `--cdsp` (CXXRTL protocol, value history in
   `rt/history.rs`), `--vcd`/`--trace`, `--lint`.
@@ -65,8 +65,10 @@ wait machinery must not assume static targets (A3).
 5. **Debug front ends**: Surfer bugs upstream (stale `cached_time_range`, `signal_id` for
    CXXRTL; fixed locally in `/projects/surfer`); MCP over HTTP and history queries; CDSP
    arrays, port directions, diagnostics; interactive watch/conditional breakpoints.
-6. **Performance** (only an instructions check after runtime changes for now): `notify`
-   (biggest), timing wheel for `Sim::future`, wide ops leaving the JIT, inline multi-driver
+6. **Performance** (only an instructions check after runtime changes for now): Ibex
+   (`tests/ibex.sh --stats`) runs ~19k clock cycles/s (RV32IMC, ~300 activations a cycle)
+   and ~4k with `SecureIbex` (lockstep, ~1300 activations a cycle; `dit_test` 176 s);
+   `notify` (biggest), timing wheel for `Sim::future`, wide ops leaving the JIT, inline multi-driver
    resolution, A3 instance checks. Cycles vary ±4% with layout: compare instructions too.
 7. **Outputs / Verilog-2005 rest**: FST, VCD of arrays, `$dumpvars` arguments, VPI (A4:
    handle tree, put via force-mask path, callbacks as dynamic waiters, region hooks),
