@@ -90,7 +90,7 @@ wait machinery must not assume static targets (A3).
    cbValueChange (compared with the last value seen), cbAfterDelay, cbAtStartOfSimTime
    (absolute time), cbReadWriteSynch, cbReadOnlySynch, cbAtEndOfSimTime, cbNextSimTime,
    cbEndOfCompile, cbStart/EndOfSimulation; delayed puts (inertial ones replace the
-   object's pending inertial put); int/byte/shortint/longint/bit/time variable types;
+   object's pending inertial put); int/byte/shortint/longint/bit/time/enum/struct/union variable types;
    parameters (`Program::params`: by name, `pkg::name`, iterated, vpiLocalParam,
    vpiConstType), generate blocks, named blocks and packages as scopes, part selects;
    ports (`Program::vpi_ports`: in order, direction, index, value, vpiLowConn); reasons for events that do not happen here
@@ -99,7 +99,7 @@ wait machinery must not assume static targets (A3).
    line, regular expressions (that backend refuses force and release). Left (A4):
    arguments of system tasks as expressions (vpiOperation without operands),
    their values only during the call, vpiHighConn of ports, generate scope arrays (vpiGenScopeArray),
-   array parameters, enum/struct/chandle variable types (vpiReg, chandle vpiLongIntVar),
+   array parameters, chandle variables (vpiLongIntVar), arrays of structs or enums (vpiReg),
    vpiReturnEvent and cancelling events, exports
    called from callbacks, cbForce/cbRelease/cbStmt, the changed element's index.
 8. **Maintenance** (when the code around them changes):

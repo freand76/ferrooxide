@@ -899,6 +899,14 @@ pub fn compile_dialect(
         pk.sort();
         c.prog.packages = pk;
     }
+    // (VPI: variables of an enum type are vpiEnumVar)
+    for &sg in c.enums.sigs.keys() {
+        if let Some(i) = c.prog.signals.get_mut(sg as usize) {
+            if i.depth == 0 && !matches!(i.vpi_type, 618 | 619) && i.kind != rt::SigKind::Wire {
+                i.vpi_type = 617;
+            }
+        }
+    }
     if let Some(e) = c.sigs.mem_error.take() {
         return Err(e);
     }

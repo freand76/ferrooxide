@@ -147,6 +147,12 @@ const VPI_PART_SELECT: c_int = 42;
 const VPI_PARAMETER: c_int = 41;
 /// `vpiLocalParam`
 const VPI_LOCAL_PARAM: c_int = 70;
+/// `vpiEnumVar`
+const VPI_ENUM_VAR: c_int = 617;
+/// `vpiStructVar`
+const VPI_STRUCT_VAR: c_int = 618;
+/// `vpiUnionVar`
+const VPI_UNION_VAR: c_int = 619;
 /// `vpiParent`
 const VPI_PARENT: c_int = 81;
 /// `vpiScope`
@@ -1024,7 +1030,7 @@ pub unsafe extern "C" fn vpi_iterate(ty: c_int, h: *const c_void) -> *mut c_void
                 }
             }
         }
-        VPI_NET | VPI_REG | VPI_VARIABLES | VPI_MEMORY | VPI_REG_ARRAY | VPI_NET_ARRAY | VPI_INTEGER_VAR | VPI_REAL_VAR | VPI_STRING_VAR | VPI_TIME_VAR | VPI_LONG_INT_VAR | VPI_SHORT_INT_VAR | VPI_INT_VAR | VPI_BYTE_VAR | VPI_BIT_VAR => {
+        VPI_NET | VPI_REG | VPI_VARIABLES | VPI_MEMORY | VPI_REG_ARRAY | VPI_NET_ARRAY | VPI_INTEGER_VAR | VPI_REAL_VAR | VPI_STRING_VAR | VPI_TIME_VAR | VPI_LONG_INT_VAR | VPI_SHORT_INT_VAR | VPI_INT_VAR | VPI_BYTE_VAR | VPI_BIT_VAR | VPI_ENUM_VAR | VPI_STRUCT_VAR | VPI_UNION_VAR => {
             let Some(sc) = scope else { return std::ptr::null_mut() };
             let prefix = format!("{sc}.");
             let names: Vec<(String, u32)> = s.vpi_names().iter().filter(|(n, _)| n.strip_prefix(&prefix).is_some_and(|r| !r.contains('.'))).cloned().collect();
@@ -1290,6 +1296,9 @@ pub unsafe extern "C" fn vpi_get_str(prop: c_int, h: *const c_void) -> *mut c_ch
                 VPI_ITERATOR => "vpiIterator",
                 VPI_PARAMETER => "vpiParameter",
                 VPI_PORT => "vpiPort",
+                VPI_ENUM_VAR => "vpiEnumVar",
+                VPI_STRUCT_VAR => "vpiStructVar",
+                VPI_UNION_VAR => "vpiUnionVar",
                 VPI_GEN_SCOPE => "vpiGenScope",
                 VPI_PACKAGE => "vpiPackage",
                 VPI_PART_SELECT => "vpiPartSelect",

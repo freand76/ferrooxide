@@ -6,4 +6,8 @@ top.bt vpiBitVar 4 0
 top.t vpiTimeVar 64 0
 top.g vpiReg 3 0
 top.w vpiNet 1 0
+top.e vpiEnumVar 2 0
+top.st vpiStructVar 8 0
+top.un vpiUnionVar 8 0
+top.ie vpiEnumVar 32 1
 int var i

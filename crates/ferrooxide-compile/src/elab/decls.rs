@@ -411,7 +411,7 @@ impl<'a> Compiler<'a> {
             return Ok(());
         }
         let s = self.new_signal(full, width, signed, depth, msb, lsb, arr_lo, kind);
-        self.prog.signals[s as usize].vpi_type = sv_var_type(mg.kind);
+        self.prog.signals[s as usize].vpi_type = sv_var_type(mg.kind, mg.ty.as_ref().map(|t| &t.r.packed));
         if depth > 0 {
             // (its array methods and assignments with queues take the paths of those)
             self.sigs.has_dyn = true;
@@ -640,7 +640,7 @@ impl<'a> Compiler<'a> {
             return Ok(());
         }
         let s = self.new_signal(full, width, signed, depth, msb, lsb, arr_lo, kind);
-        self.prog.signals[s as usize].vpi_type = sv_var_type(mg.kind);
+        self.prog.signals[s as usize].vpi_type = sv_var_type(mg.kind, mg.ty.as_ref().map(|t| &t.r.packed));
         if desc {
             self.sigs.desc_arrays.insert(s);
         }
@@ -915,9 +915,18 @@ fn integral(p: &crate::types::Packed) -> bool {
     p.fields.as_ref().is_none_or(|f| f.packed) && p.leaf == crate::types::Leaf::Bits && p.class.is_none() && p.dyn_arr.is_none() && p.enum_names.is_none()
 }
 
-/// The VPI type of a variable of SystemVerilog type `k` (IEEE 1800-2017 37.17,
-/// `sv_vpi_user.h`; 0: the one its kind gives).
-fn sv_var_type(k: NetKind) -> u16 {
+/// The VPI type of a variable of SystemVerilog type `k` (with layout `p`; IEEE 1800-2017
+/// 37.17, `sv_vpi_user.h`; 0: the one its kind gives).
+fn sv_var_type(k: NetKind, p: Option<&crate::types::Packed>) -> u16 {
+    if k == NetKind::Wire {
+        return 0;
+    }
+    match p {
+        Some(p) if p.enum_names.is_some() && p.enum_dims == 0 => return 617,
+        Some(p) if p.fields.as_ref().is_some_and(|f| f.union) => return 619,
+        Some(p) if p.fields.is_some() => return 618,
+        _ => {}
+    }
     match k {
         NetKind::Int(8) => 614,
         NetKind::Int(16) => 611,
