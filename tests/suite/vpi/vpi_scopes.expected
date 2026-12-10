@@ -11,6 +11,7 @@ vpiGenScope g[1] reg:r (module top)
   vpiGenScope deep reg:z (module top)
 vpiNamedBegin main reg:t (module top)
 vpiModule u reg:q (module top)
+instances: vpiPackage p vpiModule top
 top.g[1].r: top.g[1].r
 top.a[5:2]: vpiPartSelect size 4 = 1101
 top.m[1][7:4] = 1100; top.a[9:0] not found

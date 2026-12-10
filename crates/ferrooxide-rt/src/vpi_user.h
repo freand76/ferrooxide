@@ -197,6 +197,7 @@ typedef PLI_UINT32 *vpiHandle;
 
 /* SystemVerilog object types (sv_vpi_user.h) */
 #define vpiPackage 600
+#define vpiInstance 745
 #define vpiInterface 601
 #define vpiProgram 602
 #define vpiLongIntVar 610

@@ -135,6 +135,8 @@ const VPI_DIRECTION: c_int = 20;
 const VPI_PORT_INDEX: c_int = 29;
 /// `vpiLowConn`
 const VPI_LOW_CONN: c_int = 104;
+/// `vpiInstance` (IEEE 1800-2017 37.10: modules, interfaces, programs, packages)
+const VPI_INSTANCE: c_int = 745;
 /// `vpiPackage`
 const VPI_PACKAGE: c_int = 600;
 /// `vpiNamedBegin`
@@ -987,7 +989,8 @@ fn sig_type(s: &Sim, sig: u32, elem: bool) -> c_int {
 }
 
 /// An iterator over the objects of type `ty` in scope `h` (the top modules for a null
-/// `h` and vpiModule); null when there are none.
+/// `h` and vpiModule, the top modules and the packages for vpiInstance); null when there
+/// are none.
 ///
 /// # Safety
 /// `h` must be null or a handle.
@@ -1023,9 +1026,15 @@ pub unsafe extern "C" fn vpi_iterate(ty: c_int, h: *const c_void) -> *mut c_void
     };
     let mut items: VecDeque<*mut Obj> = VecDeque::new();
     match ty {
-        VPI_MODULE | VPI_INTERNAL_SCOPE | VPI_GEN_SCOPE | VPI_NAMED_BEGIN | VPI_PACKAGE => {
+        VPI_MODULE | VPI_INSTANCE | VPI_INTERNAL_SCOPE | VPI_GEN_SCOPE | VPI_NAMED_BEGIN | VPI_PACKAGE => {
             for n in s.vpi_scopes() {
-                if parent_scope(s, &n) == scope && (ty == VPI_INTERNAL_SCOPE || scope_type(s, &n) == ty) {
+                let t = scope_type(s, &n);
+                let ok = match ty {
+                    VPI_INTERNAL_SCOPE => true,
+                    VPI_INSTANCE => t == VPI_MODULE || t == VPI_PACKAGE,
+                    _ => t == ty,
+                };
+                if parent_scope(s, &n) == scope && ok {
                     items.push_back(handle(Obj::Scope(n)) as *mut Obj);
                 }
             }

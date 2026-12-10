@@ -3,7 +3,7 @@
 // VPI objects for parameters (IEEE 1800-2017 37.18, vpiParameter: by name, in a package,
 // local, real, string, overridden; iterated; not writable), generate blocks and named
 // blocks as scopes (vpiGenScope, vpiNamedBegin, vpiInternalScope, vpiModule through
-// them), and part selects (vpiPartSelect: read, written, written with a delay).
+// them, vpiInstance from null: top modules and packages), and part selects (vpiPartSelect: read, written, written with a delay).
 package p;
   parameter int K = 42;
 endpackage

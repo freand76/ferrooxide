@@ -51,6 +51,10 @@ void probe(void) {
   s_vpi_error_info e;
   if (vpi_chk_error(&e)) vpi_printf("error: %s\n", e.message);
   tree(h("top"), 0);
+  it = vpi_iterate(vpiInstance, NULL);
+  vpi_printf("instances:");
+  while (it && (x = vpi_scan(it))) vpi_printf(" %s %s", vpi_get_str(vpiType, x), vpi_get_str(vpiName, x));
+  vpi_printf("\n");
   vpi_printf("top.g[1].r: %s\n", vpi_get_str(vpiFullName, h("top.g[1].r")));
 
   vpiHandle ps = h("top.a[5:2]");
