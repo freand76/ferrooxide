@@ -118,11 +118,45 @@ pub fn load(path: &str) -> Result<(), String> {
     }
     LOADED.fetch_add(1, Ordering::Relaxed);
     HANDLES.lock().unwrap_or_else(|e| e.into_inner()).push(h as usize);
-    // (a library that names vpi_put_value may force any signal)
+    note_vpi_put(path);
+    Ok(())
+}
+
+/// A library that names `vpi_put_value` may force any signal: note it if the one at
+/// `path` does.
+fn note_vpi_put(path: &str) {
     if std::fs::read(path).is_ok_and(|b| b.windows(13).any(|w| w == b"vpi_put_value")) {
         VPI_PUT.store(true, Ordering::Relaxed);
     }
-    Ok(())
+}
+
+/// The paths of the shared objects loaded in the process (not the program itself).
+pub fn loaded_objects() -> Vec<String> {
+    /// `dl_iterate_phdr`'s callback: adds each object's path to the vector at `data`.
+    unsafe extern "C" fn each(info: *mut libc::dl_phdr_info, _: usize, data: *mut c_void) -> c_int {
+        // SAFETY: the callback's arguments as dl_iterate_phdr gives them; data is the vector
+        unsafe {
+            let name = (*info).dlpi_name;
+            if !name.is_null() && *name != 0 {
+                (*(data as *mut Vec<String>)).push(CStr::from_ptr(name).to_string_lossy().into_owned());
+            }
+        }
+        0
+    }
+    let mut out: Vec<String> = Vec::new();
+    // SAFETY: the callback only reads the entries and writes the vector, during the call
+    unsafe { libc::dl_iterate_phdr(Some(each), &mut out as *mut Vec<String> as *mut c_void) };
+    out
+}
+
+/// The libraries that foreign code loaded itself since `before` was taken
+/// (`loaded_objects`): note those that name `vpi_put_value`.
+pub fn note_loaded_since(before: &[String]) {
+    for p in loaded_objects() {
+        if !before.contains(&p) {
+            note_vpi_put(&p);
+        }
+    }
 }
 
 /// The handles of the loaded libraries.

@@ -2133,8 +2133,10 @@ pub(crate) fn fire(key: u32) -> bool {
 
 /// Run the `vlog_startup_routines` of the loaded libraries (IEEE 1800-2017 36.9.1): before
 /// the design is compiled, so that it may call the system tasks and functions they
-/// register.
+/// register. A library a routine loads itself that names `vpi_put_value` makes every
+/// signal forceable, as one loaded from the command line does.
 pub fn startup() {
+    let before = crate::dpi::loaded_objects();
     for a in crate::dpi::lookup_each("vlog_startup_routines") {
         let mut p = a as *const Option<unsafe extern "C" fn()>;
         // SAFETY: the null-terminated array of routines the standard defines
@@ -2145,6 +2147,7 @@ pub fn startup() {
             }
         }
     }
+    crate::dpi::note_loaded_since(&before);
 }
 
 /// `tf_dofinish` (`veriuser.h`): as `vpi_control(vpiFinish)`.

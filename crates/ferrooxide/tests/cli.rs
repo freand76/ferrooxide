@@ -94,6 +94,38 @@ fn dpi_sv_lib() {
     assert_eq!(out.status.code(), Some(0));
 }
 
+/// VPI: a library that a startup routine loads itself (tests/vpi_loaded: boot.c loads
+/// impl.c's library) may force any signal, as one named on the command line may.
+#[test]
+fn vpi_library_loaded_at_startup() {
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let st = std::process::Command::new("cargo").args(["build", "--release", "-q"]).current_dir(&root).status().unwrap();
+    assert!(st.success());
+    let dir = std::env::temp_dir().join(format!("ferrooxide-vpiload-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    for (lib, src) in [("boot.so", "boot.c"), ("impl.so", "impl.c")] {
+        let st = std::process::Command::new("cc")
+            .args(["-shared", "-fPIC", "-I", "crates/ferrooxide-rt/src", "-o"])
+            .arg(dir.join(lib))
+            .arg(format!("tests/vpi_loaded/{src}"))
+            .current_dir(&root)
+            .status()
+            .unwrap();
+        assert!(st.success());
+    }
+    let out = std::process::Command::new(root.join("target/release/ferrooxide"))
+        .arg("-q")
+        .arg(dir.join("boot.so"))
+        .arg("tests/vpi_loaded/force.v")
+        .env("FX_VPI_IMPL", dir.join("impl.so"))
+        .current_dir(&root)
+        .output()
+        .unwrap();
+    let _ = std::fs::remove_dir_all(&dir);
+    assert_eq!(String::from_utf8_lossy(&out.stdout), "PASSED\n", "{}", String::from_utf8_lossy(&out.stderr));
+    assert_eq!(out.status.code(), Some(0));
+}
+
 /// Interactive mode: a command script on stdin (run, step, print, force, release, set, list).
 #[test]
 fn interactive_commands() {
