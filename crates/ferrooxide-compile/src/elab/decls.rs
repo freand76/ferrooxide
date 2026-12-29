@@ -657,6 +657,10 @@ impl<'a> Compiler<'a> {
         if let Some(p) = mg.ty.as_ref().map(|t| &t.r.packed).filter(|p| p.fields.is_some() && !p.dims.is_empty()) {
             self.sigs.vpi_struct_dims.insert(s, crate::query::packed_dims(p));
         }
+        if let Some(d) = pk.take() {
+            self.sigs.packed_dims.insert(s, d);
+            self.scopes[sid].syms.insert(format!("$flat:{name}"), Sym::Sig(s));
+        }
         if desc {
             self.sigs.desc_arrays.insert(s);
         }
