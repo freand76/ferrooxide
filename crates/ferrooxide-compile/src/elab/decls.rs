@@ -538,6 +538,12 @@ impl<'a> Compiler<'a> {
         // `$flat:name`; a view when the element types differ)
         let mut md_view = false;
         let mut by_elem: Option<Vec<Expr>> = None;
+        // an array port connected to an assignment pattern: element by element (IEEE
+        // 1800-2017 10.9, 23.3.3)
+        let by_pattern = depth > 0 && dir != Dir::Inout && matches!(conn.kind, ExprKind::Pattern(..));
+        if by_pattern && dir == Dir::Output && !positional_pattern(conn) {
+            return self.err(format!("the assignment pattern connected to output port '{name}' is a target: only positional items are allowed"));
+        }
         let md_alias = match (&md, &conn.kind) {
             (Some(d), ExprKind::Ident(_) | ExprKind::Hier(_)) if pk.is_none() && !is_real && !mg.tparam => match self.resolve_base(conn, ps)? {
                 Some(crate::expr::Base::Sig(a)) => {
@@ -560,7 +566,7 @@ impl<'a> Compiler<'a> {
         };
         if let Some(a) = md_alias {
             aliased = Some(a);
-        } else if depth > 0 {
+        } else if depth > 0 && !by_pattern {
             let typed = mg.ty.as_ref().is_some_and(|t| t.r.packed.fields.is_some()) || mg.tparam;
             let same = match self.whole_array(conn, ps)? {
                 Some((a, _)) => {
@@ -673,9 +679,31 @@ impl<'a> Compiler<'a> {
         if mg.kind == NetKind::String {
             self.mark_string(s);
         }
+        if by_pattern {
+            self.mark_two_state(s, mg.kind);
+        }
         self.scopes[sid].syms.insert(name.clone(), Sym::Sig(s));
         self.set_layout(s, &name, layout, sid)?;
         let line = self.line;
+        if by_pattern {
+            // (the port by a hidden name in the parent's scope, where the pattern's items are)
+            let hidden = format!("$port{s}");
+            self.scopes[ps].syms.insert(hidden.clone(), Sym::Sig(s));
+            self.scopes[ps].syms.insert(format!("$flat:{hidden}"), Sym::Sig(s));
+            if let Some(d) = md {
+                self.sigs.md_dims.insert(s, d);
+                self.scopes[sid].syms.insert(format!("$flat:{name}"), Sym::Sig(s));
+            }
+            let pairs = self.array_pairs(&ExprKind::Ident(hidden).into(), conn, ps)?;
+            for (o, t) in pairs.expect("an array port is an array") {
+                let (lhs, rhs) = if dir == Dir::Input { (o, t) } else { (t, o) };
+                self.push_job(Job::Assign { lhs, rhs, delay: None, scope: ps, line });
+            }
+            if let Some(init) = mg.init {
+                self.decl_init(init, s, kind, mg.kind, is_real, depth, width, mg.strength, mg.delay, &name, sid)?;
+            }
+            return Ok(());
+        }
         if let Some(theirs) = by_elem {
             // (the port's elements, by a hidden name in the parent's scope)
             let hidden = format!("$port{s}");
@@ -955,5 +983,14 @@ fn sv_var_type(k: NetKind, p: Option<&crate::types::Packed>) -> u16 {
         NetKind::Bit => 620,
         NetKind::Time => 63,
         _ => 0,
+    }
+}
+
+/// Assignment pattern `e` has only positional items, also in the patterns nested in it, as
+/// the target of an assignment must (IEEE 1800-2017 10.9).
+fn positional_pattern(e: &Expr) -> bool {
+    match &e.kind {
+        ExprKind::Pattern(_, items) => items.iter().all(|i| matches!(i, PatItem::Pos(v) if positional_pattern(v))),
+        _ => true,
     }
 }
