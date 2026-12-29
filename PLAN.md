@@ -1,8 +1,8 @@
 # ferrooxide — plan
 
-## Status (2026-12-09)
-- sv-tests 5095/5109 (99.7%), baseline `target/svtests-baseline.res`; chapters 5, 6, 11, 20
-  complete outside UVM. 14 left, all apparently unwinnable (need what the standard
+## Status (2026-12-29)
+- sv-tests 5102/5111 (99.8%), baseline `target/svtests-baseline.res`; chapters 5, 6, 11, 20
+  complete outside UVM. 9 left, all apparently unwinnable (need what the standard
   forbids, or files missing or not matching; 4 CVA6 configurations, since the sv-tests
   update of 2026-12-09, lack `cva6_config_pkg` in their file lists). Ibex
   `ibex_simple_system` runs its four example programs (`tests/ibex.sh`).

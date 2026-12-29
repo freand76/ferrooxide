@@ -25,8 +25,9 @@ Debug: `--dump-ast`, `--dump-code`, `--stats`, `--parse-only`, `--elab-only`,
   not from another simulator. Exception: code the standard does not allow may be accepted
   when sv-tests or real designs use it and its meaning is unambiguous; it then gives a
   warning, has a test, and its comment says it is an extension. Never a silent one, and
-  legal code always behaves as the standard says. Then `tests/svtests.py`: nothing worse than the baseline;
-  refresh it with `--baseline` after committing.
+  legal code always behaves as the standard says (`-Werror` makes warnings errors). Then
+  `tests/svtests.py`: nothing worse than the baseline; refresh it with `--baseline` after
+  committing.
 - New syntax: own node in `syntax/tree.rs` (no `$__` pseudo calls, no reused nodes) and a
   parser snapshot in `crates/ferrooxide-front/tests/parse/` (review the `.ast` diff).
 - Front end resolves no names except type names; the compiler gives names meaning. The

@@ -1,0 +1,1 @@
+udp_empty_input.v:15: warning: input terminal 3 (f) of primitive 'buf2' is unconnected and reads as x

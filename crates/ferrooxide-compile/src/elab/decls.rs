@@ -105,7 +105,7 @@ impl<'a> Compiler<'a> {
             self.merge_types(&name, &mut mg, sid)?;
             if let (true, Some(l)) = (mg.scalar_port && mg.dir.is_some(), mg.vec_line) {
                 if let Some((a, b)) = mg.range {
-                    self.scalar_port(&name, l, a, b)?;
+                    self.scalar_port(&name, l, a, b, false)?;
                 }
             }
             if port_list.is_some_and(|p| !p.contains(&name)) {

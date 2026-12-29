@@ -37,7 +37,11 @@ options:
   -P<top>.<p>=<v>   value of parameter p of top-level module top (a number, a real or a
                     quoted string)
   -gno-io-range-error  a port declared without a range whose net declaration has one is
-                    a warning (default: an error); -Wno-anachronisms: not even that
+                    a warning, -gio-range-error: an error (default: a warning for arguments
+                    of tasks and functions, an error for module ports);
+                    -Wno-anachronisms: no such warnings
+  -Werror           elaboration warnings are errors: exit status 1, nothing is simulated
+                    (warnings while the simulation runs do not count)
   --timescale <u>/<p>  time unit and precision of design elements the source gives none
                     (as a `timescale before the first file; default 1ns/1ns)
   -u                every file is a compilation unit of its own (macros, `timescale,
@@ -86,6 +90,7 @@ fn main() -> ExitCode {
     let mut files = Vec::new();
     let mut plusargs = Vec::new();
     let mut fileline = false;
+    let mut werror = false;
     let mut tops = Vec::new();
     let mut opts = ferrooxide_front::Options::default();
     let mut stats = false;
@@ -191,8 +196,9 @@ fn main() -> ExitCode {
             "-g2005" | "-g2001" | "-g1995" => dialect.v2005 = true,
             "-g2005-sv" | "-g2009" | "-g2012" | "-g2017" => dialect.v2005 = false,
             "-gspecify" => dialect.specify = true,
-            "-gno-io-range-error" => dialect.io_range_warn = true,
-            "-gio-range-error" => dialect.io_range_warn = false,
+            "-gno-io-range-error" => dialect.io_range_warn = Some(true),
+            "-gio-range-error" => dialect.io_range_warn = Some(false),
+            "-Werror" => werror = true,
             "-Wno-anachronisms" => dialect.no_anachronisms = true,
             _ if a.starts_with("-P") && a.contains('=') => {
                 let (p, v) = a[2..].split_once('=').unwrap();
@@ -240,6 +246,7 @@ fn main() -> ExitCode {
             jit,
             fuse,
             fileline,
+            werror,
         });
         mcp::serve(initial);
         return ExitCode::SUCCESS;
@@ -292,6 +299,10 @@ fn main() -> ExitCode {
     };
     for w in &warnings {
         eprintln!("{w}");
+    }
+    if werror && !warnings.is_empty() {
+        eprintln!("ferrooxide: {}", session::werror_message(warnings.len()));
+        return ExitCode::from(1);
     }
     if elab_only {
         if stats {
@@ -403,6 +414,7 @@ fn main() -> ExitCode {
         jit,
         fuse,
         fileline,
+        werror,
     };
     if let Some(addr) = &cdsp_addr {
         let r = cdsp::serve(sim, addr, interactive, Some(&reload), &started_traces);

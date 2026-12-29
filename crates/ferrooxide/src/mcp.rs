@@ -41,6 +41,7 @@ fn tools() -> Value {
                     "plusargs": arr("plusargs without the leading + (name=value)"),
                     "verilog2005": {"type": "boolean", "description": "Verilog-2005 rules where SystemVerilog differs"},
                     "specify": {"type": "boolean", "description": "apply specify path delays"},
+                    "werror": {"type": "boolean", "description": "elaboration warnings are errors: the design is not loaded"},
                     "fileline": {"type": "boolean", "description": "run-time warnings start with the source location"}}), &["files"]),
         tool("lint", "Check files without simulating: incomplete sensitivity lists (simulation/synthesis mismatches) and names that are SystemVerilog keywords.",
              json!({"files": arr("source files"), "defines": arr("macros: NAME or NAME=VALUE"), "include_dirs": arr("include directories")}), &["files"]),
@@ -129,7 +130,7 @@ impl Server {
             dialect: ferrooxide_compile::Dialect {
                 v2005: a.get("verilog2005").and_then(Value::as_bool).unwrap_or(false),
                 specify: a.get("specify").and_then(Value::as_bool).unwrap_or(false),
-                io_range_warn: false,
+                io_range_warn: None,
                 no_anachronisms: false,
                 top_params: Vec::new(),
                 no_top_ok: false,
@@ -137,6 +138,7 @@ impl Server {
             jit: true,
             fuse: true,
             fileline: a.get("fileline").and_then(Value::as_bool).unwrap_or(false),
+            werror: a.get("werror").and_then(Value::as_bool).unwrap_or(false),
         };
         match name {
             "load_design" => {

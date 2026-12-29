@@ -27,6 +27,14 @@ pub struct LoadOptions {
     pub fuse: bool,
     /// run-time warnings start with the source location (`-pfileline=1`)
     pub fileline: bool,
+    /// elaboration warnings are errors (`-Werror`)
+    pub werror: bool,
+}
+
+/// The message that `n` warnings stop the run (`-Werror`).
+pub fn werror_message(n: usize) -> String {
+    let s = if n == 1 { "" } else { "s" };
+    format!("{n} warning{s} treated as error{s} (-Werror)")
 }
 
 /// A loaded design being simulated, with its watches, breakpoints and traces.
@@ -66,6 +74,9 @@ pub fn load(o: &LoadOptions) -> Result<Session, String> {
     let t1 = Instant::now();
     let (mut prog, warnings, _) =
         ferrooxide_compile::compile_dialect(&modules, &o.tops, false, o.dialect.clone()).map_err(|e| e.to_string())?;
+    if o.werror && !warnings.is_empty() {
+        return Err(format!("{}\n{}", warnings.join("\n"), werror_message(warnings.len())));
+    }
     let t2 = Instant::now();
     prog.no_fuse = !o.fuse;
     for s in prog.signals.iter_mut() {

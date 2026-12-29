@@ -111,8 +111,8 @@ Verilog-2005 plus common SystemVerilog:
 Not yet: SDF and timing checks, FST, configurations and libraries, `%v` strength
 display. Some of the features above stop short of the full standard; the full list is
 "Unsupported (known)" in [PLAN.md](PLAN.md).
-[sv-tests](https://github.com/chipsalliance/sv-tests) pass at 99.7% (5095 of 5109, run as its
-ferrooxide runner runs them: `tests/svtests.py`). Of the 14 left, 4 are CVA6 configurations
+[sv-tests](https://github.com/chipsalliance/sv-tests) pass at 99.8% (5102 of 5111, run as its
+ferrooxide runner runs them: `tests/svtests.py`). Of the 9 left, 4 are CVA6 configurations
 whose file lists lack their configuration package, the rest need what the standard forbids or
 files that do not match. The [Ibex](https://github.com/lowRISC/ibex) RISC-V
 core's simple system (`ibex_simple_system`, about 150 Ibex and OpenTitan files) runs its
@@ -140,6 +140,10 @@ ferrooxide [options] <files...>
   -gspecify         apply specify path delays (ignored by default)
   -P<top>.<p>=<v>   value of parameter p of top-level module top
   -u                every file is a compilation unit of its own
+  -gno-io-range-error  a port declared without a range whose net declaration has one is a
+                    warning, -gio-range-error: an error (default: a warning for arguments of
+                    tasks and functions, an error for module ports)
+  -Werror           elaboration warnings are errors: exit status 1, nothing is simulated
   -pfileline=1      run-time warnings (queue operations) start with the source location
   --vcd <file>      write a VCD without $dumpvars in the testbench (all signals, or --trace)
   --trace <regex>   trace only signals whose hierarchical name matches (repeatable)

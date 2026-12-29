@@ -4,10 +4,13 @@ use crate::*;
 
 impl<'a> Compiler<'a> {
     /// Port `name` was declared without a range, its net or variable declaration (at `line`)
-    /// with [a:b]: an error, or with `-gno-io-range-error` a warning (as the reference).
-    pub(super) fn scalar_port(&mut self, name: &str, line: Loc, a: i64, b: i64) -> R<()> {
+    /// with [a:b]: an error (IEEE 1364-2005 12.3.3), or a warning with `-gno-io-range-error`.
+    /// For an argument of a task or function (`subroutine`) a warning by default, an
+    /// extension: old generated netlists declare arguments so, and only the vector can be
+    /// meant.
+    pub(super) fn scalar_port(&mut self, name: &str, line: Loc, a: i64, b: i64, subroutine: bool) -> R<()> {
         let msg = format!("Scalar port ``{name}'' has a vectored net declaration [{a}:{b}].");
-        if !self.dialect.io_range_warn {
+        if !self.dialect.io_range_warn.unwrap_or(subroutine) {
             self.line = line;
             return self.err(msg);
         }
@@ -109,7 +112,7 @@ impl<'a> Compiler<'a> {
             for (n, l) in &f.scalar_vec_ports {
                 let Some(d) = f.decls.iter().find(|d| d.dir.is_some() && d.names.iter().any(|x| &x.name == n)) else { continue };
                 let Some((a, b)) = self.decl_ty(d, sid)?.range else { continue };
-                self.scalar_port(n, *l, a, b)?;
+                self.scalar_port(n, *l, a, b, true)?;
             }
         }
         // 3b. implicit nets: undeclared names on the left of continuous assignments and as gate

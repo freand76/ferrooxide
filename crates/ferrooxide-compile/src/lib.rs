@@ -728,9 +728,10 @@ pub struct Dialect {
     pub v2005: bool,
     /// `-gspecify`: specify path delays apply (otherwise they are ignored)
     pub specify: bool,
-    /// `-gno-io-range-error`: a port declared without a range whose net or variable
-    /// declaration has one is a warning, not an error (IEEE 1364-2005 12.3.3)
-    pub io_range_warn: bool,
+    /// a port declared without a range whose net or variable declaration has one (IEEE
+    /// 1364-2005 12.3.3) is a warning (`-gno-io-range-error`) or an error
+    /// (`-gio-range-error`); None: a warning for arguments of tasks and functions only
+    pub io_range_warn: Option<bool>,
     /// `-Wno-anachronisms`: no warnings about such ports
     pub no_anachronisms: bool,
     /// `-P<top>.<param>=<value>`: parameter values of top-level modules (a number, a real or
