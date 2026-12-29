@@ -13,15 +13,22 @@ impl<'a> Compiler<'a> {
         if info.width != width || e < 0 || e >= info.depth as i64 || info.sparse {
             return None;
         }
-        let e = e as u32;
+        Some(self.elem_signal(arr, e as u32, name))
+    }
+
+    /// The signal that stands for element `e` (counted from the lowest index) of array `arr`,
+    /// made (as `name`) on first use.
+    pub(crate) fn elem_signal(&mut self, arr: u32, e: u32, name: &str) -> u32 {
+        let arr = self.canon(arr);
         if let Some(&s) = self.nets.elem_alias.get(&(arr, e)) {
-            return Some(s);
+            return s;
         }
+        let info = self.sig(arr).clone();
         let ty = self.sig_type(arr);
         let id = self.push_signal(SignalInfo {
             name: name.to_string(),
-            slot: info.slot + e * rt::words(width),
-            width,
+            slot: info.slot + e * rt::words(info.width),
+            width: info.width,
             signed: info.signed,
             depth: 0,
             msb: info.msb,
@@ -37,7 +44,7 @@ impl<'a> Compiler<'a> {
             vpi_type: info.vpi_type,
         }, ty);
         self.nets.elem_alias.insert((arr, e), id);
-        Some(id)
+        id
     }
 
     /// The order in which processes start at time 0, as in the reference: top-level modules

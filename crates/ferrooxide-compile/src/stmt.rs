@@ -81,6 +81,7 @@ impl<'a> Compiler<'a> {
             },
             ExprKind::Index(a, i) => {
                 if let Some(arr) = self.array_of(a, sid) {
+                    let arr = self.redir(arr);
                     let info = self.sig(arr).clone();
                     if self.is_const(i, sid) {
                         let e = self.const_index(i, sid)?.map_or(-1, |v| v - info.arr_lo);
@@ -99,6 +100,7 @@ impl<'a> Compiler<'a> {
                 // bit of an array element: mem[i][b]
                 if let ExprKind::Index(arr_e, ai) = &a.kind {
                     if let Some(arr) = self.array_of(arr_e, sid) {
+                        let arr = self.redir(arr);
                         let info = self.sig(arr).clone();
                         let ix = self.index_of(ai, sid, false, -info.arr_lo)?;
                         let (neg, k) = Self::bit_map(info.msb, info.lsb);
@@ -150,6 +152,7 @@ impl<'a> Compiler<'a> {
                 let pw = ((mv - lv).abs() + 1) as u32;
                 if let ExprKind::Index(arr_e, ai) = &a.kind {
                     if let Some(arr) = self.array_of(arr_e, sid) {
+                        let arr = self.redir(arr);
                         let info = self.sig(arr).clone();
                         let ix = self.index_of(ai, sid, false, -info.arr_lo)?;
                         let (neg, k) = Self::bit_map(info.msb, info.lsb);
@@ -191,6 +194,7 @@ impl<'a> Compiler<'a> {
                 // of an array element: mem[i][b +: w]
                 if let ExprKind::Index(arr_e, ai) = &a.kind {
                     if let Some(arr) = self.array_of(arr_e, sid) {
+                        let arr = self.redir(arr);
                         let info = self.sig(arr).clone();
                         let ix = self.index_of(ai, sid, false, -info.arr_lo)?;
                         let (neg, k) = Self::index_part_map(info.msb, info.lsb, pw, *up);

@@ -2,6 +2,32 @@
 
 use crate::*;
 
+/// A part of a net array that a continuous assignment (or port, gate) drives.
+struct ElemPart {
+    /// the array
+    arr: u32,
+    /// the element, counted from the lowest index
+    elem: u32,
+    /// the lowest bit driven in the element
+    lsb: u32,
+    /// the width driven
+    w: u32,
+    /// driven as an element of the array, not through the element's own signal (a port)
+    by_name: bool,
+}
+
+/// The bits of an element that a job drives: (lsb, width, index of the job).
+type Driven = (u32, u32, usize);
+
+/// The elements of net arrays resolved from several drivers (`shared_elems`).
+#[derive(Default)]
+pub(crate) struct SharedElems {
+    /// the signals of these elements
+    pub(crate) nets: HashSet<u32>,
+    /// (job, array) -> the elements the job drives by name
+    pub(crate) drives: HashMap<(usize, u32), Vec<u32>>,
+}
+
 impl<'a> Compiler<'a> {
     /// A gate instance or an array of them (1-bit terminals per instance).
     pub(crate) fn gate_items(&mut self, kind: &str, terms: &'a [Expr], dims: &Option<Range>, sid: usize, line: Loc) -> R<()> {
@@ -32,9 +58,20 @@ impl<'a> Compiler<'a> {
     }
 
     /// Net bits named by `e` as (signal, lsb, width), most significant first; None if `e` is not
-    /// made of constant selects of scalar nets.
+    /// made of constant selects of nets and of elements of net arrays.
     pub(crate) fn net_segs(&mut self, e: &Expr, sid: usize) -> Option<Vec<(u32, u32, u32)>> {
+        if let ExprKind::Index(..) | ExprKind::Range(..) | ExprKind::IndexedRange(..) = &e.kind {
+            if let Some(n) = self.lv_norm(e, sid) {
+                return self.net_segs(&n, sid);
+            }
+        }
+        if let Some(s) = self.net_elem(e, sid) {
+            return Some(vec![(s, 0, self.sig(s).width)]);
+        }
         let base = |me: &mut Self, b: &Expr| -> Option<u32> {
+            if let Some(s) = me.net_elem(b, sid) {
+                return Some(s);
+            }
             match me.resolve_base(b, sid).ok()?? {
                 expr::Base::Sig(s) => {
                     let i = me.sig(s);
@@ -74,6 +111,183 @@ impl<'a> Compiler<'a> {
             }
             _ => None,
         }
+    }
+
+    /// The signal of `e`, an element of a net array at a constant index.
+    fn net_elem(&mut self, e: &Expr, sid: usize) -> Option<u32> {
+        let ExprKind::Index(a, i) = &e.kind else { return None };
+        let arr = self.array_of(a, sid)?;
+        if self.sig(arr).kind != SigKind::Wire || self.sig_type(arr).is_real() || self.whole_md(a, arr) {
+            return None;
+        }
+        let k = self.const_value(i, sid)? - self.sig(arr).arr_lo;
+        (k >= 0 && k < self.sig(arr).depth as i64).then(|| self.named_elem(arr, k as u32))
+    }
+
+    /// Whether `a` names the multi-dimensional array `arr` itself, not its flat storage: an
+    /// index of it is no element.
+    fn whole_md(&self, a: &Expr, arr: u32) -> bool {
+        let flat = match &a.kind {
+            ExprKind::Ident(n) => n.starts_with("$flat:"),
+            ExprKind::Hier(p) => p.last().is_some_and(|n| n.starts_with("$flat:")),
+            _ => false,
+        };
+        !flat && self.sigs.md_dims.contains_key(&arr)
+    }
+
+    /// `elem_signal` named after the array.
+    fn named_elem(&mut self, arr: u32, e: u32) -> u32 {
+        let i = self.sig(arr);
+        let name = format!("{}[{}]", i.name, i.arr_lo + e as i64);
+        self.elem_signal(arr, e, &name)
+    }
+
+    /// The parts of net arrays that target `lhs` drives.
+    fn elem_parts(&mut self, lhs: &Expr, sid: usize, out: &mut Vec<ElemPart>) {
+        if let Some(n) = self.lv_norm(lhs, sid) {
+            return self.elem_parts(&n, sid, out);
+        }
+        if let ExprKind::Concat(v) = &lhs.kind {
+            for x in v {
+                self.elem_parts(x, sid, out);
+            }
+            return;
+        }
+        // the selects, the first one next to the name
+        let (mut sels, mut base) = (Vec::new(), lhs);
+        while let ExprKind::Index(a, _) | ExprKind::Range(a, _, _) | ExprKind::IndexedRange(a, _, _, _) = &base.kind {
+            sels.push(base);
+            base = a;
+        }
+        sels.reverse();
+        let Ok(Some(expr::Base::Sig(s))) = self.resolve_base(base, sid) else { return };
+        let arr = self.canon(s);
+        let info = self.sig(arr).clone();
+        if let Some((a, e)) = info.alias_of {
+            if self.sig(a).kind == SigKind::Wire {
+                let (lsb, w) = self.part_bits(s, &sels, sid);
+                out.push(ElemPart { arr: a, elem: e, lsb, w, by_name: false });
+            }
+            return;
+        }
+        if info.depth == 0 || info.kind != SigKind::Wire {
+            return;
+        }
+        let one = match sels.first().map(|x| &x.kind) {
+            Some(ExprKind::Index(_, i)) if !self.whole_md(base, s) => self.const_value(i, sid),
+            _ => None,
+        };
+        match one {
+            Some(i) => {
+                let e = i - info.arr_lo;
+                if e >= 0 && e < info.depth as i64 {
+                    let (lsb, w) = self.part_bits(s, &sels[1..], sid);
+                    out.push(ElemPart { arr, elem: e as u32, lsb, w, by_name: true });
+                }
+            }
+            None => out.extend((0..info.depth).map(|elem| ElemPart { arr, elem, lsb: 0, w: info.width, by_name: true })),
+        }
+    }
+
+    /// The bits (lsb, width) of a value declared as `s` that the selects `sels` take, all of
+    /// them where that is not one select with constant bounds.
+    fn part_bits(&mut self, s: u32, sels: &[&Expr], sid: usize) -> (u32, u32) {
+        let info = self.sig(s).clone();
+        let all = (0, info.width);
+        let [sel] = sels else { return all };
+        let bounds = match &sel.kind {
+            ExprKind::Index(_, i) => self.const_value(i, sid).map(|i| (i, i)),
+            ExprKind::Range(_, m, l) => self.const_value(m, sid).zip(self.const_value(l, sid)),
+            ExprKind::IndexedRange(_, b, w, up) => {
+                self.const_value(b, sid).zip(self.const_value(w, sid)).map(|(b, w)| if *up { (b, b + w - 1) } else { (b, b - w + 1) })
+            }
+            _ => None,
+        };
+        let Some((x, y)) = bounds else { return all };
+        let (neg, k) = Self::bit_map(info.msb, info.lsb);
+        let off = |i: i64| if neg { k - i } else { i + k };
+        let (lo, hi) = (off(x).min(off(y)), off(x).max(off(y)));
+        if lo < 0 || hi >= info.width as i64 {
+            return all;
+        }
+        (lo as u32, (hi - lo + 1) as u32)
+    }
+
+    /// The elements of net arrays whose value is resolved from their drivers (IEEE 1800-2017
+    /// 6.5, 6.6): those with overlapping drivers, linked or pulled ones, those with a driver
+    /// of a given strength, and every element that shares a driver with one of these.
+    /// `strong`: the jobs with a strength of their own.
+    pub(crate) fn shared_elems(&mut self, jobs: &[Job<'a>], strong: &dyn Fn(usize) -> bool) -> R<SharedElems> {
+        for k in 0..self.nets.links.len() {
+            let (a, b) = (self.canon(self.nets.links[k].a), self.canon(self.nets.links[k].b));
+            (self.nets.links[k].a, self.nets.links[k].b) = (a, b);
+        }
+        let mut parts: Vec<Vec<ElemPart>> = Vec::with_capacity(jobs.len());
+        for job in jobs {
+            let mut v = Vec::new();
+            match job {
+                Job::Assign { lhs, scope, .. } | Job::PortOut { lhs, scope, .. } => self.elem_parts(lhs, *scope, &mut v),
+                Job::Udp { terms, scope, .. } => self.elem_parts(&terms[0], *scope, &mut v),
+                _ => {}
+            }
+            parts.push(v);
+        }
+        // (array, element) -> its driven parts: (lsb, width, job)
+        let mut by_elem: HashMap<(u32, u32), Vec<Driven>> = HashMap::new();
+        for (k, v) in parts.iter().enumerate() {
+            for p in v {
+                by_elem.entry((p.arr, p.elem)).or_default().push((p.lsb, p.w, k));
+            }
+        }
+        let mut work: Vec<(u32, u32)> = Vec::new();
+        for (&el, v) in &mut by_elem {
+            v.sort_unstable();
+            if v.windows(2).any(|p| p[0].0 + p[0].1 > p[1].0) || v.iter().any(|p| strong(p.2)) {
+                work.push(el);
+            }
+        }
+        for s in self.nets.links.iter().flat_map(|l| [l.a, l.b]).chain(self.nets.pulls.keys().copied()) {
+            if let Some(el) = self.sig(s).alias_of {
+                work.push(el);
+            }
+        }
+        // (a job that drives a resolved element drives all its elements through drivers)
+        let mut out = SharedElems::default();
+        let mut seen: HashSet<(u32, u32)> = HashSet::new();
+        while let Some(el) = work.pop() {
+            if !seen.insert(el) {
+                continue;
+            }
+            for &(_, _, k) in by_elem.get(&el).map_or(&[][..], |v| v) {
+                work.extend(parts[k].iter().map(|p| (p.arr, p.elem)));
+            }
+        }
+        let mut seen: Vec<(u32, u32)> = seen.into_iter().collect();
+        seen.sort_unstable();
+        for (arr, e) in seen {
+            let s = self.named_elem(arr, e);
+            if self.sig(s).kind != SigKind::Wire {
+                let n = self.sig(arr).name.clone();
+                let i = self.sig(arr).arr_lo + e as i64;
+                return self.err(format!("element [{i}] of net array '{n}' has a variable output port and another driver: this is not supported"));
+            }
+            if let Some(&t) = self.nets.net_types.get(&arr) {
+                self.nets.net_types.insert(s, t);
+            }
+            out.nets.insert(s);
+        }
+        for (k, v) in parts.into_iter().enumerate() {
+            for p in v.into_iter().filter(|p| p.by_name) {
+                let s = self.nets.elem_alias.get(&(p.arr, p.elem)).copied();
+                if s.is_some_and(|s| out.nets.contains(&s)) {
+                    let d = out.drives.entry((k, p.arr)).or_default();
+                    if !d.contains(&p.elem) {
+                        d.push(p.elem);
+                    }
+                }
+            }
+        }
+        Ok(out)
     }
 
     /// Link the bits of `x` (in scope `xs`) and `y` (in `ys`) bidirectionally, LSB first, over the
@@ -286,6 +500,8 @@ impl<'a> Compiler<'a> {
                 *count.entry(s).or_default() += 1;
             }
         }
+        // (the signals of elements keep the storage of their array)
+        let elems: HashSet<u32> = self.nets.elem_alias.keys().map(|k| self.canon(k.0)).collect();
         let linked: HashSet<u32> = self.nets.links.iter().flat_map(|l| [self.canon(l.a), self.canon(l.b)]).collect();
         let fnames = self.forced_names();
         let mut forced: HashSet<u32> = HashSet::new();
@@ -320,6 +536,7 @@ impl<'a> Compiler<'a> {
                             && !self.nets.pulls.contains_key(&z)
                             && !self.sigs.two_state.contains(&z)
                             && !linked.contains(&z)
+                            && !elems.contains(&z)
                             && !forced.contains(&z);
                         if ok {
                             if i.kind == SigKind::Reg {

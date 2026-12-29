@@ -827,6 +827,8 @@ impl<'a> Compiler<'a> {
                 }
             }
         }
+        let shared = self.shared_elems(&jobs, &|k| job_strength.get(&k).is_some_and(|st| *st != (6, 6)))?;
+        multi.extend(&shared.nets);
         for l in &self.nets.links {
             for s in [l.a, l.b] {
                 if self.sig(s).alias_of.is_none() {
@@ -863,6 +865,23 @@ impl<'a> Compiler<'a> {
             self.code.job_seq = if matches!(job, Job::Proc { .. }) { jk } else { 0 };
             self.nets.redirect.clear();
             for s in self.job_targets(job) {
+                // elements of a net array: a driver of the array's shape, each element of
+                // it a driver of that element
+                if let Some(elems) = shared.drives.get(&(jk, s)) {
+                    let i = self.sig(s).clone();
+                    let d = self.new_signal(format!("{}$drv{jk}", i.name), i.width, i.signed, i.depth, i.msb, i.lsb, i.arr_lo, SigKind::Wire);
+                    self.prog.names.pop(); // driver signals are not dumped
+                    for &e in elems {
+                        let net = self.elem_signal(s, e, "");
+                        let de = self.elem_signal(d, e, &format!("{}$drv{jk}[{e}]", i.name));
+                        if let Some(&st) = job_strength.get(&jk) {
+                            drv_strength.insert(de, st);
+                        }
+                        self.nets.drivers.entry(net).or_default().push(de);
+                    }
+                    self.nets.redirect.insert(s, d);
+                    continue;
+                }
                 if multi.contains(&s) {
                     let i = self.sig(s).clone();
                     let k = self.nets.drivers.get(&s).map(|v| v.len()).unwrap_or(0);
@@ -928,7 +947,7 @@ impl<'a> Compiler<'a> {
         for (net, drv) in nets {
             let i = self.sig(net).clone();
             let p = self.begin_proc(i.name.clone(), ProcClass::Normal);
-            self.prog.procs[p as usize].fusible = true;
+            self.prog.procs[p as usize].fusible = i.alias_of.is_none();
             let top = self.here();
             let nt = self.nets.net_types.get(&net).copied().unwrap_or(NetType::Wire);
             let rop = match nt {

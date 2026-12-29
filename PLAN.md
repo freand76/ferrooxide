@@ -290,8 +290,9 @@ Verilog / scheduling:
   calling scope, once per call site, and not as `$scope task`/`function`.
 - Multi-dim whole-array assignments; array ports of another shape connected to anything
   but a (sub)array of the same element count, inout array ports of another shape, of
-  real/string elements; inout array ports connected to an assignment pattern, array ports
-  connected to a concatenation or conditional; timing control in a whole-array assignment;
+  real/string elements; an element of a net array driven by a variable output port and
+  another driver; array ports connected to a concatenation or conditional; timing control
+  in a whole-array assignment;
   methods of elements of packed arrays of enums (`v[2].name()`); configurations and
   libraries.
 - Recursion copies frames (slow when deep). Inout port expressions; port expressions add a

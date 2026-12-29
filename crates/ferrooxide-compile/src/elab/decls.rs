@@ -540,9 +540,10 @@ impl<'a> Compiler<'a> {
         let mut by_elem: Option<Vec<Expr>> = None;
         // an array port connected to an assignment pattern: element by element (IEEE
         // 1800-2017 10.9, 23.3.3)
-        let by_pattern = depth > 0 && dir != Dir::Inout && matches!(conn.kind, ExprKind::Pattern(..));
-        if by_pattern && dir == Dir::Output && !positional_pattern(conn) {
-            return self.err(format!("the assignment pattern connected to output port '{name}' is a target: only positional items are allowed"));
+        let by_pattern = depth > 0 && matches!(conn.kind, ExprKind::Pattern(..));
+        if by_pattern && dir != Dir::Input && !positional_pattern(conn) {
+            let d = if dir == Dir::Output { "output" } else { "inout" };
+            return self.err(format!("the assignment pattern connected to {d} port '{name}' is a target: only positional items are allowed"));
         }
         let md_alias = match (&md, &conn.kind) {
             (Some(d), ExprKind::Ident(_) | ExprKind::Hier(_)) if pk.is_none() && !is_real && !mg.tparam => match self.resolve_base(conn, ps)? {
@@ -696,6 +697,12 @@ impl<'a> Compiler<'a> {
             }
             let pairs = self.array_pairs(&ExprKind::Ident(hidden).into(), conn, ps)?;
             for (o, t) in pairs.expect("an array port is an array") {
+                if dir == Dir::Inout {
+                    if !self.link_exprs(&o, ps, &t, ps, None) {
+                        return self.err(format!("an item of the assignment pattern connected to inout port '{name}' is not a net, a select of one or a concatenation of them"));
+                    }
+                    continue;
+                }
                 let (lhs, rhs) = if dir == Dir::Input { (o, t) } else { (t, o) };
                 self.push_job(Job::Assign { lhs, rhs, delay: None, scope: ps, line });
             }
