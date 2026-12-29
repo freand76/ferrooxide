@@ -22,7 +22,10 @@ Debug: `--dump-ast`, `--dump-code`, `--stats`, `--parse-only`, `--elab-only`,
 - Each feature: a small test in `tests/suite/<area>/` named `.v` (`.sv` is skipped),
   passing in default, `--no-jit`, `--no-fuse`; self-checking (`PASSED`) or `// expected`
   with a reviewed `.expected`; `// args: +x=1` for plusargs. Behaviour from the standard,
-  never another simulator. Then `tests/svtests.py`: nothing worse than the baseline;
+  not from another simulator. Exception: code the standard does not allow may be accepted
+  when sv-tests or real designs use it and its meaning is unambiguous; it then gives a
+  warning, has a test, and its comment says it is an extension. Never a silent one, and
+  legal code always behaves as the standard says. Then `tests/svtests.py`: nothing worse than the baseline;
   refresh it with `--baseline` after committing.
 - New syntax: own node in `syntax/tree.rs` (no `$__` pseudo calls, no reused nodes) and a
   parser snapshot in `crates/ferrooxide-front/tests/parse/` (review the `.ast` diff).

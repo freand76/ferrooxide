@@ -352,9 +352,19 @@ impl<'a> Compiler<'a> {
             };
             for inst in insts {
                 let mut terms = Vec::new();
-                for c in &inst.conns {
+                for (k, c) in inst.conns.iter().enumerate() {
                     match c {
                         Conn::Positional(Some(e)) | Conn::Named(_, Some(e)) => terms.push(e.clone()),
+                        // an extension: an input terminal is an expression in IEEE 1800-2017
+                        // (A.5.4), but an empty one can only mean an input nothing drives
+                        Conn::Positional(None) if k > 0 && k < m.ports.len() => {
+                            let at = inst.line.at(&self.file);
+                            let w = format!("{at}: warning: input terminal {} ({}) of primitive '{module}' is unconnected and reads as x", k + 1, m.ports[k]);
+                            if self.diag.warned.insert(w.clone()) {
+                                self.diag.warnings.push(w);
+                            }
+                            terms.push(ExprKind::Num(Number { size: Some(1), signed: false, base: 2, based: true, digits: "z".into(), fill: false }).into());
+                        }
                         _ => return self.err("unconnected UDP terminal"),
                     }
                 }
